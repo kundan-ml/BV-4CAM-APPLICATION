@@ -1,0 +1,9 @@
+{
+  "images_per_tray": 16,
+  "supported_images_per_tray": [
+    12,
+    14,
+    16
+  ],
+  "description": "Number of logical lenses (four synchronized camera images each) shown in one WT / tray. Change images_per_tray to one of the supported values before importing a new dataset."
+}

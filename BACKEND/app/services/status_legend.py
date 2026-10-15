@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+import json
+import re
+from app.core.runtime_paths import ensure_config_file
+
+STATUS_LEGEND_PATH = ensure_config_file("status-symbol-legend.json")
+HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def get_status_legend() -> dict[str, object]:
+    """Read the operator-editable symbols used throughout the inspection UI."""
+    try:
+        payload = json.loads(STATUS_LEGEND_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"statuses": [], "defects": [], "fallback_defect": {"key": "other", "label": "Other defect", "color": "#f46d43", "symbol": "!"}}
+    if not isinstance(payload, dict):
+        return {"statuses": [], "defects": []}
+    statuses = payload.get("statuses", [])
+    fallback = payload.get("fallback_defect")
+    if isinstance(fallback, dict) and fallback.get("color_from_status"):
+        source_key = str(fallback["color_from_status"])
+        source = next((item for item in statuses if isinstance(item, dict) and item.get("key") == source_key), None)
+        if source and source.get("color"):
+            fallback["color"] = source["color"]
+    return payload
+
+
+def update_status_legend(payload: dict[str, object]) -> dict[str, object]:
+    """Save only presentation fields; keep HALCON match terms and keys intact."""
+    current = get_status_legend()
+    for collection in ("statuses", "defects"):
+        changes = payload.get(collection, [])
+        if not isinstance(changes, list):
+            raise ValueError(f"{collection} must be a list")
+        known = {item["key"]: item for item in current.get(collection, [])}
+        for change in changes:
+            if not isinstance(change, dict) or change.get("key") not in known:
+                raise ValueError(f"Unknown {collection} key")
+            item = known[change["key"]]
+            color, symbol = change.get("color", item["color"]), change.get("symbol", item["symbol"])
+            if not isinstance(color, str) or not HEX_COLOR.fullmatch(color):
+                raise ValueError("Color must be a six-digit hex value")
+            if not isinstance(symbol, str) or not 1 <= len(symbol) <= 3:
+                raise ValueError("Symbol must contain one to three characters")
+            item["color"], item["symbol"] = color, symbol
+            if collection == "defects" and "outcome" in change:
+                outcome = change["outcome"]
+                if outcome not in ("OK", "NOK"):
+                    raise ValueError("Defect outcome must be OK or NOK")
+                item["outcome"] = outcome
+    if isinstance(current.get("fallback_defect"), dict):
+        current["fallback_defect"]["color"] = next(
+            item["color"] for item in current["statuses"] if item["key"] == "NOK"
+        )
+    temporary = STATUS_LEGEND_PATH.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(STATUS_LEGEND_PATH)
+    return current

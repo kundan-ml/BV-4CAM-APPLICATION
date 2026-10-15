@@ -1,0 +1,1754 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="22.11.4.0">
+<procedure name="main">
+<interface/>
+<body>
+<l>dev_close_window ()</l>
+<l>dev_update_off ()</l>
+<l>set_system('parallelize_operators','false')</l>
+<c></c>
+<c></c>
+<c>*** Text display vars</c>
+<l>colorText := ['forest green', 'red']</l>
+<l>colorTime := ['green', 'red']</l>
+<l>strTick := ['/ ', '\\ ']</l>
+<c></c>
+<c>*** Step Mode Variable</c>
+<l>* IsStepMode := true</l>
+<l>IsStepMode := true</l>
+<c></c>
+<c>***</c>
+<c></c>
+<l>IsLSFlex4Image  := true</l>
+<c></c>
+<c>*** dirRoot: Root directory of image ditabase; Uncomment one line in relevant section</c>
+<c></c>
+<c></c>
+<l>dirRoot := '../../Images/LSFlex/'</l>
+<c></c>
+<c></c>
+<l>dirImage := ''</l>
+<l>dirSubCategory := ''</l>
+<l>filePath := ''</l>
+<c>*** dirImage: Image directory; Uncomment one of the following.</c>
+<c>*** Comment out everything to inspect all folders recursively</c>
+<c></c>
+<c>*             -Common-     'Sample'</c>
+<l>* dirImage := '01. Bubbles'</l>
+<l>* dirImage := '02. Double Edge'</l>
+<l>* dirImage := '03. Edge Tear'</l>
+<l>* dirImage := '04. Flash'</l>
+<l>* dirImage := '05. Flow Mark'</l>
+<l>* dirImage := '06. Gap'</l>
+<l>* dirImage := '07. Hammer Edge'</l>
+<l>* dirImage := '08. Inclusion'</l>
+<l>* dirImage := '09. InLens Tear'</l>
+<l>* dirImage := '10. Mask Defect'</l>
+<l>* dirImage := '11. Material Foam'</l>
+<l>* dirImage := '12. Noncircular'</l>
+<l>* dirImage := '13. PAR'</l>
+<l>* dirImage := '14. REM'</l>
+<l>* dirImage := '15. RoadMap'</l>
+<l>* dirImage := '16. SO'</l>
+<l>* dirImage := '17. StarTear'</l>
+<l>* dirImage := '18. SurfaceDefects'</l>
+<l>* dirImage := '19. TwoLens'</l>
+<l>* dirImage := '20. Visitinct'</l>
+<l>* dirImage := 'PassImages'</l>
+<c></c>
+<l>* dirImage := '16.Folded_Vs_Torn'</l>
+<c></c>
+<c>*** dirSubCategory: Sub folder within dirImage; For seggregated database</c>
+<c></c>
+<l>* fileName := 'IPIe 12 2014-11-11 11-23-57.059 T298 M1 G1 1 0.bmp'</l>
+<c></c>
+<l>* dirSubCategory := '/No Lens'</l>
+<l>* filePath := dirRoot + dirImage + dirSubCategory + '/' + fileName</l>
+<c></c>
+<c></c>
+<c>* Initializing the image set and window attributes</c>
+<l>* list_files (dirRoot + dirImage + dirSubCategory, ['files', 'recursive'], ImageFiles)</l>
+<c></c>
+<c>*--- For Testing Purpose---</c>
+<l>*_LoadImages(ImageFiles, PassImgPath, FailImgPath)</l>
+<l>* _LoadImages (ImageFiles, PassImgPath, FailImgPath)</l>
+<l>_LoadImageFolder (ImageFiles, PassImgPath, FailImgPath)</l>
+<l>nPassCount := 0</l>
+<l>nFailCount := 0</l>
+<c>*--- *******************---</c>
+<c></c>
+<l>if(|ImageFiles|=0)</l>
+<l>    return()</l>
+<l>endif</l>
+<l>read_image (Image, ImageFiles[0])</l>
+<c></c>
+<c></c>
+<l>WidthP := rad(760) * 320.0</l>
+<l>HeightP := 320.0</l>
+<l>dev_open_window (0, 0, 1660, 1660.0/WidthP*HeightP, 'black', WindowHandle2)</l>
+<l>dev_set_colored (12)</l>
+<l>dev_set_draw ('margin')</l>
+<l>dev_set_line_width (2)</l>
+<c></c>
+<l>get_image_size (Image, Width, Height)</l>
+<c></c>
+<c>*** Window for Polar Transforms</c>
+<l>WidthP := rad(360)*320.0</l>
+<l>HeightP := 320.0</l>
+<l>dev_open_window (0, 0, 1250, 1250/WidthP*HeightP, 'black', WindowHandle2)</l>
+<l>dev_set_colored (12)</l>
+<l>dev_set_draw ('margin')</l>
+<l>dev_set_line_width (2)</l>
+<c></c>
+<c>*** Window for XY image</c>
+<l>dev_open_window (0, 0, 940, 900*Height/Width, 'black', WindowHandle)</l>
+<l>set_display_font (WindowHandle, 14, 'mono', 'true', 'false')</l>
+<l>dev_set_colored (12)</l>
+<l>dev_set_draw ('margin')</l>
+<l>dev_set_line_width (2)</l>
+<l>get_window_extents (WindowHandle, Row, Column, WindowWidth, WindowHeight)</l>
+<c></c>
+<c></c>
+<l>Result := ''</l>
+<l>fileName := filePath</l>
+<c></c>
+<l>if(IsLSFlex4Image)</l>
+<l>    Increment      := 4</l>
+<c>    </c>
+<c>    ******* Use this order for LS3 BV Images *************** </c>
+<l>    BRIGHT_FIELD   := 0</l>
+<l>    SPOT           := 1</l>
+<l>    PHASE_CONTRAST := 2</l>
+<l>    DARK_FIELD     := 3</l>
+<c>    **********************************************************</c>
+<c>    </c>
+<c>    ******* Use this order for DSM BV Images *************** </c>
+<l>    BRIGHT_FIELD   := 0</l>
+<l>    DARK_FIELD     := 1</l>
+<l>    SPOT           := 2</l>
+<l>    PHASE_CONTRAST := 3</l>
+<c>    **********************************************************</c>
+<l>else</l>
+<l>    Increment := 1</l>
+<l>endif</l>
+<l>Count := 0</l>
+<c></c>
+<c>* Generate Inspection Time variables for each Procedures</c>
+<l>global tuple LensLocationTime</l>
+<l>LensLocationTime     := 0</l>
+<l>global tuple NonCircularTime</l>
+<l>NonCircularTime      := 0</l>
+<l>global tuple MultipleLensesTime</l>
+<l>MultipleLensesTime   := 0</l>
+<l>global tuple FlippedLensTime</l>
+<l>FlippedLensTime      := 0</l>
+<l>global tuple HammerEdgeTime</l>
+<l>HammerEdgeTime       := 0</l>
+<l>global tuple DoubleEdgeTime</l>
+<l>DoubleEdgeTime       := 0</l>
+<c></c>
+<l>global tuple Count</l>
+<l>Count := 0</l>
+<l>AvgTime := 0</l>
+<c>* Image parsing loop </c>
+<l>for Index := 0 to |ImageFiles|-1 by Increment</l>
+<c>    </c>
+<l>*     Index := Index - 4</l>
+<l>    dev_set_colored (12)</l>
+<l>    CountString := []</l>
+<l>    CountSave := 0</l>
+<l>    if(IsLSFlex4Image)</l>
+<l>        if(filePath = '')</l>
+<l>            fileName := ImageFiles[Index]</l>
+<l>        endif</l>
+<l>        read_image (ImageSP, ImageFiles[Index + SPOT])</l>
+<l>        rgb1_to_gray (ImageSP, ImageSP)</l>
+<l>        read_image (ImageDF, ImageFiles[Index + DARK_FIELD])</l>
+<l>        rgb1_to_gray (ImageDF, ImageDF)</l>
+<l>        read_image (ImageBF, ImageFiles[Index + BRIGHT_FIELD])</l>
+<l>        rgb1_to_gray (ImageBF, ImageBF)</l>
+<l>        read_image (ImagePC, ImageFiles[Index + PHASE_CONTRAST])</l>
+<l>        rgb1_to_gray (ImagePC, ImagePC)</l>
+<l>        Image := ImageSP</l>
+<l>    else</l>
+<l>        if(filePath = '')</l>
+<l>            fileName := ImageFiles[Index]</l>
+<l>        endif</l>
+<l>        read_image (Image, fileName) </l>
+<l>    endif</l>
+<c>    </c>
+<l>    count_seconds (StartTime)</l>
+<l>    if(IsLSFlex4Image)</l>
+<l>*         try</l>
+<l>            Inspection (ImageBF, ImageDF, ImageSP, ImagePC, \
+                        DefectRegions, DebugImage, DebugRegion, \
+                        IsStepMode, \
+                        RegionColors, ResultString, FlagSet, DebugMessage)</l>
+<l>*         catch (Exception)</l>
+<l>*         endtry</l>
+<c>    </c>
+<c></c>
+<l>    endif</l>
+<l>    count_seconds (EndTime)</l>
+<l>     ElapsedMSec := (EndTime - StartTime) * 1000</l>
+<c>    </c>
+<l>    AvgTime := AvgTime + ElapsedMSec</l>
+<c>    </c>
+<l>    AvgTimeP := AvgTime/(Index+1)</l>
+<c>*****----Store images For Testing Purpose----*****</c>
+<l>    tuple_strrchr (ImageFiles[Index], '/', Pos)</l>
+<l>    tuple_strlen  (ImageFiles[Index], Length)</l>
+<l>    tuple_substr  (ImageFiles[Index], Pos+1, Length-1, FileName)</l>
+<c>    </c>
+<l>    tuple_length(ResultString, Length1)</l>
+<l>    if(Length1=0)</l>
+<l>        ResultString := 'Pass' </l>
+<l>    endif</l>
+<l>    IsPass := true</l>
+<l>    Result := 'PASS'</l>
+<l>*     PassImgPath:='D:/LENSFORMER - NEW MOUNTING/PVA Defect escape/'</l>
+<l>    if (ResultString = 'Pass')</l>
+<l>        nPassCount := nPassCount + 1</l>
+<l>        SavePath   := PassImgPath</l>
+<l>        nIndex     := nPassCount </l>
+<l>        RegionColors[0] :='green'</l>
+<l>*         _SaveImagesWithSameName (ImageBF, ImageDF, ImageSP, ImagePC, FileName, PassImgPath)</l>
+<c>        </c>
+<l>    else</l>
+<l>*         FailImgPath:='D:/LENSFORMER - NEW MOUNTING/Escape From Normal PVA failing in Spray_or_Rect_or_SmallPVA/'</l>
+<l>        IsPass := false</l>
+<l>        Result := 'FAIL'</l>
+<l>        nFailCount := nFailCount + 1</l>
+<l>        SavePath   := FailImgPath</l>
+<l>        nIndex     := nFailCount</l>
+<l>        *_SaveImagesWithSameName (ImageBF, ImageDF, ImageSP, ImagePC, FileName, FailImgPath)</l>
+<l>        if(strstr(ResultString, 'Underdose\n') &lt; 0)</l>
+<l>            Count := Count + 1</l>
+<l>*             _SaveImagesWithSameName (ImageBF, ImageDF, ImageSP, ImagePC, FileName, FailImgPath)</l>
+<l>        endif</l>
+<c>        *_SaveImages(Image, ImageDF, ImageSS, SavePath, nIndex, ResultString[0])</c>
+<l>    endif</l>
+<c>    *****------Display Results--------******</c>
+<l>*     dev_display (ImagePC)</l>
+<l>*     dev_display (DefectRegions)</l>
+<l>*     for Rgn:= 0 to |RegionColors|-1 by 1</l>
+<l>*         dev_set_color (RegionColors[Rgn])</l>
+<l>*         select_obj(DefectRegions, RegionSelected, Rgn+1)</l>
+<l>*         dev_display (RegionSelected)</l>
+<c>        </c>
+<l>*         disp_message(WindowHandle, ResultString[Rgn], \
+                 'window', 20 * (Rgn+1), 5, RegionColors[Rgn], 'true')</l>
+<l>*     endfor</l>
+<c>    </c>
+<c>    ***** Display all defect count ****</c>
+<c>    </c>
+<l>    DisplayAllDefectsCounts := false</l>
+<c>    </c>
+<c>    </c>
+<l>    if(DisplayAllDefectsCounts)</l>
+<c>        </c>
+<c>        *DisplayAllDefectCount (ResultString, WindowHandle, CheckforFlippedLens, NoLensFound, NonCircularLens, EdgeTearLens, GappedLens, Underdose, LenticularTearLens, InLensTearLens, OpticalTearLens, BubblesWithSchlierenLens, PrismDefectsLens, MaskDefectLens, FlashDefectLens, PVAParticleInclusion, SurfaceImperfection, SurfaceChip, FiberInclusion, Bubbleinrow, MultipleBubble, Bubbleinlens, BubblewithTear,\
+                               CheckforFlippedLens, NoLensFound, NonCircularLens, EdgeTearLens, GappedLens, Underdose, LenticularTearLens, InLensTearLens, OpticalTearLens, BubblesWithSchlierenLens, PrismDefectsLens, MaskDefectLens, FlashDefectLens, PVAParticleInclusion, SurfaceImperfection, SurfaceChip, FiberInclusion, Bubbleinrow, MultipleBubble, Bubbleinlens, BubblewithTear)</c>
+<l>    endif</l>
+<c>    </c>
+<c>    *******************************</c>
+<c>    </c>
+<c>    </c>
+<c>    </c>
+<l>*     if(IsPass=false and |RegionColors| = 0)</l>
+<l>*     disp_message(WindowHandle, ResultString, \
+    'window', 20 , 5, 'red', 'true')</l>
+<l>*     else</l>
+<l>*     for Rgn:= 0 to |ResultString|-1 by 1</l>
+<l>*     dev_set_color (RegionColors[Rgn])</l>
+<l>*     select_obj(DefectRegions, RegionSelected, Rgn+1)</l>
+<l>*     dev_display (RegionSelected)</l>
+<c>    </c>
+<l>*     disp_message(WindowHandle, ResultString[Rgn], \
+    'window', 20 * (Rgn+1), 5, RegionColors[Rgn], 'true')</l>
+<l>*     endfor</l>
+<l>*     endif</l>
+<c>    </c>
+<c>    </c>
+<l>*     tuple_strrchr (ImageFiles[Index], '/', Pos)</l>
+<l>*     tuple_strlen  (ImageFiles[Index], Length)</l>
+<l>*     tuple_substr  (ImageFiles[Index], Pos+1, Length-1, FileName)</l>
+<c>    </c>
+<l>*     disp_message (WindowHandle, ['Image ' + (Index+1) + ' of ' + |ImageFiles| + \
+                                 '  "' + FileName + '"'], 'window', 5, 5, 'black', 'true')</l>
+<c>    </c>
+<c>    </c>
+<l>*     disp_message(WindowHandle, strTick[Index % 2] + Result, \
+                 'window', 430, 5, colorText[ResultString#'Pass'], 'true')</l>
+<c>    </c>
+<l>*     tuple_string (nPassCount, 'd', strPassCount)</l>
+<l>*     disp_message(WindowHandle,'Pass :'+ strPassCount , \
+                 'window', 385, 5, 'green', 'false')</l>
+<l>*     tuple_string (nFailCount, 'd', strFailCount)</l>
+<l>*     disp_message(WindowHandle,'Fail :'+ strFailCount , \
+                 'window', 400, 5, 'red', 'false')</l>
+<c></c>
+<l>*      tuple_uniq (RegionColors, Uniq)     </l>
+<l>*      disp_message(WindowHandle, strTick[Index % 2] + ResultString, \
+                 'window', 20, 5, Uniq, 'true')</l>
+<c>    </c>
+<l>*     tuple_string (ElapsedMSec, '.0f', strTime)</l>
+<l>*      disp_message(WindowHandle, strTime + 'ms', \
+                 'window', 50, WindowWidth-75, colorTime[ResultString#'Pass'], 'false')</l>
+<c>     </c>
+<c>     *--- *******************---  </c>
+<l>    dev_display (Image)</l>
+<l>    for Rgn:=0 to |RegionColors|-1 by 1</l>
+<l>        dev_set_color (RegionColors[Rgn])</l>
+<l>        select_obj(DefectRegions, RegionSelected, Rgn+1)</l>
+<l>        dev_display (RegionSelected)</l>
+<l>    endfor</l>
+<c></c>
+<l>    tuple_strrchr(ImageFiles[Index], '/', Pos)</l>
+<l>    tuple_strlen (ImageFiles[Index], Length)</l>
+<l>    tuple_substr(ImageFiles[Index], Pos+1, Length-1, FileName)</l>
+<l>    disp_message (WindowHandle, ['Image ' + (Index+1) + ' of ' + |ImageFiles| + \
+                                 '  "' + FileName + '"'], 'window', 5, 5, 'black', 'true')</l>
+<l>    disp_message(WindowHandle, strTick[Index % 2] + ResultString, \
+                 'window', 30, 5, colorText[ResultString#'Pass'], 'true')</l>
+<l>    tuple_string (ElapsedMSec, '.0f', strTime)</l>
+<l>    disp_message(WindowHandle, strTime + 'ms', \
+                 'window', 30, WindowWidth-75, colorText[ResultString#'Pass'], 'false')</l>
+<c>    </c>
+<l>    disp_message(WindowHandle, 'AVG:'+AvgTimeP + 'ms', \
+                 'window', 50, WindowWidth-75, colorText[ResultString#'Pass'], 'false')</l>
+<c></c>
+<c></c>
+<l>    disp_message(WindowHandle, ['nPassCount='+nPassCount,'nFailCount='+nFailCount],\
+                 'window', Row, Column, 'black', 'true')</l>
+<l> if(ResultString # 'Fail: Multiple Lenses Geometry' and ResultString # 'Fail: Multiple Lenses')</l>
+<l>    *stop()</l>
+<l>endif</l>
+<l>    Result := Result + ResultString + ','</l>
+<c></c>
+<c>                            </c>
+<l>endfor</l>
+<c></c>
+<c>* Calculate Average Time for each Procedure</c>
+<l>LensLocationAverageTime     := LensLocationTime   / (|ImageFiles|/4)</l>
+<l>NonCircularAverageTime      := NonCircularTime    / (|ImageFiles|/4)</l>
+<l>MultipleLensesAverageTime   := MultipleLensesTime / (|ImageFiles|/4)</l>
+<l>FlippedLensAverageTime      := FlippedLensTime    / (|ImageFiles|/4)</l>
+<l>HammerEdgeAverageTime       := HammerEdgeTime     / (|ImageFiles|/4)</l>
+<l>DoubleEdgeAverageTime       := DoubleEdgeTime     / (|ImageFiles|/4)</l>
+</body>
+<docu id="main">
+<parameters/>
+</docu>
+</procedure>
+<procedure name="_LoadImages">
+<interface>
+<oc>
+<par name="ImageFiles" base_type="ctrl" dimension="0"/>
+<par name="PassImgPath" base_type="ctrl" dimension="0"/>
+<par name="FailImgPath" base_type="ctrl" dimension="0"/>
+</oc>
+</interface>
+<body>
+<l>* dev_open_file_dialog('read_image','default','default',Selection)</l>
+<l>* tuple_strrchr (Selection, '/', Position)</l>
+<l>* tuple_substr (Selection, 0, Position-1, Substring)</l>
+<c></c>
+<l>* list_files(Substring, ['files','follow_links','recursive'], ImageFiles)</l>
+<l>* tuple_regexp_select (ImageFiles, ['\\.(bmp)$','ignore_case'], ImageFiles)</l>
+<c></c>
+<l>* tuple_strrchr (Substring, '/', FolderStartIndex)</l>
+<l>* tuple_substr (Substring, FolderStartIndex+1, Position-1, StrFolder)</l>
+<c></c>
+<l>* tuple_add (Substring, '/PassImages', PassImgPath)</l>
+<l>* tuple_add (Substring, '/FailImages', FailImgPath)</l>
+<c></c>
+<l>* try</l>
+<l>*     list_files (FailImgPath, 'files', Files)</l>
+<l>* catch (Exception)</l>
+<l>*     make_dir (FailImgPath)</l>
+<l>* endtry</l>
+<l>* try</l>
+<l>*     list_files (PassImgPath, 'files', Files)</l>
+<l>* catch (Exception)</l>
+<l>*     make_dir (PassImgPath)</l>
+<l>* endtry</l>
+<l>* return ()</l>
+<l>dev_open_file_dialog('read_image','dir','default',Selection)</l>
+<l>Substring := Selection</l>
+<l>list_files(Substring, ['files','follow_links','recursive'], ImageFiles)</l>
+<l>*tuple_regexp_select (ImageFiles, ['\\.(bmp)$','ignore_case'], ImageFiles)</l>
+<l>tuple_regexp_select (ImageFiles, '.*', ImageFiles)</l>
+<c></c>
+</body>
+<docu id="_LoadImages">
+<parameters>
+<parameter id="FailImgPath"/>
+<parameter id="ImageFiles"/>
+<parameter id="PassImgPath"/>
+</parameters>
+</docu>
+</procedure>
+<procedure name="SaveImages">
+<interface>
+<io>
+<par name="ImageBF" base_type="iconic" dimension="0"/>
+<par name="ImageDF" base_type="iconic" dimension="0"/>
+<par name="ImageSP" base_type="iconic" dimension="0"/>
+<par name="ImagePC" base_type="iconic" dimension="0"/>
+</io>
+<ic>
+<par name="BF_Index" base_type="ctrl" dimension="0"/>
+<par name="DF_Index" base_type="ctrl" dimension="0"/>
+<par name="SP_Index" base_type="ctrl" dimension="0"/>
+<par name="PC_Index" base_type="ctrl" dimension="0"/>
+<par name="ResultString" base_type="ctrl" dimension="0"/>
+<par name="nIndex" base_type="ctrl" dimension="0"/>
+<par name="SavePath" base_type="ctrl" dimension="0"/>
+<par name="fileName" base_type="ctrl" dimension="0"/>
+</ic>
+</interface>
+<body>
+<l>*     tuple_add('/', ResultString, strErrorType)</l>
+<c></c>
+<l>*     tuple_add(strErrorType, '_', strError)</l>
+<l>*     tuple_add(strError, nIndex, ImgFileName)</l>
+<l>    tuple_strrchr(fileName,'\\',Position)</l>
+<l>    tuple_str_last_n(fileName,Position+1, ImgFileName)</l>
+<l>    tuple_add(SavePath,'/',SavePath)</l>
+<l>    tuple_add(SavePath, ImgFileName, StrSavePath)</l>
+<l>    tuple_add(StrSavePath, '_#', StrSavePathIndividual)</l>
+<c>    </c>
+<c>    </c>
+<c>    </c>
+<l>    tuple_add (StrSavePathIndividual, BF_Index+1, StrSavePathFile)</l>
+<l>    write_image(ImageBF, 'bmp', 0, StrSavePathFile)</l>
+<c>    </c>
+<l>    tuple_add (StrSavePathIndividual, DF_Index+1, StrSavePathFile)</l>
+<l>    write_image(ImageDF, 'bmp', 0, StrSavePathFile)</l>
+<c></c>
+<l>    tuple_add (StrSavePathIndividual, SP_Index+1, StrSavePathFile)</l>
+<l>    write_image(ImageSP, 'bmp', 0, StrSavePathFile)</l>
+<c>    </c>
+<l>    tuple_add (StrSavePathIndividual, PC_Index+1, StrSavePathFile)</l>
+<l>    write_image(ImagePC, 'bmp', 0, StrSavePathFile)</l>
+<l>return ()</l>
+</body>
+<docu id="SaveImages">
+<parameters>
+<parameter id="BF_Index"/>
+<parameter id="DF_Index"/>
+<parameter id="ImageBF"/>
+<parameter id="ImageDF"/>
+<parameter id="ImagePC"/>
+<parameter id="ImageSP"/>
+<parameter id="PC_Index"/>
+<parameter id="ResultString"/>
+<parameter id="SP_Index"/>
+<parameter id="SavePath"/>
+<parameter id="fileName"/>
+<parameter id="nIndex"/>
+</parameters>
+</docu>
+</procedure>
+<procedure name="Inspection">
+<interface>
+<io>
+<par name="ImageBF" base_type="iconic" dimension="0"/>
+<par name="ImageDF" base_type="iconic" dimension="0"/>
+<par name="ImageSP" base_type="iconic" dimension="0"/>
+<par name="ImagePC" base_type="iconic" dimension="0"/>
+</io>
+<oo>
+<par name="DefectRegions" base_type="iconic" dimension="0"/>
+<par name="DebugImage" base_type="iconic" dimension="0"/>
+<par name="DebugRegion" base_type="iconic" dimension="0"/>
+</oo>
+<ic>
+<par name="IsStepMode" base_type="ctrl" dimension="0"/>
+</ic>
+<oc>
+<par name="RegionColors" base_type="ctrl" dimension="0"/>
+<par name="ResultString" base_type="ctrl" dimension="0"/>
+<par name="FlagsSet" base_type="ctrl" dimension="0"/>
+<par name="DebugMessage" base_type="ctrl" dimension="0"/>
+</oc>
+</interface>
+<body>
+<c>**Lens Location Parameters</c>
+<l>MaskSize                 := 80 </l>
+<l>LensDiameter             := 1400</l>
+<l>Offset                   := 200</l>
+<l>AirBubbleThreshold       := 100</l>
+<l>AirBubbleFillUpSize      := 50000</l>
+<l>tuple_gen_const (0, 0, RegionColors)</l>
+<c>*----Initializing----*</c>
+<l>get_image_size (ImageSP, Width, Height)</l>
+<l>ResultString := ''</l>
+<l>gen_empty_obj (DefectRegions)</l>
+<c>**-------------Lens Location-------------**</c>
+<l>count_seconds (Start)</l>
+<l>IsPass:=true</l>
+<c>********* Enable of Disable Defects ********</c>
+<l>Enable_illuminationError    :=1</l>
+<l>Enable_NoLens               :=1</l>
+<l>Enable_TornLens             :=0</l>
+<l>Enable_MultipleLens         :=1</l>
+<l>Enable_LensOutOfPosition    :=1</l>
+<l>Enable_LensNotSettled       :=1</l>
+<l>Enable_LensParticle         :=1</l>
+<l>Enable_Hammer_Edge          :=0</l>
+<l>Enable_DoubleEdge           :=0</l>
+<l>Enable_EdgeTear             :=0</l>
+<l>Enable_ClippedEdge          :=0</l>
+<l>Enable_EHACM                :=0</l>
+<l>Enable_FlashDefect          :=0</l>
+<l>Enable_Underdose            :=1</l>
+<l>Enable_RoadMap              :=0</l>
+<l>Enable_StarBurst            :=1</l>
+<l>Enable_VisitintInclusion    :=0</l>
+<l>Enable_NonCircular          :=1</l>
+<l>Enable_EdgeGap              :=0</l>
+<l>Enable_Bubble               :=1</l>
+<l>Enable_InnerTear            :=0</l>
+<l>Enable_ParticleInclusion    :=1</l>
+<l>Enable_SurfaceImperfection  :=1</l>
+<l>Enable_WaterStreak          :=0</l>
+<l>Enable_MaterialFoam         :=0</l>
+<l>Enable_WaterOnCuvette       :=1</l>
+<l>Enable_MoldContamination    :=1</l>
+<c>********************************************</c>
+<c>*----Cuvette Lens Location----*</c>
+<l>CuvetteLensThreshold     := 50</l>
+<l>CuvetteOffset            := 10</l>
+<c></c>
+<l>_CuvetteLensLocation (ImageSP, ImageBF, ImageDF, ImagePC, \
+                      CuvetteLensLocation, CuvetteImageSPReduced, CuvetteImageBFReduced, CuvetteImageDFReduced, CuvetteImagePCReduced, \
+                      CuvetteLensThreshold, CuvetteOffset, Width , Height, \
+                      IsPass)</l>
+<l>if (IsPass = false)</l>
+<l>    ResultString := 'Fail: Cuvette Location'</l>
+<l>    stop()</l>
+<l>    return ()</l>
+<l>endif</l>
+<c></c>
+<c>********************** illumination Error Check ***********************</c>
+<c></c>
+<l>if(Enable_illuminationError)</l>
+<c>    </c>
+<l>    _IsIlluminationError (CuvetteLensLocation, CuvetteImageBFReduced, ImageDF, IsilluminationError)</l>
+<l>    if (IsilluminationError = true)</l>
+<l>        IsPass:=false</l>
+<l>        ResultString := 'Fail: illumination Error'</l>
+<l>        _AppendOverlayRegions (DefectRegions, CuvetteLensLocation, \
+                               DefectRegions, \
+                               RegionColors, 'green', RegionColors)</l>
+<l>        return()</l>
+<l>    endif</l>
+<l>endif</l>
+<c></c>
+<c>******************************************************************************</c>
+<c></c>
+<l>Use_ImageAlignment := true</l>
+<c></c>
+<l>if(Use_ImageAlignment)</l>
+<l>      Align_Images_UsingCenter (CuvetteLensLocation, ImageSP, ImagePC, ImageDF, \
+                                CuvetteImageSPReduced, ImageSP, CuvetteImagePCReduced, ImagePC, CuvetteImageDFReduced, ImageDF, \
+                                CuvetteOffset, \
+                                Dif_Row_SP, Dif_Col_SP, Dif_Row_PC, Dif_Col_PC, Dif_Row_DF, Dif_Col_DF)</l>
+<l>endif</l>
+<c></c>
+<l>*affine_trans_image (CuvetteImageBFReduced, ImageAffinTrans, HomMat2DTranslate, 'constant', 'false')</l>
+<c>*----------------------------No Lens Inspection---------------------------------</c>
+<c>**Parameters</c>
+<l>NLErosionOffset                       := 30</l>
+<l>NLLowThresholdDF                      := 20</l>
+<l>NLHighThresholdDF                     := 20</l>
+<l>NLMaxLengthThresholdDF                := 300</l>
+<l>NLMinPercentLensDiameter              := 0.3</l>
+<l>NLStructFactorValidation              := 5</l>
+<c></c>
+<l>if(Enable_NoLens)</l>
+<l>      _NoLensInspection (CuvetteLensLocation, ImageDF, ImageSP, \
+                         NoLensLocation, DebugImageOut, DebugRegionOut, \
+                         IsStepMode, NLErosionOffset, NLLowThresholdDF, NLHighThresholdDF, NLMaxLengthThresholdDF, LensDiameter, NLMinPercentLensDiameter, NLStructFactorValidation, \
+                         IsNoLensValid, NoLensFlagSet, DebugMessageOut)</l>
+<c>      </c>
+<l>      if (IsNoLensValid = true)</l>
+<l>            IsPass:=false</l>
+<l>            ResultString := 'Fail: No Lens'</l>
+<l>            _AppendOverlayRegions (DefectRegions, NoLensLocation, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)</l>
+<l>            return()</l>
+<l>      endif</l>
+<l>endif</l>
+<c>*----------------------------Rough Lens Location---------------------------------*</c>
+<c>**Parameters</c>
+<l>RoughEdgeContrast                := 10</l>
+<l>MinimumGrayLens                  := 80</l>
+<l>MinRatioAreaAirBB                := 0.2</l>
+<l>MaxRatioAirBB                    := 1.4</l>
+<l>MaxRectangularAirBB              := 0.8</l>
+<l>HolesDilationOffset              := 200</l>
+<l>MinPercentDiameterArc            := 0.2</l>
+<l>MinStructFactor                  := 5</l>
+<c></c>
+<l>_RoughLensLocation (CuvetteImageBFReduced, CuvetteLensLocation,\
+                    RoughLensLocation, AirBubbleRegions,\
+                    RoughEdgeContrast, LensDiameter, AirBubbleThreshold, MaskSize, MinimumGrayLens, MinPercentDiameterArc, MinStructFactor, MaxRectangularAirBB, MinRatioAreaAirBB, MaxRatioAirBB, HolesDilationOffset, Width, Height,\
+                    IsValidRoughLens, IsAirBubble)</l>
+<c></c>
+<c></c>
+<l>if (IsValidRoughLens = false and Enable_NoLens = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := 'Fail: No Lens'</l>
+<l>      _AppendOverlayRegions (DefectRegions, RoughLensLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>      return()</l>
+<l>endif</l>
+<c></c>
+<c></c>
+<c></c>
+<c>*----Accurate Lens Location----*</c>
+<c>**Parameters</c>
+<l>SearchOffset                   := 70</l>
+<l>OffsetRadius                   := 35</l>
+<l>AccurateEdgeContrast           := 100</l>
+<l>ThresholdBF                    := 160</l>
+<c></c>
+<l>VarMaskSize                    := 40</l>
+<l>StarStdDevScale                := 0.7</l>
+<l>LensLocationSearchOffset       := 250</l>
+<l>AbsThreshold                   := 2</l>
+<l>ClutterDiameterOffset          := 150</l>
+<l>AirBubbleRadiusOffset          := 10</l>
+<l>LensDiameterOffset             := 500</l>
+<c></c>
+<c></c>
+<l>_AccurateLensLocation (CuvetteImageSPReduced, CuvetteLensLocation, RoughLensLocation, AirBubbleRegions, ImageBF, ImagePC, \
+                       AccurateLensLocation, EdgeRegionDilation, \
+                       MaskSize, AbsThreshold, ClutterDiameterOffset, LensDiameterOffset, StarStdDevScale, LensDiameterOffset, Width, Height, IsValidRoughLens, IsAirBubble, IsStepMode, SearchOffset, \
+                       IsValidAccurateLens)</l>
+<c></c>
+<l>if(IsValidAccurateLens = false and Enable_NoLens = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := 'Fail: No Lens'</l>
+<l>      _AppendOverlayRegions (DefectRegions, AccurateLensLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>      return()</l>
+<l>endif</l>
+<c></c>
+<c></c>
+<c>*----------------------------Rough Lens Location - Phase Contrast Illumintation---------------------------------*</c>
+<c>**Parameters</c>
+<l>RoughEdgeContrast_PC                := 10</l>
+<l>MinimumGrayLens_PC                  := 80</l>
+<l>MinRatioAreaAirBB_PC                := 0.15</l>
+<l>MaxRatioAirBB_PC                    := 1.4</l>
+<l>MaxRectangularAirBB_PC              := 0.85</l>
+<l>HolesDilationOffset_PC              := 200</l>
+<l>MinPercentDiameterArc_PC            := 0.2</l>
+<l>MinStructFactor_PC                  := 5</l>
+<c></c>
+<l>_RoughLensLocation_PhaseContrast (CuvetteImagePCReduced,\
+                    RoughLensLocationPC, \
+                    RoughEdgeContrast_PC, LensDiameter, AirBubbleThreshold, MaskSize, MinimumGrayLens_PC, MinPercentDiameterArc_PC, MinStructFactor_PC, MaxRectangularAirBB_PC, MinRatioAreaAirBB_PC, MaxRatioAirBB_PC, HolesDilationOffset_PC, Width, Height, \
+                    IsValidRoughLensPC)</l>
+<c></c>
+<c></c>
+<c>*----Accurate Lens Location - Dark Field----*</c>
+<c>**Parameters</c>
+<l>SearchOffset_DF                   := 70</l>
+<l>OffsetRadius_DF                   := 35</l>
+<l>AccurateEdgeContrast_DF           := 100</l>
+<l>ThresholdBF_DF                    := 160</l>
+<l>VarMaskSize_DF                    := 40</l>
+<l>StarStdDevScale_DF                := 0.7</l>
+<l>LensLocationSearchOffset_DF       := 250</l>
+<l>AbsThreshold_DF                   := 2</l>
+<l>ClutterDiameterOffset_DF          := 150</l>
+<l>AirBubbleRadiusOffset_DF          := 10</l>
+<l>LensDiameterOffset_DF             := 500</l>
+<c></c>
+<l>_AccurateLensLocation_DarkField (CuvetteImageDFReduced, CuvetteLensLocation, RoughLensLocation, AirBubbleRegions, ImageSP, ImagePC, \
+                       AccurateLensLocationDF, \
+                       MaskSize, AbsThreshold_DF, ClutterDiameterOffset_DF, LensDiameterOffset_DF, StarStdDevScale_DF, LensDiameterOffset_DF, Width, Height, IsValidRoughLens, IsAirBubble, IsStepMode, 2*SearchOffset_DF, \
+                       IsValidAccurateLensDF)</l>
+<c></c>
+<c>************* Torn Lens Inspection *******************************</c>
+<c></c>
+<c>********* Vision Params ************</c>
+<l>EdgeContrast:=40</l>
+<l>Edge_Max_Diameter:=200</l>
+<l>Thickness:=10.0</l>
+<l>Min_EdgeAnisometry:=3.0</l>
+<l>Max_NumHoles:=1.0</l>
+<l>Min_WtHtDiff:=350</l>
+<l>if(Enable_TornLens)</l>
+<l>      _TornLensCheck (CuvetteLensLocation, AccurateLensLocation, CuvetteImageSPReduced, RoughLensLocation, ImageSP, \
+                      TornLensLocation, DebugImageOut, DebugRegionOut, \
+                      IsStepMode, Dif_Row_SP, Dif_Col_SP, EdgeContrast, Edge_Max_Diameter, Thickness, Min_EdgeAnisometry, Max_NumHoles, Min_WtHtDiff, \
+                      IsTornLens, TornLensFlagSet, DebugMessageOut)</l>
+<c>      </c>
+<l>      if (IsTornLens = true)</l>
+<l>            IsPass:=false</l>
+<l>            ResultString := 'Fail: Torn Lens'</l>
+<l>            _AppendOverlayRegions (DefectRegions, AccurateLensLocation, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)</l>
+<l>            return()</l>
+<l>      else</l>
+<l>*             stop()</l>
+<l>      endif</l>
+<l>endif</l>
+<c>**************************************************************************</c>
+<c></c>
+<c>**--------------------------LensOutPosition----------------------**</c>
+<c>**Parameters</c>
+<l>LOPMinimumDistanceBorder := 6.0</l>
+<l>LOPMaximumDistanceCenter := 140</l>
+<l>LOPOpeningSizeNoise      := 50</l>
+<l>if(Enable_LensOutOfPosition)</l>
+<l>    _LensOutOfPosition (ImageSP, CuvetteLensLocation, RoughLensLocation, AccurateLensLocation, ImageDF, OutLensLocation, DebugImageOut, DebugRegionOut, IsStepMode, IsValidRoughLens, IsValidAccurateLens, LOPMinimumDistanceBorder, LOPMaximumDistanceCenter, LOPOpeningSizeNoise, Dif_Row_SP, Dif_Col_SP, IsLensOutOfPosition, LensOutPositionFlagSet, DebugMessageOut)</l>
+<c>      </c>
+<l>      if (IsLensOutOfPosition = true)</l>
+<l>            IsPass:=false</l>
+<l>            ResultString := 'Fail: Lens Out of Position\n'</l>
+<l>            _AppendOverlayRegions (DefectRegions, OutLensLocation, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)</l>
+<l>            return()</l>
+<l>      endif</l>
+<l>endif</l>
+<c>              </c>
+<c>**------------------------MultiplelensesGeometry---------------------**</c>
+<c>**Parameters</c>
+<l>MLMinCircularity        := 0.4</l>
+<l>MLDilationIntersectSize := 30</l>
+<l>MLMinAreaGap            := 0.005</l>
+<l>MLMinAreaHalfCircle     := 250</l>
+<c></c>
+<l>if(Enable_MultipleLens)</l>
+<l>    _MultipleLensesGeometry (ImageBF, RoughLensLocation, CuvetteLensLocation, CuvetteImageSPReduced, AccurateLensLocation, ImageSP, ImageDF, MultipleLensesGeometryLocation, DebugImageOut, DebugRegionOut, TornLensLocation, IsStepMode, IsValidRoughLens, MLMinAreaGap, MLMinCircularity, MLDilationIntersectSize, MLMinAreaHalfCircle, Dif_Row_SP, Dif_Col_SP, IsMultipleLensesGeometry, MultipleLensesGeometryFlagSet, DebugMessageOut, IsTornLens, TornLensFlagSet)</l>
+<c>     </c>
+<l>      if (IsMultipleLensesGeometry = true)    </l>
+<l>            IsPass:=false</l>
+<l>            ResultString := 'Fail: Multiple Lenses Geometry\n'</l>
+<l>            _AppendOverlayRegions (DefectRegions, MultipleLensesGeometryLocation, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)</l>
+<l>            return()</l>
+<l>      endif</l>
+<c>      </c>
+<l>*       if (IsTornLens = true and Enable_TornLens = true)</l>
+<l>*             IsPass:=false</l>
+<l>*             ResultString := 'Fail: Torn Lens\n'</l>
+<l>*             _AppendOverlayRegions (DefectRegions, TornLensLocation, \
+                                   DefectRegions, \
+                                   RegionColors, 'red', RegionColors)</l>
+<l>*             return()</l>
+<l>*       endif</l>
+<l>endif</l>
+<c>**-------------------------Multiplelens------------------------**</c>
+<c>**Parameters</c>
+<l>MLMinAreaGap := 1500</l>
+<l>MLValidNoise := 3</l>
+<l>MLPhaseStep    := 10</l>
+<c></c>
+<l>if(Enable_MultipleLens)</l>
+<l>    _MultipleLenses (ImageSP, AccurateLensLocation, CuvetteLensLocation, CuvetteImagePCReduced, CuvetteImageBFReduced, RoughLensLocation,\
+                     MultipleLensesLocation, DebugImageOut, DebugRegionOut, \
+                     IsStepMode, MLMinAreaGap, MLValidNoise, MLPhaseStep, IsValidAccurateLens, Dif_Row_SP, Dif_Col_SP,\
+                     IsMultipleLenses, MultipleLensesFlagSet, DebugMessageOut)</l>
+<c>      </c>
+<l>      if (IsMultipleLenses = true)</l>
+<l>            IsPass:=false</l>
+<l>            ResultString := 'Fail: Multiple Lenses\n'</l>
+<l>            _AppendOverlayRegions (DefectRegions, MultipleLensesLocation, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)</l>
+<l>            return()</l>
+<l>      endif</l>
+<l>endif</l>
+<l>*return()</l>
+<c></c>
+<c>**-------------------------Lens not Completely Set in Cuvette------------------------**</c>
+<l>    derivate_gauss (ImageBF, DerivGauss, 5, 'mean_curvature')</l>
+<c>***** Vision Parameters *************</c>
+<l>Min_HystThreshhold := 5</l>
+<l>Max_HystThreshhold :=15</l>
+<l>LensShrink_Contrast :=60</l>
+<l>Edge_Contrast := 150</l>
+<l>LensSurface_ErosionFactor :=45.5</l>
+<l>Min_Diameter :=20</l>
+<l>Max_Roundness:=0.75</l>
+<l>Max_Convexity:=0.75</l>
+<l>Min_InnerRadius:=8.0</l>
+<l>if(Enable_LensNotSettled)</l>
+<l>    _LensSettlementCheck (AccurateLensLocation, CuvetteImageSPReduced, ImageSP, ImageBF, RoughLensLocation,\
+                          LensNotSettledLocation, DebugImageOut, DebugRegionOut,\
+                          IsStepMode, Dif_Row_SP, Dif_Col_SP, Min_HystThreshhold, Max_HystThreshhold, LensShrink_Contrast, Edge_Contrast, LensSurface_ErosionFactor, Min_Diameter, Max_Roundness, Max_Convexity, Min_InnerRadius,\
+                          IsLensNotSettled, LensNotSettledFlagSet, DebugMessageOut)</l>
+<c>      </c>
+<l>      if (IsLensNotSettled = true)</l>
+<l>            IsPass:=false</l>
+<l>            ResultString := 'Fail: Lens Not Settled\n'</l>
+<l>            _AppendOverlayRegions (DefectRegions, LensNotSettledLocation, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)</l>
+<l>            return()</l>
+<l>      endif</l>
+<l>endif</l>
+<c></c>
+<c></c>
+<c>*******************************************************************************</c>
+<l>fill_up (AccurateLensLocationDF, RegionFillUp)</l>
+<c></c>
+<c>*********************************** Lens Particle Check ****************************</c>
+<c></c>
+<c>***** Vision Parameters *************</c>
+<l>LensParticle_MinDiameter   := 30</l>
+<l>LensParticle_MinConvexity  := 0.35</l>
+<l>LensParticle_Anisometry    := 1.25</l>
+<l>LensParticle_MeanGrayValue := 70</l>
+<l>if(Enable_LensParticle)</l>
+<l>    _LensParticleCheck (AccurateLensLocation, ImageSP, ImageBF, RoughLensLocation,\
+                        LensParticeRegion, DebugImageOut, DebugRegionOut,\
+                        Dif_Row_SP, Dif_Col_SP, IsStepMode, LensParticle_MinDiameter, LensParticle_MinConvexity, LensParticle_Anisometry, LensParticle_MeanGrayValue,\
+                        IsLensPartice, LensParticleFlagSet, DebugMessageOut)</l>
+<c>      </c>
+<l>      if (IsLensPartice = true)</l>
+<l>            IsPass:=false</l>
+<l>            ResultString := 'Fail: Lens Particle\n'</l>
+<l>            _AppendOverlayRegions (DefectRegions, LensParticeRegion, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)</l>
+<l>*             return()</l>
+<l>      endif</l>
+<l>endif</l>
+<c>*******************************************************************************</c>
+<c>*----------------------------Optical Lens Location---------------------------------*</c>
+<c>**Parameters</c>
+<l>LenticularDistance          := 280</l>
+<l>OpticalLensLocationDiameter := 840</l>
+<c>* Calibration -&gt; mm, um per pixel</c>
+<c>* Example: 1 pixel = 3.5 um</c>
+<c>* Lenticular Distance in Micrometer (customer given): 980 um -&gt; convert to pixel: 980/3.5</c>
+<c></c>
+<l>_OpticalLensLocation (AccurateLensLocation, ImageBF, ImageSP, ImagePC, ImageDF, \
+                      OpticalLensLocation, OpticalLensImageBFReduced, OpticalLensImageSPReduced, OpticalLensImagePCReduced, OpticalLensImageDFReduced, \
+                      LenticularDistance, OpticalLensLocationDiameter, OffsetRadius, IsValidRoughLens)</l>
+<c></c>
+<c></c>
+<c></c>
+<c>*----Lenticular Lens Location----*</c>
+<l>_LenticularLensLocation (OpticalLensLocation, ImageBF, AccurateLensLocation, \
+                         LenticularLensLocation, LenticularLensImageReduced, \
+                         IsLenticular)</l>
+<c></c>
+<l>if (IsLenticular = false)</l>
+<l>      ResultString := 'Fail: Lenticular Lens Location\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, LenticularLensLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>*       return ()</l>
+<l>endif</l>
+<c></c>
+<l>count_seconds (End)</l>
+<l>global tuple LensLocationTime</l>
+<l>LensLocationTime     := LensLocationTime + (End - Start)</l>
+<c></c>
+<c></c>
+<c></c>
+<c></c>
+<c>**-----------DEFECTS-------------**</c>
+<c></c>
+<c>**--------------------------Circle Sector-------------------**</c>
+<c>** Calculate parameters for Circle Sector **</c>
+<c>* [1-15] Rough Lens Closing Size (use when Rough Lens is not connected)</c>
+<l>ClosingCircleSize     := 7.0</l>
+<c>* [10-30] Edge's Circle Partition Size</c>
+<l>CircleSectorStep      := 30</l>
+<c></c>
+<l>_GenCircleSector (RoughLensLocation, \
+                  CircleSectorRegion, CircleSectorOverlapRegion, CircleSectorOverlapNew, \
+                  ClosingCircleSize, LensDiameter/1.5, CircleSectorStep, LensDiameter, \
+                  SectorCircumference)</l>
+<c></c>
+<c>*---Flipped Lens Detect---*</c>
+<l>count_seconds (Start)</l>
+<c>**Flipped Lens Parameters**</c>
+<c>* [1-2] Min Edge Thickness for Flipped Lens</c>
+<l>MinFlippedThickness := 1.0</l>
+<c>* [1-10] Max Edge Thickness for Flipped Lens</c>
+<l>MaxFlippedThickness := 9.0</l>
+<c></c>
+<l>* _FlippedLensDetect (ImageSP, RoughLensLocation, CircleSectorRegion, \
+                    FlippedLensLocation, DebugImageOut, DebugRegionOut, \
+                    IsStepMode, SectorCircumference, ClosingCircleSize, MinFlippedThickness, MaxFlippedThickness, \
+                    IsFlippedLens, FlippedFlagSet, DebugMessageout)</l>
+<c></c>
+<l>* if (IsFlippedLens = true)</l>
+<l>*       ResultString := ResultString + 'Defect: Flipped Lens\n'</l>
+<l>*       _AppendOverlayRegions (DefectRegions, FlippedLensLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>*       return ()</l>
+<l>* endif</l>
+<c></c>
+<l>count_seconds (End)</l>
+<l>global tuple FlippedLensTime</l>
+<l>FlippedLensTime := FlippedLensTime + (End - Start)</l>
+<c></c>
+<c>*----Hammer Edge----*</c>
+<c>**Parameters**</c>
+<c>* [3.5-15] Accurate Lens Closing </c>
+<l>ClosingCircleSize        := 7.0</l>
+<c>* [0.85-0.99] Maximum Circularity of Hammer Edge Lens (Use to Distinguish from Double Edge)</c>
+<l>HammerEdgeMaxCircularity := 0.985</l>
+<c>* [10-30] Edge's Circle Partition Size</c>
+<l>CircleSectorStep         := 30</l>
+<c>* [6-10] Minimum Hammer Edge Thickness</c>
+<l>MinHammerThickness       := 15.0</l>
+<c>* [180-220] Hammer Edge Minimum Brightness</c>
+<l>DFThreshold              := 200</l>
+<c>* [9-18] Minimum Area checking for Hammer Edge</c>
+<l>MinHammerArea            := 20</l>
+<c>* [10-50] Highlight Size of Hammer Edge Region</c>
+<l>DilationRadius           := 20.0</l>
+<c></c>
+<l>if(Enable_Hammer_Edge)</l>
+<l>_HammerEdgeDetect (ImageBF, ImageDF, AccurateLensLocation, CircleSectorRegion, \
+                   HammerEdgeRegion, DebugImageOut, DebugRegionOut, \
+                   IsStepMode, ClosingCircleSize, HammerEdgeMaxCircularity, SectorCircumference, MinHammerThickness, DFThreshold, MinHammerArea, DilationRadius, \
+                   IsHammerEdge, HammerFlagSet, DebugMessageout)</l>
+<c></c>
+<l>if (IsHammerEdge = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Hammer Edge\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, HammerEdgeRegion, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>endif</l>
+<l>endif</l>
+<c>*--------------------------------Edge Air Bubble------------------------------*</c>
+<c>*[0.2-0.8] Minimum Air Bubble Circularity</c>
+<l>ABContourMinAirBubbleCircularity := 0.2</l>
+<c>*[2.5-4.5] Air Bubble Opening Size</c>
+<l>ABAirBubbleOpeningSize           := 2.5</l>
+<c>*[30-130] Low Contrast of Edge detail</c>
+<l>ABEdgesSubPixLow                 := 30</l>
+<c>*[20-50] Difference between Low and High Contrast of Edge detail</c>
+<l>ABEdgesSubPixDif                 := 20</l>
+<c>*[1-10] Lines Gauss Width</c>
+<l>ABLinesGaussWidth                := 2</l>
+<c>*[20-100] Lines Gauss Contrast</c>
+<l>ABLinesGaussContrast             := 30</l>
+<c></c>
+<l>_EdgeAirBubbleFinding (AccurateLensLocation, ImageBF, CuvetteLensLocation, ImageDF, \
+                       EdgeAirBubbleRegion, \
+                       ABEdgesSubPixDif, ABContourMinAirBubbleCircularity, ABLinesGaussWidth, ABLinesGaussContrast)</l>
+<c></c>
+<c>**-----------------POLAR TRANSFORMATION-----------------**</c>
+<c>**Parameters</c>
+<l>EdgeInspectionDilationSize     := 30</l>
+<l>PolarOverlapDegree               := 30</l>
+<l>RadiusOffset                          :=  30</l>
+<c></c>
+<l>_PolarTransform (AccurateLensLocation, CuvetteImageBFReduced, CuvetteImageDFReduced, CuvetteImagePCReduced, CuvetteImageSPReduced, \
+                 PolarTransImageBF, PolarTransImageDF, PolarTransImagePC, PolarTransRegion, PolarTransImageSP,\
+                 EdgeInspectionDilationSize, PolarOverlapDegree, RadiusOffset, \
+                 PolarRowLens, PolarColumnLens, PolarDistanceMin, PolarDistanceMax, PolarWidth, PolarHeight)</l>
+<c></c>
+<c></c>
+<c>*---Double Edge Detect---*</c>
+<l>DEDiameter                                               := 10</l>
+<c></c>
+<l>DEEdgeRegionDilationRadiusPC                := 13</l>
+<l>DEAbsThresholdLightPC                            := 30</l>
+<l>DEScaleThresholdDarkCoverDarkPC         :=  0.3</l>
+<l>DEAbsThresholdHighContrastDarkPC         := 30</l>
+<c></c>
+<l>DEMinHeightBigDefectPC                          := 6</l>
+<l>DEContrastBigDarkCoverPC                      := 50 </l>
+<l>DEContrastBigHighContrastPC                   := 70 </l>
+<c></c>
+<c></c>
+<c></c>
+<l>DELowThresholdDF                                   := 10</l>
+<l>DEHighThresholdDF                                  := 25</l>
+<l>DELengthThresholdDF                               := 10</l>
+<l>DEGraySpaceDF                                       := 50</l>
+<l>DEThresholdLineDF                                   := 80</l>
+<l>DEThresholdDistortedLineDF                      := 200</l>
+<l>DEMinThicknessDF                                    := 7</l>
+<l>DEContrastRecheckDF                               := 40</l>
+<l>DEDistanceVariationDF                               := 500</l>
+<c></c>
+<l>DEHeightCandidatesBF                               := 7</l>
+<l>DERatioWidthHeightBF                               := 100</l>
+<c></c>
+<l>DELensEdgeClosingRadiusSP                     := 5</l>
+<l>DEMaxThicknessSP                                     := 3 </l>
+<l>DEAbsThresholdSP                                      := 1</l>
+<l>DEMaxDistanceRoughLensSP                    := 5</l>
+<l>DEConstrastSP                                          := 20</l>
+<l>DERecheckAbsThresholdSP                        := 10</l>
+<c></c>
+<c>***-------------------------------------------------</c>
+<l>if(Enable_DoubleEdge)</l>
+<l>_DoubleEdgeDefect (ImageBF, ImageSP, ImagePC, ImageDF, PolarTransImageBF, PolarTransImagePC, CuvetteImagePCReduced, AccurateLensLocation, RoughLensLocation, EdgeAirBubbleRegion, CircleSectorRegion, CircleSectorOverlapRegion, AirBubbleRegions,\
+                   DoubleEdgeLocation, CandidatesPC, \
+                   DEEdgeRegionDilationRadiusPC, DEAbsThresholdLightPC, DEDiameter, DEScaleThresholdDarkCoverDarkPC, DEMinHeightBigDefectPC, DEContrastBigDarkCoverPC, DEContrastBigHighContrastPC, DELowThresholdDF, DEHighThresholdDF, DELengthThresholdDF, DEMinThicknessDF, DEThresholdLineDF, DEGraySpaceDF, DEThresholdDistortedLineDF, DEContrastRecheckDF, DEDistanceVariationDF, DERatioWidthHeightBF, DEHeightCandidatesBF, DEAbsThresholdSP, DELensEdgeClosingRadiusSP, DEMaxThicknessSP, DERecheckAbsThresholdSP, DEMaxDistanceRoughLensSP, DEConstrastSP, PolarRowLens, PolarHeight, PolarColumnLens, PolarOverlapDegree, PolarDistanceMin, RadiusOffset, PolarDistanceMax, DEAbsThresholdHighContrastDarkPC, \
+                   IsDoubleEdge, IsDoubleEdgeBF, IsDoubleEdgeSP, IsDoubleEdgePC, IsDoubleEdgeDF, IsDoubleEdgeDFU)</l>
+<c></c>
+<l>if (IsDoubleEdge = false)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Double Edge \n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, DoubleEdgeLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>endif</l>
+<l>endif</l>
+<c>*---Edge Tear Detect---*</c>
+<c>***Edge Tear Detect Parameters***</c>
+<c></c>
+<c>**General Parameters**</c>
+<c>*[20-50] Inspection Zone of Edge</c>
+<l>EdgeInspectionDilationSize     := 30</l>
+<c>*[5-20] Closing not connected Edge detail</c>
+<l>EdgeDetailClosing              := 15</l>
+<c>*[15-50] Radius Offset of Polar transform</c>
+<l>RadiusOffset                   := 30</l>
+<c>*[20-50] Overlap Degree of Polar transform</c>
+<l>PolarOverlapDegree             := 30</l>
+<c>*[1.5-7] Top Hat's Height Factor of Top Edge Region</c>
+<l>TopEdgeTopHatHeightFactor      := 3</l>
+<c>*[3-15] Top Hat's Width Factor of Top Edge Region</c>
+<l>TopEdgeTopHatWidthFactor       := 7</l>
+<c>*[1.5-7] Top Hat's Height Factor of Bot Edge Region</c>
+<l>BotEdgeTopHatHeightFactor      := 2</l>
+<c>*[3-15] Top Hat's Width Factor of Bot Edge Region</c>
+<l>BotEdgeTopHatWidthFactor       := 2</l>
+<c>*[10-50] Top Hat's Mean Gray Offset for collecting dark details only</c>
+<l>TopHatMeanGrayOffset           := 20</l>
+<c>*[1.5-5] Minimum Height of Top Hat details</c>
+<l>TopHatMinHeight                := 2.5</l>
+<c>*[0.5-0.9] Maximum Rectangularity of Top Hat details</c>
+<l>TopHatMaxRect                  := 0.88</l>
+<c>* Var Threshold Width </c>
+<l>PolarVarWidth                  := 53</l>
+<c>* Var Threshold Height</c>
+<l>PolarVarHeight                 := 13</l>
+<c>* Defect Region Contrast</c>
+<l>PolarVarContrast               := 30</l>
+<c>*[4-15] Minimum Difference between Max and Min Height for Edge Tear</c>
+<l>PolarMinMaxDif                 := 5</l>
+<c>*[0.2-0.8] Minimum Air Bubble Circularity</c>
+<l>ContourMinAirBubbleCircularity := 0.2</l>
+<c></c>
+<c>**Old Data Parameters**</c>
+<c>*[2.5-4.5] Air Bubble Opening Size</c>
+<l>* AirBubbleOpeningSize           := 3.5</l>
+<c>*[30-130] Low Contrast of Edge detail</c>
+<l>* EdgesSubPixLow                 := 90</l>
+<c>*[20-50] Difference between Low and High Contrast of Edge detail</c>
+<l>* EdgesSubPixDif                 := 20</l>
+<c>*[1-10] Lines Gauss Width</c>
+<l>* LinesGaussWidth                := 5</l>
+<c>*[20-100] Lines Gauss Contrast</c>
+<l>* LinesGaussContrast             := 30</l>
+<c></c>
+<c>**New Data Parameters**</c>
+<c>*[2.5-4.5] Air Bubble Opening Size</c>
+<l>AirBubbleOpeningSize           := 2.5</l>
+<c>*[30-130] Low Contrast of Edge detail</c>
+<l>EdgesSubPixLow                 := 30</l>
+<c>*[20-50] Difference between Low and High Contrast of Edge detail</c>
+<l>EdgesSubPixDif                 := 20</l>
+<c>*[1-10] Lines Gauss Width</c>
+<l>LinesGaussWidth                := 2</l>
+<c>*[20-100] Lines Gauss Contrast</c>
+<l>LinesGaussContrast             := 30</l>
+<c></c>
+<c>******Allowed : 5 Tears on edge &lt;= 1.0x1.0mm(0.07x0.07mm)******</c>
+<c>**** Considering 6 microns per pixel ****</c>
+<l>Tear_Min_Length_in_mm:=1.0</l>
+<c></c>
+<l>if(Enable_EdgeTear)</l>
+<l>_EdgeTearInspect (CuvetteImageBFReduced, AccurateLensLocation, CuvetteImageDFReduced, CuvetteImageSPReduced, \
+                  EdgeTearRegion, DebugImageOut, DebugRegionOut, \
+                  IsStepMode, EdgeInspectionDilationSize, EdgeDetailClosing, PolarOverlapDegree, RadiusOffset, TopEdgeTopHatHeightFactor, TopEdgeTopHatWidthFactor, BotEdgeTopHatHeightFactor, BotEdgeTopHatWidthFactor, TopHatMeanGrayOffset, TopHatMinHeight, TopHatMaxRect, PolarVarWidth, PolarVarHeight, PolarVarContrast, PolarMinMaxDif, AirBubbleOpeningSize, EdgesSubPixLow, EdgesSubPixDif, ContourMinAirBubbleCircularity, LinesGaussWidth, LinesGaussContrast, Tear_Min_Length_in_mm, \
+                  IsEdgeTear, EdgeTearFlagSet, DebugMessageout)</l>
+<c></c>
+<l>if (IsEdgeTear = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Edge Tear\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, EdgeTearRegion, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>else</l>
+<l>*stop()</l>
+<l>endif</l>
+<l>endif</l>
+<c>*---ClippedEdge---*</c>
+<c>***Clipped Edge Parameters***</c>
+<c>**General Parameters**</c>
+<c>*[20-50] Inspection Zone of Edge</c>
+<l>ClippedEdgeInspectionDilationSize     := 30</l>
+<c>*[5-20] Closing not connected Edge detail</c>
+<l>ClippedEdgeDetailClosing              := 15</l>
+<c>*[15-50] Radius Offset of Polar transform</c>
+<l>ClippedRadiusOffset                   := 30</l>
+<c>*[20-50] Overlap Degree of Polar transform</c>
+<l>ClippedPolarOverlapDegree             := 30</l>
+<c>*[1.5-7] Top Hat's Height Factor of Bot Edge Region</c>
+<l>ClippedBotEdgeTopHatHeightFactor      := 2</l>
+<c>*[3-15] Top Hat's Width Factor of Bot Edge Region</c>
+<l>ClippedBotEdgeTopHatWidthFactor       := 13</l>
+<c>*[10-50] Top Hat's Mean Gray Offset for collecting dark details only</c>
+<l>ClippedTopHatMeanGrayOffset           := 20</l>
+<c>*[5-13] Minimum Height of Top Hat details</c>
+<l>ClippedTopHatMinHeight                := 5</l>
+<c>*[0.5-0.9] Maximum Rectangularity of Top Hat details</c>
+<l>ClippedTopHatMaxRect                  := 0.8</l>
+<c>* Var Threshold Width </c>
+<l>ClippedPolarVarWidth                  := 53</l>
+<c>* Var Threshold Height</c>
+<l>ClippedPolarVarHeight                 := 13</l>
+<c>* Defect Region Contrast</c>
+<l>ClippedPolarVarContrast               := 30</l>
+<c></c>
+<l>ClippedRegionExpandNum                := 5</l>
+<c></c>
+<l>ClippedEdgeMinDif                     := 20</l>
+<c></c>
+<l>if(Enable_ClippedEdge)</l>
+<l>      _ClippedEdgeDetect (ImageSP, AccurateLensLocation, ImageDF, \
+                          ClippedEdgeRegion, DebugImageOut, DebugRegionOut, \
+                          IsStepMode, ClippedEdgeInspectionDilationSize, ClippedEdgeDetailClosing, ClippedPolarOverlapDegree, ClippedRadiusOffset, ClippedBotEdgeTopHatHeightFactor, ClippedBotEdgeTopHatWidthFactor, ClippedTopHatMeanGrayOffset, ClippedTopHatMinHeight, ClippedTopHatMaxRect, ClippedPolarVarWidth, ClippedPolarVarHeight, ClippedPolarVarContrast, ClippedRegionExpandNum, ClippedEdgeMinDif, Dif_Row_SP, Dif_Col_SP, \
+                          IsClippedEdge, ClippedEdgeFlagSet, DebugMessageOut)</l>
+<c></c>
+<l>if (IsClippedEdge = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Clipped Edge\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, ClippedEdgeRegion, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<c>      </c>
+<l>*       return ()</l>
+<l>endif</l>
+<l>endif</l>
+<c>******************************* EHACM DEFECT **************************</c>
+<c></c>
+<c>***** Vision Params ************</c>
+<l>DualThreshold_MinSize := 20</l>
+<l>DualThreshold_MinGray := 5</l>
+<l>MaskSize              := 35</l>
+<l>Contrast              := 10</l>
+<l>MinGrayDeviation      := 100</l>
+<l>MinDiameter           := 50</l>
+<c></c>
+<l>if(Enable_EHACM)</l>
+<l>      _EHACMDefect (AccurateLensLocation, EdgeRegionDilation, CircleSectorOverlapNew, ImageSP, \
+                    EHACM_DefectRegion, DebugImageOut, DebugRegionOut, \
+                    Dif_Row_SP, Dif_Col_SP, IsStepMode, DualThreshold_MinSize, DualThreshold_MinGray, MaskSize, Contrast, MinGrayDeviation, MinDiameter, \
+                    IsEHACMDefect, EHACMFlagSet, DebugMessageOut)</l>
+<c>      </c>
+<l>      if (IsEHACMDefect = true)</l>
+<l>            IsPass:=false</l>
+<l>            ResultString := ResultString + 'Defect: EHACM DEFECT\n'</l>
+<l>            _AppendOverlayRegions (DefectRegions, EHACM_DefectRegion, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)</l>
+<l>      endif</l>
+<l>endif</l>
+<c>***********************************************************************</c>
+<c></c>
+<c>*---Edge Flash---*</c>
+<c>***Parameters***</c>
+<c>*[10-25] </c>
+<l>FlashEdgeClosingSize      := 20</l>
+<c>*[3-7] </c>
+<l>FlashMaxHeight                := 6</l>
+<c>*[0.5-.09] </c>
+<l>FlashMaxRectShape         := 0.88</l>
+<c>*[0.27-0.5] </c>
+<l>FlashMaxSmoothDistance := 0.35</l>
+<c>*[3-50] </c>
+<l>EdgeAirBubbleMinArea   := 4</l>
+<c></c>
+<l>if(Enable_FlashDefect)</l>
+<l>_EdgeFlashDetect (ImageBF, ImageDF, PolarTransImageBF, AccurateLensLocation, PolarTransRegion, EdgeAirBubbleRegion, \
+                  EdgeFlashRegion, DebugImageOut, DebugRegionOut, \
+                  IsStepMode, FlashEdgeClosingSize, PolarHeight, PolarWidth, FlashMaxHeight, FlashMaxRectShape, PolarRowLens, PolarColumnLens, PolarOverlapDegree, PolarDistanceMin, RadiusOffset, PolarDistanceMax, Width, Height, FlashMaxSmoothDistance, EdgeAirBubbleMinArea, \
+                  IsEdgeFlash, FLashFlagSet, DebugMessageout)</l>
+<c></c>
+<l>if (IsEdgeFlash = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Egde Flash\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, EdgeFlashRegion, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<c>      </c>
+<l>      return ()</l>
+<l>endif</l>
+<l>endif</l>
+<c></c>
+<c></c>
+<c>*--------------------------------Underdose------------------------------*</c>
+<c>***Underdose Parameters***</c>
+<l>UD_minDiameter     := 100</l>
+<l>UD_maxStructFactor := 3.5</l>
+<l>UD_minConvexity    := 0.88</l>
+<l>UD_minRoundness    := 0.6</l>
+<c></c>
+<l>UD_Big_minDiameter     := 250</l>
+<l>UD_Big_maxStructFactor := 10</l>
+<l>UD_Big_minConvexity    := 0.65</l>
+<l>UD_Big_minRoundness    := 0.45</l>
+<c></c>
+<l>if (Enable_Underdose)</l>
+<l>    _UnderdoseDetect (RoughLensLocation, ImagePC, CuvetteImageSPReduced, CuvetteImageBFReduced, ImageSP, ImageBF, ImageDF, \
+                      UDRegions, DebugImageOut, DebugRegionOut,\
+                      IsStepMode, UD_minDiameter, UD_maxStructFactor, UD_minConvexity, UD_minRoundness, \
+                      UD_Big_minDiameter, UD_Big_maxStructFactor, UD_Big_minConvexity, UD_Big_minRoundness,\
+                      IsUndedose, UnderdoseFlagSet, DebugMessageOut)</l>
+<c>    </c>
+<l>    if (IsUndedose = true)</l>
+<l>          IsPass:=false</l>
+<l>        ResultString := ResultString + 'Defect: Underdose\n'</l>
+<l>        _AppendOverlayRegions (DefectRegions, UDRegions, \
+                               DefectRegions, \
+                               RegionColors, 'red', RegionColors)</l>
+<l>*         return ()</l>
+<l>    endif</l>
+<l>endif</l>
+<c></c>
+<c></c>
+<c>*--------------------------------Roadmap------------------------------*</c>
+<c>***Parameters</c>
+<c>* [3-9]</c>
+<l>RMMeanImageSize    := 3</l>
+<c>* [7-15]</c>
+<l>RMMinStructFactor    := 10</l>
+<c>* [15-30]</c>
+<l>RMMinDetails            := 25</l>
+<c>* [100-150]</c>
+<l>RMLocalDistance      := 130</l>
+<c>* [100-300]</c>
+<l>RMRemoveRegionRadius := 300</l>
+<c></c>
+<l>if(Enable_RoadMap)</l>
+<l>_RoadmapInspect (ImageSP, RoughLensLocation, AccurateLensLocation, PolarTransImageBF, \
+                 RoadmapRegion, DebugImageOut, DebugRegionOut,\
+                 IsStepMode, Width, Height, RMRemoveRegionRadius, RMMeanImageSize, RMMinStructFactor, RMMinDetails, RMLocalDistance,\
+                 IsRoadmap, RoadmapFlagSet, DebugMessageOut)</l>
+<c></c>
+<l>if (IsRoadmap = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Roadmap\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, RoadmapRegion, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>*       return ()</l>
+<l>endif</l>
+<l>endif</l>
+<c></c>
+<c>*--------------------------------Starburst------------------------------*</c>
+<c>***Parameters</c>
+<l>SBVarThresholdMaskGlobal   := 21</l>
+<l>SBVarThresholdValueGlobal  := 10</l>
+<l>SBMinGrayEntropyBF         := 4.4</l>
+<l>SBEmphasizeMaskSS          := 11</l>
+<l>SBEmphasizeScaleSS         := 5</l>
+<l>SBBrightContrastSS         := 15</l>
+<l>SBEmphasizeMaskPC          := 7</l>
+<l>SBEmphasizeScalePC         := 7</l>
+<l>SBBrightContrastPC         := 10</l>
+<l>SBDarkContrastPC           := 70</l>
+<l>SBMaxSmallStarburstSize    := 9.5</l>
+<l>SBNumOfSmallStarburstValid := 4</l>
+<c></c>
+<l>if(Enable_StarBurst)</l>
+<l>_StarburstDetect (ImageBF, ImageSP, ImagePC, RoughLensLocation, LenticularLensLocation, OpticalLensLocation, \
+                  StarburstRegion, DebugImageOut, DebugRegionOut, \
+                  IsStepMode, SBVarThresholdMaskGlobal, SBVarThresholdValueGlobal, SBMinGrayEntropyBF, SBEmphasizeMaskSS, SBEmphasizeScaleSS, SBBrightContrastSS, SBEmphasizeMaskPC, SBEmphasizeScalePC, SBMaxSmallStarburstSize, SBNumOfSmallStarburstValid, \
+                  IsStarburst, StarburstFlagSet, DebugMessageOut)</l>
+<c></c>
+<l>if (IsStarburst = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Star Burst\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, StarburstRegion, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>*       return ()</l>
+<l>endif</l>
+<l>endif</l>
+<c></c>
+<c>*--------------------------------Visitinct------------------------------*</c>
+<c>***Parameters</c>
+<c>* [40-70]</c>
+<l>VIScaleImgRange         := 55</l>
+<c>* [25-VIScaleImgRange]</c>
+<l>VIScaleImgGray          := 50</l>
+<c>* [50-90]</c>
+<l>VIVarThresholdMask      := 70</l>
+<c>* [40-70]</c>
+<l>VIMinDiameter           := 60</l>
+<c>* [4-7]</c>
+<l>VIMinStructFactor       := 5</l>
+<c>* [7-15]</c>
+<l>VIMinDistanceDifference := 10</l>
+<c></c>
+<l>if(Enable_VisitintInclusion)</l>
+<l>_VisitinctInclusionDetect (ImageSP, ImagePC, RoughLensLocation, \
+                           VisitinctInclusionRegion, DebugImageOut, DebugRegionOut, \
+                           IsStepMode, VIScaleImgRange, VIScaleImgGray, VIVarThresholdMask, VIMinDiameter, VIMinStructFactor, VIMinDistanceDifference, \
+                           IsVisitinctInclusion, VisitinctInclusionFlagSet, DebugMessageOut)</l>
+<c></c>
+<l>if (IsVisitinctInclusion = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Visitinct Inclusion\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, VisitinctInclusionRegion, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>*       return ()</l>
+<l>endif</l>
+<l>endif</l>
+<c>**-----------------------------DONG KHOA'S INSPECTION TASKS-----------------------------------**</c>
+<c>*----------------------------Non Circular---------------------------------*</c>
+<c>**Parameters</c>
+<l>MinDiameterDiffer := 70</l>
+<l>MinLensCircularity  := 0.9</l>
+<l>if(Enable_NonCircular)</l>
+<l>    _NonCircularInspect (AccurateLensLocation, \
+                         NonCircularLocation,\
+                         MinDiameterDiffer, MinLensCircularity, IsStepMode, Dif_Row_SP, Dif_Col_SP,\
+                         IsNonCircular)</l>
+<c>      </c>
+<l>      if (IsNonCircular = true)</l>
+<l>            IsPass:=false</l>
+<l>            ResultString := ResultString + 'Defect: NonCircular\n'</l>
+<l>            _AppendOverlayRegions (DefectRegions, NonCircularLocation, \
+                                   DefectRegions, \
+                                   RegionColors, 'green', RegionColors)            </l>
+<l>      endif</l>
+<l>endif</l>
+<c></c>
+<c>*----------------------------Edge Gap---------------------------------*</c>
+<l>IsValidEdgeGap := false</l>
+<l>gen_empty_obj (EdgeGapLocation)</l>
+<c></c>
+<c>**Parameters</c>
+<l>ClosingTopHatOffset := 10</l>
+<l>ClosingBotHatOffset := 5</l>
+<l>RectangleLocalWidth := 100</l>
+<l>RectangleLocalHeight := 40</l>
+<l>WidthGapImageDFOffset := 50</l>
+<c></c>
+<l>if(Enable_EdgeGap)</l>
+<l>_EdgeGapInspection (AccurateLensLocation, CuvetteImageBFReduced, CuvetteImageDFReduced, PolarTransImageBF, EdgeAirBubbleRegion, \
+                    EdgeGapLocation, \
+                    OffsetRadius, ClosingTopHatOffset, ClosingBotHatOffset, RectangleLocalWidth, RectangleLocalHeight, Width, Height, IsStepMode, PolarRowLens, PolarColumnLens, PolarOverlapDegree, PolarDistanceMin, RadiusOffset, PolarDistanceMax, \
+                    IsValidEdgeGap)</l>
+<c></c>
+<c></c>
+<l>if (IsValidEdgeGap = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Edge Gap\n'</l>
+<l>      _AppendOverlayRegions (DefectRegions, EdgeGapLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>       *return ()</l>
+<l>endif</l>
+<l>endif</l>
+<c>*----------------------------Bubble Defects---------------------------------*</c>
+<c>**Parameters</c>
+<l>BBMaxThresholdPC       := 60</l>
+<l>BBMinArea              := 20</l>
+<l>BBMinRoundness         := 0.4</l>
+<c></c>
+<l>BBThresholdBF          := 100</l>
+<c></c>
+<l>BBAbsThresholdPC       := 20</l>
+<l>BBAbsThresholdSP        := 20</l>
+<c></c>
+<l>BBMinRatioAreaForming    := 2</l>
+<l>BBDefaultDiffAreaForming := 50</l>
+<c></c>
+<l>BBMinDiffShape            :=  0.07</l>
+<l>BBMinRatioAreaShape1      :=  1.3</l>
+<l>BBMinRatioAreaShape2      :=  1.8</l>
+<c></c>
+<l>BBMaxOfMinGray              := 25</l>
+<l>BBMinContrastHoleNoneCenter := 20</l>
+<l>BBMinContrastHoleCenter     := 35</l>
+<l>BBMaxCircularity                                 := 0.97</l>
+<c></c>
+<l>BBContrastLight                                   := 30</l>
+<l>BBContrastLightCandidate                     := 25</l>
+<l>BBContrastLightHole                             :=  20</l>
+<l>BBThresholdForming                             := 80</l>
+<c></c>
+<c>***** Allowed: 10 bubbles &lt;= 0.6mm (0.046mm)	</c>
+<c>***** Allowed: 2 bubbles &lt;= 0.95mm (0.073mm) and 8 bubbles &lt;= 0.6mm (0.046mm)	</c>
+<l>Min_BubbleSize1_in_mm := 0.6</l>
+<l>Min_BubbleSize2_in_mm := 0.95</l>
+<c></c>
+<l>if(Enable_Bubble)</l>
+<l>    _BubbleInspection (CuvetteImagePCReduced, CuvetteImageBFReduced, CuvetteImageSPReduced, RoughLensLocation, AccurateLensLocation,\
+                       BubbleRegion, DebugImageOut, DebugRegionOut,\
+                       IsStepMode, BBMaxThresholdPC, BBMinArea, BBMinRoundness, BBThresholdBF, BBAbsThresholdPC, BBAbsThresholdSP, BBThresholdForming, BBMinRatioAreaForming, BBDefaultDiffAreaForming, BBMinDiffShape, BBMinRatioAreaShape1, BBMinRatioAreaShape2, BBMaxOfMinGray, BBMaxCircularity, BBMinContrastHoleNoneCenter, BBMinContrastHoleCenter, BBContrastLight, BBContrastLightHole, BBContrastLightCandidate, Min_BubbleSize1_in_mm, Min_BubbleSize2_in_mm,\
+                       IsBubbleDefect, BubbleFlagSet, DebugMessageout)</l>
+<c></c>
+<c></c>
+<l>if (IsBubbleDefect = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Bubble'</l>
+<l>      _AppendOverlayRegions (DefectRegions, BubbleRegion, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>*       return ()</l>
+<l>endif</l>
+<l>endif</l>
+<c></c>
+<c>*----------------------------Inner Tear---------------------------------*</c>
+<c>**Parameters</c>
+<l>ErosionInnerTearOffset              := 35</l>
+<l>ThresholdInnerTearBF               := 200</l>
+<l>MinAreaInnerTear                      := 50</l>
+<l>MaxAreaInnerTear                     := 18000</l>
+<l>MaxCircularityInnerTear             := 0.25</l>
+<l>MaxHolesNumInnerTear             := 50</l>
+<c></c>
+<l>MaskSizeInnerTear                 := 7</l>
+<l>StdDevScaleInnerTear              := 0.5</l>
+<l>AbsThresholdInnerTear             := 2</l>
+<c></c>
+<l>MinGrayDeviationInnerTear         := 10</l>
+<c></c>
+<l>if(Enable_InnerTear)</l>
+<l>_InnerTearInspection (AccurateLensLocation, ImageBF, \
+                      InnerTearLocation,\
+                      ErosionInnerTearOffset, ThresholdInnerTearBF, MinAreaInnerTear, MaxAreaInnerTear, MaxCircularityInnerTear, MaxHolesNumInnerTear, MinGrayDeviationInnerTear, MaskSizeInnerTear, StdDevScaleInnerTear, AbsThresholdInnerTear,\
+                      IsInnerTear)</l>
+<c></c>
+<l>if (IsInnerTear = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Inner Tear'</l>
+<l>      _AppendOverlayRegions (DefectRegions, InnerTearLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>endif</l>
+<l>endif</l>
+<c></c>
+<c></c>
+<c>*----------------------------Particle Inclusion---------------------------------*</c>
+<c>**Parameters</c>
+<l>DarkPI_Diameter_min     := 7.5</l>
+<l>DarkPI_MeanGrayBF_max   := 155</l>
+<l>DarkPI_MeanDeviBF_min   := 18</l>
+<l>DarkPI_MeanDeviSP_min   := 5</l>
+<l>DarkPI_Convexity_min    := 0.6</l>
+<l>DarkPI_Roundness_min    := 0.45</l>
+<l>DarkPI_Circularity_min  := 0.4</l>
+<c></c>
+<l>FiberPI_Diameter_min    := 13</l>
+<l>FiberPI_StrFac_min      := 0</l>
+<l>FiberPI_MeanGray_max    := 140</l>
+<c></c>
+<l>LightPI_Anisometry_max  := 2.7</l>
+<l>LightPI_Area_min        := 7</l>
+<l>LightPI_Convexity_min   := 0.7</l>
+<l>LightPI_Circularity_min := 0.5</l>
+<c></c>
+<l>if(Enable_ParticleInclusion)</l>
+<l>*     _ParticleInclusionInspection (AccurateLensLocation, ImageBF, ImageDF, RoughLensLocation, ImageSP, RoughLensLocationPC, ImagePC, OpticalLensLocation, AccurateLensLocationDF, \
+                                  ParticleInclusionRegions, \
+                                  \
+                                  DarkPI_Diameter_min, DarkPI_MeanGrayBF_max, DarkPI_MeanDeviBF_min, DarkPI_MeanDeviSP_min, DarkPI_Convexity_min, DarkPI_Roundness_min, DarkPI_Circularity_min, \
+                                  FiberPI_Diameter_min, FiberPI_StrFac_min, FiberPI_MeanGray_max, \
+                                  LightPI_Anisometry_max, LightPI_Area_min, LightPI_Convexity_min, LightPI_Circularity_min,   \
+                                  \
+                                  IsParticleInclusion)</l>
+<c>    </c>
+<l>    _ParticleInclusionInspection (RoughLensLocation, ImageBF, ImageDF, AccurateLensLocation, ImageSP, RoughLensLocationPC, ImagePC, OpticalLensLocation, AccurateLensLocationDF, \
+                                  ParticleInclusionRegions, \
+                                  \
+                                  DarkPI_Diameter_min, DarkPI_MeanGrayBF_max, DarkPI_MeanDeviBF_min, DarkPI_MeanDeviSP_min, DarkPI_Convexity_min, DarkPI_Roundness_min, DarkPI_Circularity_min, \
+                                  FiberPI_Diameter_min, FiberPI_StrFac_min, FiberPI_MeanGray_max, \
+                                  LightPI_Anisometry_max, LightPI_Area_min, LightPI_Convexity_min, LightPI_Circularity_min,   \
+                                  \
+                                  IsParticleInclusion)</l>
+<c>    </c>
+<l>    if (IsParticleInclusion = true)</l>
+<l>        IsPass:=false</l>
+<l>        ResultString := ResultString + 'Defect: Particle Inclusion\n'</l>
+<l>        _AppendOverlayRegions (DefectRegions, ParticleInclusionRegions, \
+                               DefectRegions, \
+                               RegionColors, 'blue', RegionColors)</l>
+<l>    endif</l>
+<l>endif</l>
+<c></c>
+<c>*----------------------------Surface Imperfection---------------------------------*</c>
+<c>**Parameters</c>
+<c>* Line SI params</c>
+<l>SIErosionOffset                       := 30</l>
+<l>SISizeEmpha                           := 11</l>
+<l>SIThresholdEmpha                   := 10             </l>
+<l>SIMinDiameter                          := 15</l>
+<l>SIMinStructFactorEmpha         := 1</l>
+<l>SIMaxRadius                            := 5</l>
+<l>SIMinGrayOuterEmpha            := 150</l>
+<l>SIMinContrastLenticularSP       := 18</l>
+<l>SIMinContrastOpticSP              := 15          </l>
+<l>SIMaskSize                             := 5</l>
+<l>SIStdDevThresholdPC             := 0.2      </l>
+<l>SIAbsThresholdPC                  := 1 </l>
+<l>SIMinStructFactorPC              := 9</l>
+<l>SIMinContrastPC                    := 30</l>
+<l>SIMinBigLength                      := 50</l>
+<c></c>
+<c>* Mold Contamination SI params</c>
+<l>SI_MolCon_Diameter_min    := 180</l>
+<l>SI_MolCon_StrFac_min      := 10</l>
+<l>SI_MolCon_InnerRadius_min := 5</l>
+<l>SI_MolCon_AreaSP_min      := 120</l>
+<c></c>
+<c>**Outputs</c>
+<c></c>
+<l>if(Enable_SurfaceImperfection)</l>
+<l>*     _SurfaceImInspection (ImageSP, ImagePC, RoughLensLocation, LenticularLensLocation, \
+    SurfaceImperfectionRegions, DebugImageOut, DebugRegionOut, \
+    IsStepMode, SIErosionOffset, SISizeEmpha, SIThresholdEmpha, SIMinDiameter, SIMinStructFactorEmpha, SIMaxRadius, SIMinGrayOuterEmpha, SIMinContrastLenticularSP, SIMinContrastOpticSP, SIMaskSize, SIStdDevThresholdPC, SIAbsThresholdPC, SIMinStructFactorPC, SIMinContrastPC, SIMinBigLength,\
+    IsSurfaceImpValid, SurfaceImpFlagset, DebugMessageout)</l>
+<c>    </c>
+<l>    _SurfaceImInspection_DSM (ImageSP, ImagePC, ImageBF, ImageDF, AccurateLensLocation, LenticularLensLocation, RoughLensLocationPC, AccurateLensLocationDF, RoughLensLocation,\
+                              SurfaceImperfectionRegions, DebugImageOut, DebugRegionOut,\
+                              IsStepMode, SIErosionOffset, SISizeEmpha, SIThresholdEmpha, SIMinDiameter, SIMinStructFactorEmpha, SIMaxRadius, SIMinGrayOuterEmpha, SIMinContrastLenticularSP, SIMinContrastOpticSP, SIMaskSize, SIStdDevThresholdPC, SIAbsThresholdPC, SIMinStructFactorPC, SIMinContrastPC, SIMinBigLength, SI_MolCon_Diameter_min, SI_MolCon_StrFac_min, SI_MolCon_InnerRadius_min, SI_MolCon_AreaSP_min,\
+                              IsSurfaceImpValid, SurfaceImpFlagset, DebugMessageout)</l>
+<c>    </c>
+<l>    if (IsSurfaceImpValid = true)</l>
+<l>        IsPass:=false</l>
+<l>        ResultString := ResultString + 'Defect: Surface Imperfection'</l>
+<l>        _AppendOverlayRegions (DefectRegions, SurfaceImperfectionRegions, \
+                               DefectRegions, \
+                               RegionColors, 'green', RegionColors)</l>
+<l>*         return ()</l>
+<l>    endif</l>
+<l>endif</l>
+<c></c>
+<c>*----------------------------Water Streak---------------------------------*</c>
+<c>**Parameters</c>
+<l>ErosionCenterLocationOffset           := 280</l>
+<c></c>
+<l>ScaleMultOffset                               := 1.3</l>
+<l>ScaleAddOffset                               := -165</l>
+<c></c>
+<l>ScaleNoiseMultOffset                       := 4.5</l>
+<l>ScaleNoiseAddOffset                       := -905</l>
+<c> </c>
+<l>WaterStreakClosingOffset                := 4</l>
+<c></c>
+<l>MinAreaWaterStreak                       := 20</l>
+<l>MaxCircularityWaterStreak               := 0.7</l>
+<l>MinGrayDeviationWaterStreak          := 4</l>
+<c></c>
+<l>MinGrayDeviationSPWaterStreak     := 45</l>
+<l>MaxGrayDeviationSPWaterStreak    := 150</l>
+<c></c>
+<l>ScaleSPMultOffset                           := 2.7</l>
+<l>ScaleSPAddOffset                           := -437</l>
+<c></c>
+<l>if(Enable_WaterStreak)</l>
+<l>_WaterStreakInspection (OpticalLensImagePCReduced, OpticalLensImageSPReduced,OpticalLensLocation,\
+                        WaterStreakLocation,\
+                        ScaleMultOffset, ScaleAddOffset, ScaleNoiseMultOffset, ScaleNoiseAddOffset, WaterStreakClosingOffset, MinAreaWaterStreak, MaxCircularityWaterStreak, MinGrayDeviationWaterStreak, ErosionCenterLocationOffset, MinGrayDeviationSPWaterStreak, MaxGrayDeviationSPWaterStreak, ScaleSPMultOffset, ScaleSPAddOffset,\
+                        IsWaterStreak)</l>
+<c></c>
+<c></c>
+<l>if (IsWaterStreak = true)    </l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Water Streak'</l>
+<l>      _AppendOverlayRegions (DefectRegions, WaterStreakLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>endif</l>
+<l>endif</l>
+<c>*----------------------------Material Foam---------------------------------*</c>
+<c>**Parameters</c>
+<l>ErosionMaterialFoamOffset                    := 25</l>
+<l>ScaleDFMaterialFoamAddOffset            := 22</l>
+<l>MaskSizeMaterialFoam                          := 50</l>
+<l>DynThresholdMaterialFoamOffset           := 30</l>
+<c></c>
+<l>MinAreaSPMaterialFoam                       := 100</l>
+<l>MinStructFactorSPMaterialFoam            := 10</l>
+<c></c>
+<l>MeanGraySPMaterialFoam                    := 105</l>
+<c></c>
+<l>MeanGrayBFMaterialFoam                    := 200</l>
+<c></c>
+<l>if(Enable_MaterialFoam)</l>
+<l>_MaterialFoamInspection (RoughLensLocation, ImageDF, CuvetteImageSPReduced, ImageBF, CuvetteImageBFReduced,\
+                         MaterialFoamLocation,\
+                         ErosionMaterialFoamOffset, ScaleDFMaterialFoamAddOffset, MaskSizeMaterialFoam, DynThresholdMaterialFoamOffset, MinAreaSPMaterialFoam, MinStructFactorSPMaterialFoam, MeanGraySPMaterialFoam, MeanGrayBFMaterialFoam, \
+                         IsMaterialFoam)</l>
+<c></c>
+<l>if (IsMaterialFoam = true)</l>
+<l>      IsPass:=false</l>
+<l>      ResultString := ResultString + 'Defect: Material Foam'</l>
+<l>      _AppendOverlayRegions (DefectRegions, MaterialFoamLocation, \
+                             DefectRegions, \
+                             RegionColors, 'green', RegionColors)</l>
+<l>endif</l>
+<l>endif</l>
+<c></c>
+<c>*----------------------------Water On Cuvette---------------------------------*</c>
+<c>**Parameters</c>
+<l>WaterOnCuvette_minDiameter := 100</l>
+<l>WaterOnCuvette_maxGrayMean := 130</l>
+<l>WaterOnCuvette_maxGrayDevi := 60</l>
+<c></c>
+<l>WaterOnCuvette_minConvexity := 0.9</l>
+<l>WaterOnCuvette_minRoundness := 0.85</l>
+<l>WaterOnCuvette_minCircularity := 0.7</l>
+<l>WaterOnCuvette_Edge_minConvexity := 0.8</l>
+<l>WaterOnCuvette_Edge_minRoundness := 0.7</l>
+<l>WaterOnCuvette_Edge_minRectangularity := 0.6</l>
+<c></c>
+<l>if (Enable_WaterOnCuvette)</l>
+<l>    _WaterOnCuvetteDetect (CuvetteImageSPReduced, ImageSP, OpticalLensLocation, RoughLensLocation, CuvetteImageBFReduced,\
+                           WaterOnCuvetteRegions, DebugImageOut, DebugRegionOut,\
+                           IsStepMode, WaterOnCuvette_minDiameter, WaterOnCuvette_maxGrayMean, WaterOnCuvette_maxGrayDevi, WaterOnCuvette_minConvexity, WaterOnCuvette_minRoundness, WaterOnCuvette_minCircularity, WaterOnCuvette_Edge_minConvexity, WaterOnCuvette_Edge_minRoundness, WaterOnCuvette_Edge_minRectangularity,\
+                           IsWaterOnCuvette, WaterOnCuvetteFlagset, DebugMessageout)</l>
+<c>    </c>
+<l>    if (IsWaterOnCuvette = true)</l>
+<l>          IsPass:=false</l>
+<l>        ResultString := ResultString + 'Defect: Water On Cuvette'</l>
+<l>        _AppendOverlayRegions (DefectRegions, WaterOnCuvetteRegions, \
+                               DefectRegions, \
+                               RegionColors, 'red', RegionColors)</l>
+<l>    endif</l>
+<l>endif</l>
+<c></c>
+<c>*-------------------------Mold Contamination------------------------</c>
+<c>**Parameters</c>
+<l>MoldContamination_MinDiameter := 500</l>
+<l>MoldContamination_MinCircularity := 0.2</l>
+<l>MoldContamination_MinStruct_Fact := 5</l>
+<l>MoldContamination_Max_Gray := 150</l>
+<l>MoldContamination_MinDia := 3</l>
+<l>MoldContamination_MaxDia := 20</l>
+<c></c>
+<c></c>
+<l>if (Enable_MoldContamination)</l>
+<l>    _MoldContaminationDefect (ImagePC,\
+                              MoldContamination,\
+                              MoldContamination_MinDiameter, MoldContamination_MinCircularity, MoldContamination_MinStruct_Fact, MoldContamination_Max_Gray, MoldContamination_MinDia, MoldContamination_MaxDia,\
+                              Is_MoldContamination)</l>
+<c></c>
+<l> if (Is_MoldContamination = true)</l>
+<l>          IsPass:=false</l>
+<l>        ResultString := ResultString + 'Defect: Mold Contamination'</l>
+<l>    endif</l>
+<c></c>
+<l>endif</l>
+<c></c>
+<c></c>
+<c></c>
+<l>if(IsPass=true)</l>
+<l>      ResultString := 'Pass'</l>
+<l>endif</l>
+<c></c>
+<c></c>
+<c></c>
+<l>return ()</l>
+</body>
+<docu id="Inspection">
+<parameters>
+<parameter id="DebugImage"/>
+<parameter id="DebugMessage"/>
+<parameter id="DebugRegion"/>
+<parameter id="DefectRegions"/>
+<parameter id="FlagsSet"/>
+<parameter id="ImageBF"/>
+<parameter id="ImageDF"/>
+<parameter id="ImagePC"/>
+<parameter id="ImageSP"/>
+<parameter id="IsStepMode"/>
+<parameter id="RegionColors"/>
+<parameter id="ResultString"/>
+</parameters>
+</docu>
+</procedure>
+<procedure name="SaveImage">
+<interface>
+<io>
+<par name="ImageBF" base_type="iconic" dimension="0"/>
+<par name="ImageDF" base_type="iconic" dimension="0"/>
+<par name="ImageSP" base_type="iconic" dimension="0"/>
+<par name="ImagePC" base_type="iconic" dimension="0"/>
+</io>
+<ic>
+<par name="Directory" base_type="ctrl" dimension="0"/>
+<par name="fileNameBF" base_type="ctrl" dimension="0"/>
+<par name="fileNameDF" base_type="ctrl" dimension="0"/>
+<par name="fileNameSP" base_type="ctrl" dimension="0"/>
+<par name="fileNamePC" base_type="ctrl" dimension="0"/>
+</ic>
+</interface>
+<body>
+<c>* ** Create Folder for each Defect</c>
+<l>try</l>
+<l>    list_files (Directory, 'files', Files)</l>
+<l>catch (Exception)</l>
+<l>    make_dir (Directory)</l>
+<l>endtry</l>
+<c>* </c>
+<c>* </c>
+<c>* ** BF image</c>
+<l>tuple_strrchr (fileNameBF, '\\', Position)</l>
+<l>tuple_str_last_n (fileNameBF, Position+1, BFImageName)</l>
+<l>tuple_add (Directory, '/' + BFImageName, BFImagePath)</l>
+<l>write_image (ImageBF, 'bmp', 0, BFImagePath)</l>
+<c>* </c>
+<c>* ** DF image</c>
+<l>tuple_strrchr (fileNameDF, '\\', Position)</l>
+<l>tuple_str_last_n (fileNameDF, Position+1, DFImageName)</l>
+<l>tuple_add (Directory, '/' + DFImageName, DFImagePath)</l>
+<l>write_image (ImageDF, 'bmp', 0, DFImagePath)</l>
+<c>* </c>
+<c>* ** SP image</c>
+<l>tuple_strrchr (fileNameSP, '\\', Position)</l>
+<l>tuple_str_last_n (fileNameSP, Position+1, SPImageName)</l>
+<l>tuple_add (Directory, '/' + SPImageName, SPImagePath)</l>
+<l>write_image (ImageSP, 'bmp', 0, SPImagePath)</l>
+<c>* </c>
+<c>* ** BF image</c>
+<l>tuple_strrchr (fileNamePC, '\\', Position)</l>
+<l>tuple_str_last_n (fileNamePC, Position+1, PCImageName)</l>
+<l>tuple_add (Directory, '/' + PCImageName, PCImagePath)</l>
+<l>write_image (ImagePC, 'bmp', 0, PCImagePath)</l>
+<c>* </c>
+<l>return ()</l>
+</body>
+<docu id="SaveImage">
+<parameters>
+<parameter id="Directory"/>
+<parameter id="ImageBF"/>
+<parameter id="ImageDF"/>
+<parameter id="ImagePC"/>
+<parameter id="ImageSP"/>
+<parameter id="fileNameBF"/>
+<parameter id="fileNameDF"/>
+<parameter id="fileNamePC"/>
+<parameter id="fileNameSP"/>
+</parameters>
+</docu>
+</procedure>
+</hdevelop>

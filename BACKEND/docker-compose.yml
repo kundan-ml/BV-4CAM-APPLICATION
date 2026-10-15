@@ -1,0 +1,10 @@
+services:
+  backend:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      - APP_HOST=0.0.0.0
+      - APP_PORT=8000
+      - AUTO_CREATE_DEMO=true
+    volumes:
+      - ./storage:/app/storage

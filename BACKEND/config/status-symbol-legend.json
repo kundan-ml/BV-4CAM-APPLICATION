@@ -1,0 +1,306 @@
+{
+  "statuses": [
+    {
+      "key": "OK",
+      "label": "Inspection OK",
+      "color": "#35d982",
+      "symbol": "✓"
+    },
+    {
+      "key": "NOK",
+      "label": "Not OK",
+      "color": "#f05262",
+      "symbol": ""
+    },
+    {
+      "key": "WARN",
+      "label": "Warning",
+      "color": "#f4b740",
+      "symbol": "▲"
+    },
+    {
+      "key": "IDLE",
+      "label": "Not inspected",
+      "color": "#718397",
+      "symbol": "·"
+    }
+  ],
+  "defects": [
+    {
+      "key": "no-inspection-parameters",
+      "label": "No inspection parameters",
+      "match_terms": [
+        "No inspection parameters",
+        "No parameters"
+      ],
+      "color": "#f59e0b",
+      "symbol": "NP"
+    },
+    {
+      "key": "no-inspection-order",
+      "label": "No inspection order",
+      "match_terms": [
+        "No inspection order",
+        "No order"
+      ],
+      "color": "#eab308",
+      "symbol": "NO"
+    },
+    {
+      "key": "bubble",
+      "label": "Bubble",
+      "match_terms": [
+        "Bubble",
+        "Air Bubble"
+      ],
+      "color": "#3b82f6",
+      "symbol": "B"
+    },
+    {
+      "key": "edge-error",
+      "label": "Edge defect",
+      "match_terms": [
+        "Edge defect",
+        "Edge Error"
+      ],
+      "color": "#a855f7",
+      "symbol": "ED"
+    },
+    {
+      "key": "dent-scorching",
+      "label": "Dent with scorching",
+      "match_terms": [
+        "Dent with scorching",
+        "Dent",
+        "Scorching"
+      ],
+      "color": "#f97316",
+      "symbol": "DS"
+    },
+    {
+      "key": "tear",
+      "label": "Tear",
+      "match_terms": [
+        "Tear"
+      ],
+      "color": "#ef4444",
+      "symbol": "TR"
+    },
+    {
+      "key": "roadmaps",
+      "label": "Roadmaps",
+      "match_terms": [
+        "Roadmaps",
+        "Roadmap"
+      ],
+      "color": "#eab308",
+      "symbol": "RM"
+    },
+    {
+      "key": "entrapment",
+      "label": "Entrapment",
+      "match_terms": [
+        "Entrapment",
+        "Visitinct Inclusion",
+        "Vitreous Inclusion",
+        "Inclusion"
+      ],
+      "color": "#22d3ee",
+      "symbol": "EN"
+    },
+    {
+      "key": "under-dosed",
+      "label": "Underdosed lens",
+      "match_terms": [
+        "Underdosed lens",
+        "Under-dosed",
+        "Underdosed",
+        "Underdose"
+      ],
+      "color": "#38bdf8",
+      "symbol": "U"
+    },
+    {
+      "key": "surface",
+      "label": "Surface error",
+      "match_terms": [
+        "Surface Imperfection",
+        "Surface error",
+        "Surface"
+      ],
+      "color": "#fb7185",
+      "symbol": "S"
+    },
+    {
+      "key": "material-foam",
+      "label": "Material foam",
+      "match_terms": [
+        "Material foam",
+        "Foam"
+      ],
+      "color": "#c4a77d",
+      "symbol": "MF"
+    },
+    {
+      "key": "toric-mark",
+      "label": "Toric mark defect",
+      "match_terms": [
+        "Toric mark defect",
+        "Toric mark"
+      ],
+      "color": "#14b8a6",
+      "symbol": "TM"
+    },
+    {
+      "key": "no-lens",
+      "label": "No lens",
+      "match_terms": [
+        "No lens"
+      ],
+      "color": "#94a3b8",
+      "symbol": ""
+    },
+    {
+      "key": "multiple-lenses",
+      "label": "Multiple lenses",
+      "match_terms": [
+        "Multiple lenses"
+      ],
+      "color": "#8b5cf6",
+      "symbol": "2"
+    },
+    {
+      "key": "illumination-error",
+      "label": "Illumination error",
+      "match_terms": [
+        "Illumination error"
+      ],
+      "color": "#f59e0b",
+      "symbol": ""
+    },
+    {
+      "key": "acquisition-error",
+      "label": "Acquisition error",
+      "match_terms": [
+        "Acquisition error"
+      ],
+      "color": "#fb923c",
+      "symbol": "AC"
+    },
+    {
+      "key": "inspection-error",
+      "label": "Inspection error",
+      "match_terms": [
+        "Inspection error"
+      ],
+      "color": "#f43f5e",
+      "symbol": "IE"
+    },
+    {
+      "key": "no-bottom-lens",
+      "label": "No bottom lens found",
+      "match_terms": [
+        "No bottom lens found"
+      ],
+      "color": "#a855f7",
+      "symbol": "BL"
+    },
+    {
+      "key": "diameter",
+      "label": "Diameter",
+      "match_terms": [
+        "Diameter"
+      ],
+      "color": "#06b6d4",
+      "symbol": "D"
+    },
+    {
+      "key": "geometry-error",
+      "label": "Geometry error",
+      "match_terms": [
+        "Geometry error",
+        "NonCircular",
+        "Non Circular",
+        "Non-Circular"
+      ],
+      "color": "#ec4899",
+      "symbol": "GE"
+    },
+    {
+      "key": "lens-not-floated",
+      "label": "Lens not floated",
+      "match_terms": [
+        "Lens not floated",
+        "Not floated"
+      ],
+      "color": "#6366f1",
+      "symbol": "LF"
+    },
+    {
+      "key": "startear",
+      "label": "Startear",
+      "match_terms": [
+        "Startear",
+        "Star tear",
+        "Star Crack"
+      ],
+      "color": "#f97316",
+      "symbol": "ST"
+    },
+    {
+      "key": "sph-nok",
+      "label": "SPH NOK",
+      "match_terms": [
+        "SPH NOK"
+      ],
+      "color": "#ef4444",
+      "symbol": "S"
+    },
+    {
+      "key": "multiple-errors",
+      "label": "Multiple errors inside",
+      "match_terms": [
+        "Multiple errors inside",
+        "Multiple errors"
+      ],
+      "color": "#dc2626",
+      "symbol": "ME"
+    },
+    {
+      "key": "cyl-nok",
+      "label": "CYL NOK",
+      "match_terms": [
+        "CYL NOK"
+      ],
+      "color": "#f43f5e",
+      "symbol": "C"
+    },
+    {
+      "key": "axis-nok",
+      "label": "Axis NOK",
+      "match_terms": [
+        "Axis NOK"
+      ],
+      "color": "#e11d48",
+      "symbol": "X"
+    },
+    {
+      "key": "pseudo",
+      "label": "Pseudo Error",
+      "match_terms": [
+        "Pseudo Error",
+        "Pseudo errors",
+        "ML pseudo error"
+      ],
+      "color": "#f472b6",
+      "symbol": "P"
+    }
+  ],
+  "fallback_defect": {
+    "key": "unknown-defect",
+    "label": "NOK",
+    "color_from_status": "NOK",
+    "color": "#f05262",
+    "symbol": ""
+  }
+}

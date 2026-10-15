@@ -1,0 +1,176 @@
+/* Double Interface Studio typography without changing workstation preferences.
+   Explicit sizes preserve the existing hierarchy; inherited text doubles once. */
+.customDrawer {
+  width: min(880px, calc(100vw - 36px));
+  font-size: calc(28px * var(--ui-font-scale, 1));
+}
+
+.customDrawer .eyebrowText,
+.customDrawer .drawerHead p { font-size: 15px; }
+.customDrawer .drawerHead h2 { font-size: 34px; }
+.customDrawer .customTitle b,
+.customDrawer .lockNotice,
+.customDrawer .drawerPopout,
+.customDrawer .statusEditor select,
+.customDrawer .fineColorGrid span,
+.customDrawer .clearColorOverrides,
+.customDrawer .gradientDirection select,
+.customDrawer .gradientLivePreview span,
+.customDrawer .layerGradientEditor summary b { font-size: 18px; }
+.customDrawer .customTitle small,
+.customDrawer .segmented button,
+.customDrawer .customSlider em,
+.customDrawer .layerGradientEditor summary em,
+.customDrawer .presetRow button { font-size: 14px; }
+.customDrawer .workspaceStyleCards>button>span b,
+.customDrawer .statusEditor span,
+.customDrawer .studioTabBar button,
+.customDrawer .studioSymbolGroups summary,
+.customDrawer .studioSaveButton,
+.customDrawer .studioSaveStatus { font-size: 20px; }
+.customDrawer .workspaceStyleCards>button>span small,
+.customDrawer .customToggle b,
+.customDrawer .customSlider b,
+.customDrawer .drawerFoot button,
+.customDrawer .gradientColorField>span,
+.customDrawer .gradientDirection>span,
+.customDrawer .gradientColorField code,
+.customDrawer .gradientLivePreview em,
+.customDrawer .gradientStops code,
+.customDrawer .addGradientStop,
+.customDrawer .studioComponentEditor summary>small { font-size: 16px; }
+.customDrawer .themeCards b { font-size: 17px; }
+.customDrawer .themeCards small,
+.customDrawer .customToggle small { font-size: 13.4px; }
+.customDrawer .studioSymbolInput { font-size: 26px; }
+.customDrawer .studioComponentEditor summary>b { font-size: 22px; }
+
+/* Keep the header, navigation and actions visible while the controls scroll. */
+.customDrawer .drawerHead,
+.customDrawer .studioTabBar,
+.customDrawer .drawerFoot { flex-shrink: 0; }
+.customDrawer .drawerHead { grid-template-columns: 46px minmax(0, 1fr) auto; }
+.customDrawer .drawerHead h2 { line-height: 1.2; }
+.customDrawer .drawerHead p,
+.customDrawer .customTitle small,
+.customDrawer .customToggle small,
+.customDrawer .themeCards small { line-height: 1.4; }
+.customDrawer .drawerPopout { max-width: 100%; white-space: normal; }
+.customDrawer .drawerScroll {
+  min-height: 0;
+  min-width: 0;
+  flex: 1 1 0;
+  padding: 16px 20px 30px;
+  overscroll-behavior: contain;
+}
+.customDrawer .customSection { padding: 18px 0; }
+.customDrawer .customTitle { gap: 12px; margin-bottom: 16px; }
+.customDrawer .customTitle>div,
+.customDrawer .customToggle>span,
+.customDrawer .workspaceStyleCards>button>span,
+.customDrawer .themeCards>button>span { min-width: 0; }
+.customDrawer .customTitle>svg { flex: 0 0 20px; width: 20px; }
+.customDrawer .customTitle small { margin-top: 5px; }
+.customDrawer .customToggle { min-height: 58px; padding-block: 6px; }
+.customDrawer .customToggle small { margin-top: 4px; }
+.customDrawer .customSlider { padding-block: 10px; }
+.customDrawer .customSlider>span { gap: 12px; margin-bottom: 9px; }
+.customDrawer .customSlider em { flex-shrink: 0; }
+.customDrawer .customSlider select { min-height: 46px; }
+.customDrawer .studioTabBar { gap: 6px; padding: 10px 16px; }
+.customDrawer .studioTabBar button {
+  min-height: 48px;
+  padding: 8px;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.customDrawer .workspaceStyleCards>button {
+  grid-template-columns: 54px minmax(0, 1fr) 16px;
+  min-height: 94px;
+  padding: 12px;
+}
+.customDrawer .themeCards>button {
+  grid-template-columns: 58px minmax(0, 1fr) 14px !important;
+  min-height: 82px !important;
+  padding: 10px !important;
+}
+.customDrawer .studioSymbolGroups summary { gap: 12px; }
+.customDrawer .statusEditor {
+  grid-template-columns: 32px minmax(0, 1fr) 84px;
+  gap: 12px;
+  min-height: 54px;
+  padding: 8px;
+}
+.customDrawer .statusEditor span { overflow-wrap: anywhere; }
+.customDrawer .studioSymbolInput { width: 84px; height: 42px; }
+.customDrawer .statusEditor select { height: 42px; }
+.customDrawer .fineColorGrid label { min-height: 52px; }
+.customDrawer .fineColorGrid input { flex: 0 0 29px; }
+.customDrawer .gradientColorField>div { height: auto; min-height: 44px; }
+.customDrawer .gradientColorField input { flex: 0 0 27px; }
+.customDrawer .gradientDirection select { height: auto; min-height: 44px; }
+.customDrawer .gradientLivePreview { height: auto; min-height: 64px; gap: 12px; }
+.customDrawer .layerGradientEditor summary {
+  height: auto;
+  min-height: 54px;
+  padding: 9px;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+}
+.customDrawer .layerGradientBody { padding: 12px; }
+.customDrawer .gradientStops { gap: 9px; }
+.customDrawer .gradientStops>div {
+  grid-template-columns: 28px minmax(0, 1fr) 56px 36px;
+  gap: 9px;
+}
+.customDrawer .gradientStops input[type=range] { min-width: 0; }
+.customDrawer .gradientStops button { width: 36px; height: 36px; line-height: 1; }
+.customDrawer .studioComponentEditor summary {
+  min-height: 64px;
+  padding: 12px;
+}
+.customDrawer .studioComponentEditor summary>b { min-width: 0; }
+.customDrawer .studioComponentBody { padding: 12px 16px 16px; }
+.customDrawer .segmented button,
+.customDrawer .presetRow button,
+.customDrawer .clearColorOverrides,
+.customDrawer .addGradientStop,
+.customDrawer .studioSaveButton {
+  height: auto;
+  min-height: 42px;
+  padding: 8px 10px;
+  white-space: normal;
+  line-height: 1.35;
+}
+.customDrawer .drawerFoot { flex-wrap: wrap; align-items: center; gap: 12px; }
+.customDrawer .studioSaveStatus { flex: 1 1 180px; overflow-wrap: anywhere; }
+.customDrawer .drawerFoot button {
+  height: auto;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 12px;
+  white-space: normal;
+  line-height: 1.35;
+}
+.customDrawer .drawerFoot button svg { flex-shrink: 0; }
+
+@media (max-width: 650px) {
+  .customDrawer .studioTabBar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .customDrawer .workspaceStyleCards,
+  .customDrawer .themeCards { grid-template-columns: minmax(0, 1fr) !important; }
+  .customDrawer .studioComponentEditor summary { flex-wrap: wrap; }
+  .customDrawer .studioComponentEditor summary>small { flex-basis: 100%; }
+  .customDrawer .drawerFoot .studioSaveStatus { flex-basis: 100%; }
+}
+
+@media (max-width: 480px) {
+  .customDrawer .drawerHead { padding: 12px; grid-template-columns: minmax(0, 1fr) auto; }
+  .customDrawer .drawerIcon { display: none; }
+  .customDrawer .drawerHead>div:not(.drawerIcon) { grid-column: 1; }
+  .customDrawer .drawerHead>.iconButton { grid-column: 2; }
+  .customDrawer .drawerPopout { grid-column: 1; }
+  .customDrawer .drawerScroll { padding-inline: 12px; }
+  .customDrawer .fineColorGrid,
+  .customDrawer .gradientColorRow { grid-template-columns: minmax(0, 1fr); }
+  .customDrawer .presetRow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

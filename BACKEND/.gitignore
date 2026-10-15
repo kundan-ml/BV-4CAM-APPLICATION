@@ -1,0 +1,10 @@
+.venv/
+storage/
+__pycache__/
+*.py[cod]
+data/
+.build-venv/
+.build-tmp/
+.build-cache/
+build/
+dist/

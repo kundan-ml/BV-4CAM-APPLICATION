@@ -1,0 +1,50 @@
+from __future__ import annotations
+import asyncio,logging
+from contextlib import asynccontextmanager, suppress
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.api.routes import router
+from app.core.config import settings
+from app.services.demo_data import ensure_demo_dataset
+from app.services.system_state import add_log
+from app.services.user_store import initialize_users, restore_user_session
+from app.services import system_state as state
+from app.services import statistics_service, storage_service
+from app.core.browser_lifecycle import router as browser_router, tabs
+
+async def maintain_runtime():
+    """Evaluate schedules without blocking the API or running HALCON."""
+    while True:
+        for name,callback in (("storage",storage_service.tick),("statistics",statistics_service.tick)):
+            try:await asyncio.to_thread(callback)
+            except Exception as error:
+                message=f"Scheduled {name}: {error}"
+                try:add_log("warning",message)
+                except OSError:logging.getLogger(__name__).warning(message)
+        await asyncio.sleep(15)
+
+@asynccontextmanager
+async def lifespan(app:FastAPI):
+    initialize_users()
+    restored_session = restore_user_session(state.SESSION)
+    if restored_session != state.SESSION:
+        state.SESSION = restored_session
+        state.save_model("session.json", state.SESSION)
+    if settings.auto_create_demo:
+        try:ensure_demo_dataset()
+        except Exception as exc:print("Demo dataset creation failed",exc)
+    add_log("info","Backend v3 started")
+    maintenance=asyncio.create_task(maintain_runtime())
+    try:yield
+    finally:
+        await tabs.close()
+        maintenance.cancel()
+        with suppress(asyncio.CancelledError):await maintenance
+
+app=FastAPI(title=settings.app_name,version="1.0.0",description="Emage Group - DMS BV 4Cam Inspection System",lifespan=lifespan)
+app.add_middleware(CORSMiddleware,allow_origins=settings.cors_origin_list,allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
+app.include_router(router)
+app.include_router(browser_router)
+
+@app.get("/")
+def root():return {"service":settings.app_name,"version":"1.0.0","docs":"/docs","health":"/api/v1/health"}

@@ -1,0 +1,8 @@
+{
+  "name":"lens-inspection-control-center-v6",
+  "version":"6.0.0",
+  "private":true,
+  "scripts":{"dev":"next dev","build":"next build","start":"next start","typecheck":"tsc --noEmit"},
+  "dependencies":{"lucide-react":"^0.468.0","next":"^15.1.3","react":"^19.0.0","react-dom":"^19.0.0","sharp":"0.35.4"},
+  "devDependencies":{"@types/node":"^22.10.2","@types/react":"^19.0.2","@types/react-dom":"^19.0.2","typescript":"^5.7.2"}
+}

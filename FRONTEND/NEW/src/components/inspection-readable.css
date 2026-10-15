@@ -1,0 +1,185 @@
+/* Keep the workstation composition at the CSS viewport available on a 1080p
+   display at 125% Windows scaling. Enlarge text rather than zooming the shell;
+   saved theme, font-scale and panel dimensions remain user preferences. */
+/* Preserve approved panel positions without exposing commissioning handles. */
+html:not([data-can-customize="true"]) :is(.inspectionVerticalSplit,.inspectionHorizontalSplit,.oakSplit,.oakHorizontalSplit,.bottomSectionSplit) {
+  visibility:hidden;
+  pointer-events:none;
+}
+
+.oakWorkstationPage :is(.referenceInfoRow>span,.referenceInfoRow>b) {
+  font-size: 12px !important;
+  line-height: 1.35;
+}
+
+html[data-workspace] .pdfMenuStrip.sharedClassicHeader button {
+  font-size: 12px !important;
+}
+
+.oakWorkstationPage :is(.premiumMatrixHead h2,.inspectionPanelTitle h2,.viewerTitleInline h2,.oakPanelHead h2) {
+  font-size: 14px !important;
+}
+
+.oakWorkstationPage :is(.inspectionControlBlock h2,.inspectionWtCard h2,.inspectionDefectTitle h3) {
+  font-size: 13px !important;
+}
+
+.oakWorkstationPage :is(.inspectionModeToggle b,.inspectionStorageButton b) {
+  font-size: 14px !important;
+}
+
+.oakWorkstationPage :is(.inspectionModeToggle small,.inspectionStorageButton small,.inspectionDefectList small) {
+  font-size: 11px !important;
+  line-height: 1.35;
+}
+
+.oakWorkstationPage :is(.inspectionHistoryActions button,.inspectionLensActions button,.inspectionLogTabs button,.premiumChannelTabs button,.inspectionDefectList b,.viewerFloating button,.inspectionStatusBar,.inspectionSelectedDefect) {
+  font-size: 12px !important;
+}
+
+.oakWorkstationPage :is(.inspectionDefectTitle button,.premiumChannelTabs button small,.inspectionWtTabMeta b,.inspectionWtTabMeta small,.inspectionWtTabMeta em,.liveTag) {
+  font-size: 11px !important;
+}
+
+.oakWorkstationPage .historyTable :is(th,td) {
+  font-size: 11px !important;
+}
+
+.oakWorkstationPage .inspectionLogRows :is(time,small,span,b),
+.oakWorkstationPage .referenceLogs :is(time,small,span,b) {
+  font-size: 12px !important;
+  line-height: 1.45;
+}
+
+.oakWorkstationPage .inspectionLogRows.referenceMessageRows>div {
+  min-width: 0;
+  grid-template-columns: 86px minmax(0,1fr) !important;
+  align-items: start;
+  padding-block: 4px;
+}
+
+.oakWorkstationPage .inspectionLogRows.referenceMessageRows>div :is(small,span) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.oakWorkstationPage .inspectionWtGallery.images :is(.wtStatusChip,.wtDefectChip),
+.oakWorkstationPage .oakTrayCell .oakTrayStatus {
+  font-size: 10px !important;
+}
+
+.oakWorkstationPage .inspectionCurrentFields .referenceResult {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Fit saved desktop widths into the available window. Inner panels retain
+   scrolling when their content needs more room; the page stays in one view. */
+@media (min-width:1060px) {
+  html[data-workspace="manual"] .appShell.manualSkeletonShell>.appMain {
+    padding-bottom: 0;
+    min-height: 0;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage {
+    --inspection-fit-history: minmax(240px,min(var(--inspection-history-width,350px),30vw));
+    --inspection-fit-control: minmax(180px,min(var(--inspection-control-width,210px),16vw));
+    --inspection-fit-details: minmax(240px,min(var(--inspection-details-width,300px),21vw));
+    --inspection-fit-history-gap: var(--pdf-gap,8px);
+    --inspection-fit-details-gap: var(--pdf-gap,8px);
+    height: 100dvh !important;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage.studioHideHistory {
+    --inspection-fit-history: 0px;
+    --inspection-fit-history-gap: 0px;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage.studioHideDetails {
+    --inspection-fit-details: 0px;
+    --inspection-fit-details-gap: 0px;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionReferenceGrid {
+    grid-template-columns: var(--inspection-fit-history) var(--inspection-fit-history-gap) var(--inspection-fit-control) var(--pdf-gap,8px) minmax(260px,1fr) var(--inspection-fit-details-gap) var(--inspection-fit-details) !important;
+    grid-template-rows: minmax(0,1fr) var(--pdf-gap,8px) minmax(150px,min(var(--dashboard-bottom-height,198px),32%)) !important;
+    column-gap: 0;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage.studioHideWorkspace .inspectionReferenceGrid {
+    grid-template-rows: minmax(0,1fr) 0 0 !important;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionReferenceViewport {
+    overflow: hidden;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage :is(.inspectionMachinePanel,.inspectionCurrentPanel) {
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage :is(.inspectionPanelTitle,.inspectionStationName,.inspectionControlBlock,.inspectionWtCard,.inspectionDefectTitle,.inspectionLensActions,.inspectionSelectedDefect) {
+    flex-shrink: 0;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .referenceInfoRow {
+    min-height: 22px;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionDefectList {
+    min-height: 65px;
+    flex-shrink: 0;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionDefectTitle {
+    height: auto;
+    min-height: 40px;
+    flex-wrap: wrap;
+    padding-block: 5px;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionStatusBar {
+    min-height: 28px;
+    height: 28px;
+    gap: 14px;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionLogTabs {
+    flex-shrink: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionLogTabs button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .matrixScroller {
+    overflow: auto !important;
+  }
+}
+
+/* Keep the existing touch/tablet layouts and their larger hit targets. */
+@media (any-pointer:coarse) and (min-width:1400px) {
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionReferenceGrid {
+    --pdf-gap: 18px;
+  }
+}
+
+@media (any-pointer:coarse) and (min-width:1060px) and (max-width:1399px) {
+  html[data-workspace="manual"] .inspectionReferencePage {
+    height: auto !important;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionReferenceViewport {
+    overflow: visible;
+  }
+
+  html[data-workspace="manual"] .inspectionReferencePage .inspectionReferenceGrid {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr) !important;
+    grid-template-rows: none !important;
+  }
+}
