@@ -93,3 +93,33 @@ Detailed local evidence is under `build-cache` (excluded from Git):
 - `native-smoke/local-config/result.json`
 - `native-smoke/appimage/result.json`
 - `native-smoke/appimage-configured/result.json`
+
+## Update — 16 October 2026
+
+- Failed/NOK ROIs and labels now render red (`#ff3b30`) in Classic/Modern,
+  normal/enlarged canvases. Warning colours, gray dashed unselected defects and
+  the existing selection/deselection behaviour are preserved. Sixteen browser
+  rendering checks passed without runtime exceptions.
+- Production frontend build/type checking passed; the refreshed packaged
+  frontend/backend service passed all eight startup/proxy/image/shutdown checks.
+- The backend suite now runs 164 tests successfully, with two expected skips,
+  including five installer-validation regressions.
+- Finished NSIS/DEB/AppImage validation now uses the exact CI upload allowlist
+  and requires the current platform's package formats. Generated `.AppDir`
+  staging symlinks no longer cause false failures; strict archive scanning and
+  private-file rejection remain enabled for actual distributables.
+- Linux packages/checksums were refreshed. The portable archive includes only
+  executable/service, launch instructions, public defaults and native resources.
+  Locally generated runtime data in the runnable folder is preserved and is
+  never included in that archive.
+- The two existing local account passwords were changed at the owner's explicit
+  request, with roles unchanged and salted hashing retained. A private database
+  backup was made. No password, database or licence was committed or bundled;
+  new-user signup validation is unchanged.
+- Release source/workflow is pushed to the configured GitHub release branch.
+  Windows job completion and the resulting EXE have not been verified because
+  the available GitHub API connection cannot access this repository. Follow
+  `README_WINDOWS.md` to inspect the run, download its artifact and configure
+  the Windows machine, or restore authenticated API access.
+
+ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.

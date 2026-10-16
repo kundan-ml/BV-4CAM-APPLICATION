@@ -168,11 +168,21 @@ def check_prepared(operating_system: str, manifest: dict) -> None:
     print(f"PASS: exact public resource allowlist, native {platform_name} sidecar and separate licence path")
 
 
-def check_artifacts(directory: Path) -> None:
+def check_artifacts(directory: Path, *, bundles_only: bool = False, operating_system: str | None = None) -> None:
     if not directory.is_dir():
         raise ValueError(f"Artifact directory does not exist: {directory}")
     found = 0
-    for path in directory.rglob("*"):
+    # Tauri keeps AppDir/NSIS build intermediates beside its finished packages.
+    # Validate exactly the same installer paths CI uploads, not those generated
+    # runtime trees (which legitimately contain symlinks and data/cache files).
+    patterns = {"windows": ("nsis/*-setup.exe",), "linux": ("deb/*.deb", "appimage/*.AppImage")}
+    if bundles_only and operating_system:
+        for pattern in patterns[operating_system]:
+            if not any(directory.glob(pattern)):
+                raise ValueError(f"Required {operating_system} installer is missing: {pattern}")
+    paths = (path for pattern in ("nsis/*-setup.exe", "deb/*.deb", "appimage/*.AppImage")
+             for path in directory.glob(pattern)) if bundles_only else directory.rglob("*")
+    for path in paths:
         if path.is_symlink():
             raise ValueError(f"Artifact symlinks are not permitted: {path.name}")
         if not path.is_file():
@@ -200,6 +210,7 @@ def main() -> int:
     parser.add_argument("--prepared", action="store_true", help="Also verify the target-specific staged Tauri resources")
     parser.add_argument("--platform", choices=tuple(PLATFORMS), default=platform.system().lower())
     parser.add_argument("--artifact-dir", type=Path, help="Read-only output path/archive checks; never upload files")
+    parser.add_argument("--bundles-only", action="store_true", help="Check only finished Tauri NSIS/DEB/AppImage paths, matching the CI upload allowlist")
     args = parser.parse_args()
     try:
         manifest = check_inventory()
@@ -208,7 +219,7 @@ def main() -> int:
                 raise ValueError("Prepared builds support only Windows x64 and Linux x64")
             check_prepared(args.platform, manifest)
         if args.artifact_dir:
-            check_artifacts(args.artifact_dir.resolve())
+            check_artifacts(args.artifact_dir.resolve(), bundles_only=args.bundles_only, operating_system=args.platform)
     except (OSError, ValueError, KeyError, StopIteration, struct.error, subprocess.CalledProcessError, zipfile.BadZipFile, tarfile.TarError) as error:
         print(f"RELEASE CHECK FAILED: {error}", file=sys.stderr)
         return 1

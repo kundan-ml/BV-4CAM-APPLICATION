@@ -236,3 +236,9 @@ is trusted by the local deployment model.
 Hardware commissioning, runtime licence entitlement, code signing and target
 machine acceptance remain explicit handover requirements, not outcomes claimed
 by a successful CI build.
+
+For a generated Tauri `bundle` directory, add `--bundles-only` to the artifact
+check so it validates the finished installer files rather than `.AppDir`/NSIS
+build intermediates. Leave that flag off when auditing a clean distributable
+directory or archive; never distribute the local runnable folder's private
+runtime `data` tree.

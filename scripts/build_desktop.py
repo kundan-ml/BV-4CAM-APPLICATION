@@ -188,7 +188,7 @@ def build(args: argparse.Namespace) -> None:
         return
     bundle_dir = cargo_target / "release/bundle"
     run([sys.executable, str(ROOT / "scripts/check_release.py"), "--prepared", "--platform", operating_system,
-         "--artifact-dir", str(bundle_dir)], ROOT, env)
+         "--artifact-dir", str(bundle_dir), "--bundles-only"], ROOT, env)
     print(f"Built unsigned desktop packages: {bundle_dir}\nInstall matching HALCON and configure a valid runtime licence before inspection.")
 
 

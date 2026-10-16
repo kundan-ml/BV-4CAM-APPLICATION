@@ -67,7 +67,7 @@ jobs:
       - name: Test native viewport, persistence and navigation
         run: cargo test --release --locked --manifest-path DESKTOP/src-tauri/Cargo.toml
       - name: Recheck immutable packaging inputs and output paths
-        run: python scripts/check_release.py --prepared --platform ${{ matrix.platform }} --artifact-dir DESKTOP/src-tauri/target/release/bundle
+        run: python scripts/check_release.py --prepared --platform ${{ matrix.platform }} --artifact-dir DESKTOP/src-tauri/target/release/bundle --bundles-only
       # Exact package globs only: never upload data/, a repository archive,
       # PyInstaller work directories, licences, databases, or machine config.
       - name: Upload unsigned test packages
