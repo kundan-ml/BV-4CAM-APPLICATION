@@ -3,6 +3,13 @@ import type {Defect, InspectionResult, Sample, StatusSymbolLegend} from '@/types
 export type DisplayFilter={positions:number[];result_types:string[];error_classes:string[];apply_to_display:boolean};
 export type DefectBounds=[number,number,number,number];
 
+/** Canvas-only failure colour; legend colours and HALCON output stay unchanged. */
+export const FAILED_ROI_COLOR='#ff3b30';
+export function defectRoiColor(defect:Defect,resultStatus?:string):string{
+  if(!resultStatus||resultStatus==='NOK')return FAILED_ROI_COLOR;
+  return defect.overlay_color||(defect.severity==='critical'?'#ff4968':defect.severity==='major'?'#ff6b57':'#ffbd4a');
+}
+
 export function displayFilterFrom(value:unknown):DisplayFilter|null{
   if(!value||typeof value!=='object')return null;
   const raw=value as Record<string,unknown>;

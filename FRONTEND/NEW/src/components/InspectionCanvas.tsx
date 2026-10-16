@@ -7,7 +7,7 @@ import type {Defect} from '@/types';
 import {constrainImagePan} from '@/lib/image-pan';
 import {persistCanvasView,readCanvasView,rememberCanvasView,restoreCanvasView,saveCanvasView,type CanvasView,type SavedCanvasView} from '@/lib/canvas-view';
 import {fetchPreviewBlob,decodedPreview} from '@/lib/preview-cache';
-import {defectBounds,defectPolygon,hitTestDefects} from '@/lib/inspection-display';
+import {defectBounds,defectPolygon,defectRoiColor,hitTestDefects} from '@/lib/inspection-display';
 import {CanvasPopupDetailsPanel} from './CanvasPopupDetailsPanel';
 
 type Probe={x:number;y:number;gray:number|null};
@@ -109,7 +109,7 @@ export function InspectionCanvas({imageUrl,viewKey,thumbnailUrl,live=false,onDim
    if(showDefects&&showingRequestedFrame){const focused=selectedDefect>=0;defects.forEach((d,index)=>{
      const bounds=defectBounds(d);if(!bounds)return;const[x,y,bw,bh]=bounds;
      const rx=view.x+x*i.naturalWidth*view.scale,ry=view.y+y*i.naturalHeight*view.scale,rw=bw*i.naturalWidth*view.scale,rh=bh*i.naturalHeight*view.scale;
-     const selected=focused&&index===selectedDefect,defectColor=d.overlay_color||(d.severity==='critical'?'#ff4968':d.severity==='major'?'#ff6b57':'#ffbd4a'),color=focused&&!selected?'rgba(164,174,182,.72)':defectColor;
+     const selected=focused&&index===selectedDefect,defectColor=defectRoiColor(d,popupDetails?.status),color=focused&&!selected?'rgba(164,174,182,.72)':defectColor;
      ctx.save();ctx.strokeStyle=color;ctx.lineWidth=selected?3:(focused?1:1.8);ctx.setLineDash(focused&&!selected?[4,5]:[]);ctx.shadowColor=color;ctx.shadowBlur=selected?12:0;
      const polygon=defectPolygon(d);
      if(polygon){ctx.beginPath();polygon.forEach(([px,py],point)=>{const xx=view.x+px*i.naturalWidth*view.scale,yy=view.y+py*i.naturalHeight*view.scale;if(point===0)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy)});ctx.closePath();ctx.stroke()}else ctx.strokeRect(rx,ry,rw,rh);
@@ -120,7 +120,7 @@ export function InspectionCanvas({imageUrl,viewKey,thumbnailUrl,live=false,onDim
      const cx=view.x+(i.naturalWidth/2+bottomLensOffset.x)*view.scale,cy=view.y+(i.naturalHeight/2+bottomLensOffset.y)*view.scale;
      ctx.save();ctx.strokeStyle='#65a8ff';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(cx-18,cy-18);ctx.lineTo(cx+18,cy+18);ctx.moveTo(cx-18,cy+18);ctx.lineTo(cx+18,cy-18);ctx.stroke();ctx.restore();
    }
- },[bottomLensOffset,defects,error,imageUrl,selectedDefect,showCrosshair,showDefects,state,view]);
+ },[bottomLensOffset,defects,error,imageUrl,popupDetails?.status,selectedDefect,showCrosshair,showDefects,state,view]);
 
  useLayoutEffect(()=>{paint()},[paint,expanded]);
  // A CSS entrance transform changes the measured viewport without firing a

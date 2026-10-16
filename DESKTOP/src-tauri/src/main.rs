@@ -1,16 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod viewport;
+mod workspace;
 
 use serde::Deserialize;
 use std::{
     fs::{self, OpenOptions},
-    io,
+    io::{self, Write},
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     thread,
@@ -60,19 +61,32 @@ fn copy_missing(source: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn resource_directory(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let packaged = app.path().resource_dir()?;
+    if packaged.join("defaults/config.json").is_file() {
+        return Ok(packaged);
+    }
+    // A portable folder (and a custom CARGO_TARGET_DIR) is not a system DEB
+    // installation. Support its explicit adjacent resource trees as well.
+    let executable = std::env::current_exe()?;
+    let beside = executable.parent().ok_or("Missing executable directory")?;
+    if beside.join("defaults/config.json").is_file() && beside.join("native").is_dir() {
+        return Ok(beside.to_path_buf());
+    }
+    Err("Packaged default configuration is missing".into())
+}
+
 fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let executable = std::env::current_exe()?;
-    let beside = executable
-        .parent()
-        .ok_or("Missing executable directory")?
-        .join("data");
+    let directory = workspace::deployment_directory(&executable, std::env::var_os("APPIMAGE"))?;
+    let beside = directory.join("data");
     let root = match std::env::var_os("LENS_DATA_DIR") {
         Some(value) => {
             let path = PathBuf::from(value);
             if path.is_absolute() {
                 path
             } else {
-                executable.parent().unwrap().join(path)
+                directory.join(path)
             }
         }
         None if beside.join("config.json").is_file() => beside,
@@ -87,7 +101,7 @@ fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error:
     }
     #[cfg(not(unix))]
     let _ = new;
-    let resources = app.path().resource_dir()?;
+    let resources = resource_directory(app)?;
     let defaults = resources.join("defaults");
     if !defaults.is_dir() {
         return Err("Packaged default configuration is missing".into());
@@ -147,7 +161,9 @@ fn start_services(
     let root = data_directory(app)?;
     // Desktop instances own private loopback ports; never stop a service occupying a user's configured port.
     let backend_socket = TcpListener::bind(("127.0.0.1", 0))?;
-    let frontend_socket = TcpListener::bind(("127.0.0.1", 0))?;
+    // Keep the frontend origin stable across launches so existing browser-local
+    // canvas zoom/pan and viewer preferences survive a desktop restart.
+    let frontend_socket = workspace::frontend_socket(&root)?;
     let backend_port = backend_socket.local_addr()?.port();
     let frontend_port = frontend_socket.local_addr()?.port();
     let expected_url = format!("http://127.0.0.1:{frontend_port}");
@@ -191,7 +207,6 @@ fn start_services(
         return Err("Desktop closed during startup".into());
     }
     let child = command.spawn()?;
-    let child_pid = child.id();
     *guard = Some(child);
     drop(guard);
     let deadline = Instant::now() + Duration::from_secs(330);
@@ -215,7 +230,12 @@ fn start_services(
         drop(guard);
         if let Ok(bytes) = fs::read(&ready_file) {
             if let Ok(ready) = serde_json::from_slice::<Ready>(&bytes) {
-                if ready.pid == child_pid && ready.url == expected_url {
+                // PyInstaller one-file uses a supervisor plus a Python worker;
+                // the worker's PID is not Command::spawn's supervisor PID.
+                // This private, unique, exclusive-create handshake and the
+                // exact owned URL identify our launch; try_wait above also
+                // confirms its supervisor is still alive.
+                if ready.pid != 0 && ready.url == expected_url {
                     fs::remove_file(&ready_file)?;
                     return Ok(expected_url);
                 }
@@ -273,10 +293,102 @@ fn show_error(app: &tauri::AppHandle, error: &str) {
     }
 }
 
+fn allowed_popup(target: &tauri::Url, origin: &str) -> bool {
+    target.origin().ascii_serialization() == origin
+        || target.as_str().starts_with(&format!("blob:{origin}/"))
+        || target.as_str() == "about:blank"
+}
+
+fn desktop_script() -> String {
+    let platform = if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "windows"
+    };
+    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});window.close=()=>{{window.location.href='bv4cam-close://window/'}};")
+}
+
+fn close_request(url: &tauri::Url) -> bool {
+    url.scheme() == "bv4cam-close" && url.host_str() == Some("window")
+}
+
+fn record_download(webview: tauri::Webview, event: tauri::webview::DownloadEvent<'_>) -> bool {
+    if let tauri::webview::DownloadEvent::Finished { path, success, .. } = event {
+        if let Ok(root) = data_directory(webview.app_handle()) {
+            if let Ok(mut log) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(root.join("logs/desktop.log"))
+            {
+                let _ = writeln!(
+                    log,
+                    "Download {}: {}",
+                    if success { "completed" } else { "failed" },
+                    path.as_deref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "No file written".into())
+                );
+            }
+        }
+    }
+    true
+}
+
+fn open_popup(
+    app: &tauri::AppHandle,
+    origin: String,
+    target: tauri::Url,
+    features: tauri::webview::NewWindowFeatures,
+) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    if !allowed_popup(&target, &origin) {
+        return tauri::webview::NewWindowResponse::Deny;
+    }
+    static NEXT_POPUP: AtomicU64 = AtomicU64::new(1);
+    let label = format!("popup-{}", NEXT_POPUP.fetch_add(1, Ordering::Relaxed));
+    let next_app = app.clone();
+    let next_origin = origin.clone();
+    let close_app = app.clone();
+    let close_label = label.clone();
+    // window_features preserves window.opener and the shared WebView2/WebKit
+    // environment. UI Studio keeps its own responsive sizing, not the main fit.
+    match WebviewWindowBuilder::new(app, label, WebviewUrl::External(target))
+        .title("BV 4CAM")
+        .inner_size(960.0, 800.0)
+        .window_features(features)
+        .initialization_script(desktop_script())
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| {
+            if close_request(url) {
+                if let Some(window) = close_app.get_webview_window(&close_label) {
+                    let _ = window.destroy();
+                }
+                return false;
+            }
+            allowed_popup(url, &origin)
+        })
+        .on_new_window(move |url, features| {
+            open_popup(&next_app, next_origin.clone(), url, features)
+        })
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
+        .on_download(record_download)
+        .build()
+    {
+        Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+        Err(error) => {
+            show_error(app, &format!("Could not open pop-out window: {error}"));
+            tauri::webview::NewWindowResponse::Deny
+        }
+    }
+}
+
 fn open_workspace(app: &tauri::AppHandle, address: &str) -> tauri::Result<()> {
     let url: tauri::Url = address.parse().expect("Owned loopback URL");
-    let origin = url.origin();
+    let origin = url.origin().ascii_serialization();
     let popup_origin = origin.clone();
+    let popup_app = app.clone();
+    let close_app = app.clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
         .title("BV 4CAM · Lens Inspection")
         .inner_size(1536.0, 864.0)
@@ -284,15 +396,19 @@ fn open_workspace(app: &tauri::AppHandle, address: &str) -> tauri::Result<()> {
         .maximized(true)
         .visible(false)
         .zoom_hotkeys_enabled(false)
+        .initialization_script(desktop_script())
         .disable_drag_drop_handler()
-        .on_navigation(move |target| target.origin() == origin || target.scheme() == "blob")
-        .on_new_window(move |target, _features| {
-            if target.origin() == popup_origin || target.scheme() == "blob" {
-                tauri::webview::NewWindowResponse::Allow
-            } else {
-                tauri::webview::NewWindowResponse::Deny
+        .on_navigation(move |target| {
+            if close_request(target) {
+                shutdown(close_app.clone());
+                return false;
             }
+            allowed_popup(target, &origin) && target.as_str() != "about:blank"
         })
+        .on_new_window(move |target, features| {
+            open_popup(&popup_app, popup_origin.clone(), target, features)
+        })
+        .on_download(record_download)
         .on_page_load(|window, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                 fit(&window);
@@ -365,6 +481,9 @@ fn main() {
                     api.prevent_close();
                     shutdown(window.app_handle().clone());
                 }
+                tauri::WindowEvent::Destroyed if window.label() == "main" => {
+                    shutdown(window.app_handle().clone());
+                }
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
                     if window.label() == "main" =>
                 {
@@ -389,4 +508,37 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+
+    #[test]
+    fn popouts_preserve_local_blank_and_blob_workflows_without_external_navigation() {
+        let origin = "http://127.0.0.1:43210";
+        for url in [
+            "about:blank",
+            "http://127.0.0.1:43210/ui-studio",
+            "blob:http://127.0.0.1:43210/test-id",
+        ] {
+            assert!(allowed_popup(&url.parse().unwrap(), origin));
+        }
+        for url in [
+            "https://example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "http://127.0.0.1:43211",
+            "blob:https://example.com/id",
+        ] {
+            assert!(!allowed_popup(&url.parse().unwrap(), origin));
+        }
+    }
+
+    #[test]
+    fn native_close_bridge_accepts_only_the_dedicated_window_action() {
+        assert!(close_request(&"bv4cam-close://window/".parse().unwrap()));
+        assert!(!close_request(&"https://window/".parse().unwrap()));
+        assert!(!close_request(&"bv4cam-close://other/".parse().unwrap()));
+    }
 }

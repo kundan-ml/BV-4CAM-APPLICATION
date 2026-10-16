@@ -1,0 +1,95 @@
+# Release verification — 15 October 2026
+
+## Completed local Linux builds
+
+Under `dist/linux`:
+
+- `BV-4CAM-Linux/`: complete portable desktop folder with its bundled frontend,
+  backend, Python/Node service, Linux HALCON bridge and public defaults.
+- `BV-4CAM-Linux-x64.tar.gz`: clean portable distribution; no private data.
+- `BV-4CAM_6.0.0_amd64.deb`: unsigned DEB installer.
+- `BV-4CAM_6.0.0_amd64.AppImage`: unsigned AppImage.
+- `SHA256SUMS`: checksums for the three distribution files.
+
+The local target is Ubuntu 24.04 x64, glibc 2.39+. These are real compiled
+artifacts, not placeholders or Windows executables renamed for Linux.
+Windows source, workflow and verified native DLL are present, but a Windows
+application build/acceptance result has not been verified in this environment.
+
+## Verification results
+
+| Check | Result |
+| --- | --- |
+| Production Next build, route generation and TypeScript checking | Passed |
+| Backend unittest suite | 159 tests; successful, 2 expected skips |
+| Native Rust viewport, saved-port, AppImage path and navigation checks | 7 passed |
+| Prepared service: health, anonymous role, API proxy, assets, Sharp image optimization, stdin-EOF shutdown | 8 checks passed |
+| Classic dashboard: nine resolution/DPI combinations in both light and dark | 18 browser layouts passed |
+| Classic setup popups across those display/theme combinations | 108 visibility/fit checks passed |
+| Modern supplemental resolution/DPI layouts | 9 browser layouts passed |
+| Privileged controls: Classic/Modern × NoUser/Operator/Tester/Administrator/Superuser | Access/visibility/drag checks passed |
+| Native portable GUI launch and actual WebKit rendering under Xvfb | Passed |
+| Native Superuser Interface Studio pop-out and main-window survival after closing child | Passed |
+| Linux manual download | Complete 6,731,680-byte PDF; download completion logged |
+| Classic Exit → confirmation → native close | Exit 0; owned API/frontend ports and processes stopped; unrelated process unaffected |
+| Standalone AppImage GUI launch and title-bar shutdown | Passed |
+| AppImage with the private local HALCON configuration | Bridge reports ready; same persisted frontend port reused |
+| Public resource/native hash allowlist and distribution/archive privacy checks | Passed |
+| Saved UI preferences versus the user's latest source snapshot | Byte-for-byte unchanged |
+
+The production build performs its configured checks; the repository has no
+separate dedicated ESLint command. No lint/type errors were reported by the
+production build. Browser layout fitting emulates the requested scaling; native
+GUI smoke tests use a virtual X11 screen. Actual physical multi-monitor DPI,
+touch input, Wayland and Windows acceptance are still required.
+
+## Desktop integration safeguards
+
+- Uses the existing Next server and FastAPI APIs rather than a static frontend
+  rewrite. Routes, inspection business logic and HALCON algorithm files remain.
+- Only Superuser can customize the shared interface; Administrator is not
+  silently promoted. Existing account hashes/roles migrate without replacement.
+- New deployments start signed out, with no common default passwords. Initial
+  privileged users are provisioned locally using a secure password prompt.
+- Each desktop instance owns private loopback services and an exclusive ready
+  file. The handshake handles PyInstaller's supervisor/worker PID separation.
+- The frontend port is saved to preserve local browser state across restarts.
+  A busy port is reported, not taken over and not silently replaced.
+- The main window uses native webview zoom to fit the existing 1536×864
+  composition. No CSS transform is applied to canvas pointer coordinates.
+- Managed pop-outs share the parent browser environment and have restricted
+  local/blank/blob navigation. They do not inherit the main dashboard fit.
+- Closing via the title bar or the application's close action supervises
+  shutdown of owned services only. Popup closure does not stop the backend.
+- WebKitGTK PDF preview is replaced with a functional download on Linux;
+  ordinary browser and Windows preview behavior is retained.
+
+## Private local setup and remaining acceptance
+
+`Start-Linux.sh` uses this release's private `data` directory and places temporary
+service extraction on that data drive. The local configuration points at the
+existing HALCON 26.05 Progress installation and the user's supplied evaluation
+licence. That licence expires on **1 November 2026**; it is not a production RT
+licence. No licence or machine-specific configuration enters the distributable
+resources, archive or Git workflow.
+
+The configured bridge successfully initialized, but **no inspection inference
+was requested during these build smoke tests**. Bridge-ready status does not
+certify defect detection accuracy, image export accuracy, throughput or hardware
+operation. Validate with a known four-illumination reference lens before a
+production handover. Camera/PLC commissioning and production RT entitlement are
+separate acceptance requirements.
+
+The original project/export and their history were not replaced. New local test
+accounts were confined to isolated QA databases; no default production account
+was created. The ready local release must be provisioned with your chosen
+Superuser password as described in `README_LINUX.md`.
+
+Detailed local evidence is under `build-cache` (excluded from Git):
+
+- `packaged-service-smoke.json`
+- `display-qa/report.json` and `display-qa/modern-report.json`
+- `native-smoke/desktop-actions/result.json` and screenshots
+- `native-smoke/local-config/result.json`
+- `native-smoke/appimage/result.json`
+- `native-smoke/appimage-configured/result.json`

@@ -8,6 +8,7 @@ import {ILLUMINATION_IMAGE_PATTERN as ACCEPTED,mapIlluminationImages} from '@/li
 import {constrainImagePan} from '@/lib/image-pan';
 import {localImageArchive} from '@/lib/lens-snapshot';
 import {downloadBlob,openImageWindow} from '@/lib/image-window';
+import {downloadPdfInsteadOfPreview} from '@/lib/desktop';
 import type {Role,SystemInfo} from '@/types';
 
 type Channel='h'|'p'|'d'|'n';
@@ -329,7 +330,8 @@ export function FocusWorkspace({onClose}:{onClose:()=>void}){
 
   async function savePackage(){
     if(!uploaded||uploaded.head!==head||busy)return;
-    const reportWindow=window.open('about:blank','_blank');
+    const downloadReport=downloadPdfInsteadOfPreview();
+    const reportWindow=downloadReport?null:window.open('about:blank','_blank');
     if(reportWindow){reportWindow.opener=null;reportWindow.document.title='Focus report';reportWindow.document.body.textContent='Preparing focus report…'}
     setBusy(true);
     try{
@@ -338,13 +340,14 @@ export function FocusWorkspace({onClose}:{onClose:()=>void}){
       if(!response.ok)throw new Error(`Data package failed (HTTP ${response.status}).`);
       downloadBlob(await response.blob(),`Focus_Head${head}_DataPackage.zip`);
       setNotice('Data package downloaded. The PDF report is also included in the ZIP.');
-      if(reportWindow){
+      if(reportWindow||downloadReport){
         try{
           const report=await fetch(`${dataPackageUrl()}?report=pdf`,init);
           if(!report.ok)throw new Error(`Report preview failed (HTTP ${report.status}).`);
-          const url=URL.createObjectURL(await report.blob());reportWindow.location.replace(url);
-          window.setTimeout(()=>URL.revokeObjectURL(url),300000);
-        }catch(error){reportWindow.close();setNotice(`ZIP saved. ${(error as Error).message} Open report.pdf inside the ZIP.`)}
+          const blob=await report.blob();
+          if(downloadReport)downloadBlob(blob,`Focus_Head${head}_Report.pdf`);
+          else if(reportWindow){const url=URL.createObjectURL(blob);reportWindow.location.replace(url);window.setTimeout(()=>URL.revokeObjectURL(url),300000)}
+        }catch(error){reportWindow?.close();setNotice(`ZIP saved. ${(error as Error).message} Open report.pdf inside the ZIP.`)}
       }
     }catch(error){reportWindow?.close();setNotice((error as Error).message)}
     finally{setBusy(false)}

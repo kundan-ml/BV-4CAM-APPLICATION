@@ -1,9 +1,10 @@
 # BV-4CAM desktop release
 
-Release workspace: **15 October 2026**. This is a source release plus verified
-existing Windows/Linux HALCON bridge inputs. A prepared service is not the same
-as a finished desktop installer; inspect build output and the verification
-record before handing over a package.
+Release workspace: **15 October 2026**. Includes source and verified existing
+Windows/Linux HALCON bridge inputs. For the completed local Linux builds, launch
+instructions and test results, see [README_LINUX.md](README_LINUX.md) and
+[VALIDATION.md](VALIDATION.md). A Windows bridge DLL is not a Windows application
+installer; that application still needs a native Windows build and validation.
 
 ## What this folder contains
 
@@ -22,6 +23,10 @@ The packaged service retains the production Next server, bundled native Node,
 FastAPI and existing contracts. It is not a static-site export. Tauri launches
 that service, waits for its ready-file handshake, and displays the local UI.
 Closing the desktop application ends the child services it owns.
+The native webview fits the dashboard to the current display, without changing
+the saved layout JSON or applying a CSS transform to interactive canvases.
+The frontend loopback port is saved privately to preserve browser-local canvas
+state across restarts. Existing processes are never taken over.
 
 Only immutable public defaults, algorithm files and the matching bridge are
 seeded into an initially empty writable data directory. Existing data/config
@@ -179,8 +184,8 @@ using the vendor's supported setup. No production RT licence was supplied.
 The privately retained evaluation file expires **1 November 2026**; it is not a
 production runtime licence and is never packaged or automatically selected.
 
-The shell's actual writable data folder is reported by the desktop startup
-screen/log. Use that path for configuration and provisioning. Do not edit the
+The shell's actual writable data folder is reported by the desktop/service
+log. Use that path for configuration and provisioning. Do not edit the
 read-only installed resources or assume that a system installation directory
 is writable. Restart the application after changing native runtime settings.
 

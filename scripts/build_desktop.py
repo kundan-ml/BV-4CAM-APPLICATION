@@ -120,6 +120,10 @@ def build(args: argparse.Namespace) -> None:
         raise ValueError("Use Node.js 22 or newer x64 built for this operating system")
     npm = find_npm(node)
     env = clean_environment(node)
+    custom_target = env.get("CARGO_TARGET_DIR")
+    if custom_target and not Path(custom_target).is_absolute():
+        raise ValueError("Use an absolute CARGO_TARGET_DIR so Cargo and installer validation share the same output path")
+    cargo_target = Path(custom_target) if custom_target else DESKTOP / "src-tauri/target"
     run([sys.executable, str(ROOT / "scripts/check_release.py")], ROOT, env)
     interpreter = build_python(args.skip_dependencies, env)
     if not args.skip_dependencies:
@@ -180,9 +184,9 @@ def build(args: argparse.Namespace) -> None:
         command.extend(("--bundles", "nsis" if operating_system == "windows" else "deb,appimage"))
     run(command, DESKTOP, env)
     if args.no_bundle:
-        print(f"Built native desktop executable under {DESKTOP / 'src-tauri/target/release'}.\nInstaller bundling was intentionally skipped.")
+        print(f"Built native desktop executable under {cargo_target / 'release'}.\nInstaller bundling was intentionally skipped.")
         return
-    bundle_dir = DESKTOP / "src-tauri/target/release/bundle"
+    bundle_dir = cargo_target / "release/bundle"
     run([sys.executable, str(ROOT / "scripts/check_release.py"), "--prepared", "--platform", operating_system,
          "--artifact-dir", str(bundle_dir)], ROOT, env)
     print(f"Built unsigned desktop packages: {bundle_dir}\nInstall matching HALCON and configure a valid runtime licence before inspection.")

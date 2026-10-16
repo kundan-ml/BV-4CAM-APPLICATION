@@ -1,8 +1,9 @@
 import {manualUrl} from './api';
+import {downloadPdfInsteadOfPreview} from './desktop';
 
 /** Open the bundled manual, reporting a missing document instead of a blank tab. */
 export async function openManual():Promise<void>{
-  const viewer=window.open('about:blank','_blank');
+  const viewer=downloadPdfInsteadOfPreview()?null:window.open('about:blank','_blank');
   if(viewer)viewer.opener=null;
   try{
     const response=await fetch(manualUrl(),{signal:AbortSignal.timeout(20000)});

@@ -1196,7 +1196,7 @@ export function InspectionDashboard({
             onDataset={()=>loggedIn&&setLoader(true)}
             onInfo={()=>window.dispatchEvent(new Event("lens-open-info"))}
             onTrendLine={()=>{if(loggedIn)setTrendPopupOpen(true)}}
-            onExit={()=>setToast("Exit is disabled in the browser interface")}
+            onExit={()=>{if('__BV4CAM_DESKTOP_PLATFORM__' in window)closeApplication();else setToast("Exit is disabled in the browser interface")}}
             onUi={()=>window.dispatchEvent(new Event("lens-open-customizer"))}
           />
         ) : (
