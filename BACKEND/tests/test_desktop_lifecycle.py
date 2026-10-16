@@ -61,8 +61,11 @@ finally:
 
 
 DRIVER = r'''
-import os, sys
+import faulthandler, os, sys
 from pathlib import Path
+trace = (Path(os.environ["LENS_TEST_EVENTS_DIR"]) / "startup-stacks.log").open("w")
+faulthandler.enable(trace)
+faulthandler.dump_traceback_later(20, file=trace)
 import launcher
 import app.core.launcher_control as control
 fake = Path(os.environ["LENS_TEST_FAKE_SERVICE"])
@@ -102,7 +105,11 @@ class DesktopLifecycleTests(unittest.TestCase):
         self.data = self.root / "data"
         self.data.mkdir()
         self.patches = ExitStack()
-        environment = {"LENS_DATA_DIR": str(self.data)}
+        # Keep all profile/registry writes in this test's private directory.
+        # Clearing the real environment must not make Windows Path.home fail.
+        environment = {"LENS_DATA_DIR": str(self.data),
+                       "LOCALAPPDATA": str(self.root / "local-app-data"),
+                       "USERPROFILE": str(self.root)}
         if os.name == "nt":
             environment.update({key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ})
         self.patches.enter_context(patch.dict(os.environ, environment, clear=True))
@@ -235,10 +242,13 @@ class DesktopLifecycleTests(unittest.TestCase):
                 if parent.poll() is not None:
                     self.fail("Launcher failed before handshake: " + parent.stdout.read())
                 logs = []
-                for name in ("backend", "frontend"):
+                for name in ("launcher", "backend", "frontend"):
                     path = self.data / "logs" / f"{name}.log"
                     if path.exists():
                         logs.append(f"{name}: {path.read_text(encoding='utf-8', errors='replace')[-6000:]}")
+                stacks = events / "startup-stacks.log"
+                if stacks.exists():
+                    logs.append("startup stacks: " + stacks.read_text(encoding="utf-8", errors="replace")[-12000:])
                 self.fail("Launcher did not create its readiness handshake\n" + "\n".join(logs))
             self.assertEqual(json.loads(ready.read_text())["url"], f"http://127.0.0.1:{frontend_port}")
             for name in ("backend", "frontend"):

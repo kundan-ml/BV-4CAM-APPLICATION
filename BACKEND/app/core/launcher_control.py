@@ -39,6 +39,8 @@ class LoopbackHTTPServer(ThreadingHTTPServer):
 
 class LauncherControl:
     def __init__(self, ports: list[int]):
+        # Resolve potentially failing profile configuration before opening a socket.
+        directory = registry_directory()
         self.stopping = threading.Event()
         self.record = {"instance": secrets.token_hex(16), "token": secrets.token_hex(32),
                        "pid": os.getpid(), "ports": ports}
@@ -69,7 +71,7 @@ class LauncherControl:
         self.server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
         self.record["control_port"] = self.server.server_port
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.path = registry_directory() / (self.record["instance"] + ".json")
+        self.path = directory / (self.record["instance"] + ".json")
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)

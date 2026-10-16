@@ -157,3 +157,15 @@ ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
 - All 166 tests pass locally (two expected skips); inventory hashes and whitespace
   checks pass. Windows confirmation requires the next Actions run; the provided
   empty logs do not conclusively establish DNS as the original timeout cause.
+
+### Windows profile fixture and startup diagnostics — 16 October 2026
+
+- The next Windows run exposed a definite fixture error: clearing the environment
+  removed both LOCALAPPDATA and USERPROFILE. Tests now supply private temporary
+  locations rather than depending on the actual runner's profile.
+- Control initialization resolves the registry location before opening its socket,
+  avoiding a socket leak if profile resolution fails.
+- The separate readiness timeout is not yet proven resolved. Its next failure will
+  include launcher logs and a Python thread-stack dump after 20 seconds, in
+  addition to child logs, so a blocked parent is no longer invisible.
+- Local suite: 166 tests, two expected skips; inventory and whitespace checks pass.
