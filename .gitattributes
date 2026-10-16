@@ -1,0 +1,4 @@
+# Manifest-verified HALCON inputs must remain byte-identical on every OS.
+# Disable checkout line-ending conversion, including Windows core.autocrlf.
+/HALCON-EXPORT/** -text
+/NATIVE/** -text

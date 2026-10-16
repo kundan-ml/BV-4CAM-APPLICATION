@@ -123,3 +123,13 @@ Detailed local evidence is under `build-cache` (excluded from Git):
   the Windows machine, or restore authenticated API access.
 
 ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
+
+### Windows checkout integrity fix — 16 October 2026
+
+- Reproduced the reported HDEV hash mismatch with `core.autocrlf=true`:
+  Git checkout converted LF to CRLF. The algorithm itself was unchanged.
+- Added `.gitattributes` to preserve exact HALCON source and native binary bytes
+  on both Windows and Linux. No manifest hashes or integrity checks were relaxed.
+- Added a regression test that performs a Windows-style checkout in an isolated
+  Git repository and verifies all five manifest-locked files against their hashes.
+- Windows installer completion still requires a successful GitHub Actions run.
