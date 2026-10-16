@@ -21,7 +21,7 @@ import launcher
 class PortableRuntimeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="lens-portable-runtime-")
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.data = self.root / "data"
         self.data.mkdir()
         self.patches = ExitStack()

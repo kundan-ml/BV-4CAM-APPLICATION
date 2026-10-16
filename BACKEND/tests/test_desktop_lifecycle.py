@@ -93,7 +93,7 @@ def process_running(pid: int) -> bool:
 class DesktopLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="desktop-lifecycle-")
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.data = self.root / "data"
         self.data.mkdir()
         self.patches = ExitStack()
@@ -213,13 +213,20 @@ class DesktopLifecycleTests(unittest.TestCase):
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         child_pids: list[int] = []
         try:
-            deadline = time.monotonic() + 15
+            # Windows hosted runners need extra time for cold Python imports
+            # and spawning two services; shutdown remains independently bounded.
+            deadline = time.monotonic() + 45
             while time.monotonic() < deadline and not ready.exists() and parent.poll() is None:
                 time.sleep(.05)
             if not ready.exists():
                 if parent.poll() is not None:
                     self.fail("Launcher failed before handshake: " + parent.stdout.read())
-                self.fail("Launcher did not create its readiness handshake")
+                logs = []
+                for name in ("backend", "frontend"):
+                    path = self.data / "logs" / f"{name}.log"
+                    if path.exists():
+                        logs.append(f"{name}: {path.read_text(encoding='utf-8', errors='replace')[-6000:]}")
+                self.fail("Launcher did not create its readiness handshake\n" + "\n".join(logs))
             self.assertEqual(json.loads(ready.read_text())["url"], f"http://127.0.0.1:{frontend_port}")
             for name in ("backend", "frontend"):
                 record = json.loads((events / f"{name}.json").read_text())

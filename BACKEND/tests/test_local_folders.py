@@ -9,7 +9,7 @@ from app.services.catalog import scan_dataset
 class LocalFoldersTests(unittest.TestCase):
     def test_listing_and_direct_loading_do_not_copy_images(self):
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);source=root/'source';source.mkdir();(source/'Camera').mkdir()
+            root=Path(directory).resolve();source=root/'source';source.mkdir();(source/'Camera').mkdir()
             image=source/'Frame_Position1.h.bmp';image.write_bytes(b'original')
             with patch.object(settings,'storage_root',str(root/'storage')),patch.object(settings,'allow_arbitrary_local_paths',True):
                 listing=list_local_folders(str(source))

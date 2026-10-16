@@ -33,7 +33,7 @@ class PortableServicePathTests(unittest.TestCase):
         self.python = sys.executable
         self.temporary = tempfile.TemporaryDirectory(prefix="portable-service-test-")
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.data = self.root / "data"
         self.bundle = self.root / "bundle"
         self.resources = self.bundle / "resources" / "backend" / "config"

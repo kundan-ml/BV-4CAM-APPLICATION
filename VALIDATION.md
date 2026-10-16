@@ -133,3 +133,15 @@ ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
 - Added a regression test that performs a Windows-style checkout in an isolated
   Git repository and verifies all five manifest-locked files against their hashes.
 - Windows installer completion still requires a successful GitHub Actions run.
+
+### Windows test portability follow-up — 16 October 2026
+
+- Canonicalized temporary fixture roots before path assertions, so Windows short
+  (`RUNNER~1`) and expanded user-directory names do not produce false failures.
+- Made the statistics deduplication fixture use explicitly distinct inspection
+  timestamps rather than assuming successive wall-clock reads differ.
+- Allowed 45 seconds for the lifecycle integration test's cold startup, retaining
+  its shutdown/orphan checks; timeout failures now include child-service logs.
+- Local validation: all 165 tests passed (two expected skips), release inventory
+  hashes passed, and `git diff --check` passed. Windows rerun remains necessary.
+- No application runtime, inference, authentication or backend API code changed.

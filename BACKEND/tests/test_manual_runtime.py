@@ -113,7 +113,10 @@ class ManualRuntimeTests(unittest.TestCase):
 
     def test_statistics_deduplicate_export_interval_and_safe_retention(self):
         result=self.result("NOK",[DefectPrediction(name="Surface Imperfection",confidence=1)])
-        self.stats.record(result);self.stats.record(result);self.stats.record(self.result())
+        # Windows clocks can return the same timestamp for successive calls.
+        # Model a distinct inspection explicitly, not by relying on clock speed.
+        next_result=self.result().model_copy(update={"created_at":result.created_at+timedelta(microseconds=1)})
+        self.stats.record(result);self.stats.record(result);self.stats.record(next_result)
         counts=self.stats.snapshot();self.assertEqual(counts["total"],2);self.assertEqual(counts["defects"]["Surface Imperfection"],1)
         now=datetime.now(timezone.utc);self.state.SYSTEM_SETTINGS.csv_retention_minutes=1
         directory=self.root/"statistics";directory.mkdir()

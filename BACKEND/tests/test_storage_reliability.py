@@ -22,7 +22,7 @@ from app.models.schemas import (
 class StorageReliabilityTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="storage-reliability-test-")
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.stack = ExitStack()
         self.stack.enter_context(patch.object(settings, "storage_root", self.temporary.name))
         self.stack.enter_context(patch.object(settings, "halcon_bridge_lib", ""))
