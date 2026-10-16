@@ -23,6 +23,7 @@ import launcher
 FAKE_SERVICE = r'''
 import json, os, signal, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 
 mode = sys.argv[1] if len(sys.argv) > 1 else "frontend"
@@ -36,7 +37,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def log_message(self, *_args): pass
-server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+class LocalServer(ThreadingHTTPServer):
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+server = LocalServer(("127.0.0.1", port), Handler)
 (root / (mode + ".json")).write_text(json.dumps({"pid": os.getpid(), "port": server.server_port, "browser_lifecycle": os.environ.get("LENS_BROWSER_LIFECYCLE")}))
 if mode == "backend":
     def parent_closed():
@@ -130,6 +135,14 @@ class DesktopLifecycleTests(unittest.TestCase):
         with patch.object(launcher, "build_opener", return_value=opener), self.assertRaises(KeyboardInterrupt):
             launcher.wait_ready("http://127.0.0.1:1", [], 20, stopping=stopping)
         opener.open.assert_not_called()
+
+    def test_private_control_startup_never_requires_reverse_dns(self) -> None:
+        from app.core.launcher_control import LauncherControl
+        with patch("socket.getfqdn", side_effect=AssertionError("Loopback must not query DNS")):
+            control = LauncherControl([3000])
+        self.addCleanup(control.server.server_close)
+        self.assertEqual(control.server.server_address[0], "127.0.0.1")
+        self.assertGreater(control.server.server_port, 0)
 
     def test_wait_ready_observes_cancellation_after_an_unsuccessful_probe(self) -> None:
         stopping = threading.Event()

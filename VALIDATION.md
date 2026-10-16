@@ -145,3 +145,15 @@ ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
 - Local validation: all 165 tests passed (two expected skips), release inventory
   hashes passed, and `git diff --check` passed. Windows rerun remains necessary.
 - No application runtime, inference, authentication or backend API code changed.
+
+### Loopback startup DNS dependency — 16 October 2026
+
+- The remaining supplied failure log is from Windows, not Linux. It shows a
+  readiness timeout, not an established native application crash.
+- Removed HTTPServer's unnecessary reverse-DNS lookup from the private loopback
+  launcher control server and both fake lifecycle-test services. Their bind
+  address, authenticated control protocol and process ownership remain unchanged.
+- Added a regression that makes DNS resolution fail if control startup calls it.
+- All 166 tests pass locally (two expected skips); inventory hashes and whitespace
+  checks pass. Windows confirmation requires the next Actions run; the provided
+  empty logs do not conclusively establish DNS as the original timeout cause.

@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from urllib.request import Request, ProxyHandler, build_opener
 
 
@@ -26,6 +27,14 @@ def control_request(record: dict, action: str) -> dict:
     if result.get("instance") != record["instance"]:
         raise ValueError("Stale launcher identity")
     return result
+
+
+class LoopbackHTTPServer(ThreadingHTTPServer):
+    """Private loopback HTTP never needs a machine-name/reverse-DNS lookup."""
+
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class LauncherControl:
@@ -57,7 +66,7 @@ class LauncherControl:
             def log_message(self, *_args):
                 pass  # Never put the private control credentials in logs.
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
         self.record["control_port"] = self.server.server_port
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.path = registry_directory() / (self.record["instance"] + ".json")
