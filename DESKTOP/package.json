@@ -5,7 +5,7 @@
   "scripts": {
     "tauri": "tauri",
     "build": "python ../scripts/build_desktop.py",
-    "prepare": "python ../scripts/build_desktop.py --prepare-only"
+    "desktop:prepare": "python ../scripts/build_desktop.py --prepare-only"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.3"

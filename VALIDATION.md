@@ -185,3 +185,14 @@ ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
   timeout diagnostics. Neither tests nor shutdown checks were disabled.
 - Local suite and source hashes pass. Windows CI must confirm the original
   platform-specific timeout is resolved; GitHub API still returns 404 locally.
+
+### npm lifecycle recursion fix — 19 October 2026
+
+- DESKTOP's `prepare` npm lifecycle called build_desktop.py, whose dependency
+  installation called `npm ci` in DESKTOP again. Renamed the explicit helper to
+  `desktop:prepare` to remove the recursion, without disabling dependency scripts.
+- A real local `npm ci` completed in five seconds, installed three packages and
+  reported zero vulnerabilities; it did not launch Python/application packaging.
+- Added a regression against install-time packaging lifecycle hooks. All 167
+  backend tests pass locally (two expected skips), inventory hashes pass and
+  whitespace checks pass. Windows installer success still needs a new CI run.

@@ -102,6 +102,10 @@ To build/stage the full service while deliberately skipping Tauri compilation:
 python scripts/build_desktop.py --prepare-only
 ```
 
+From `DESKTOP`, the equivalent explicit command is `npm run desktop:prepare`.
+Do not name this script `prepare`: npm runs that lifecycle automatically during
+`npm ci`, which would recursively reinstall tooling and restart the build.
+
 This still needs native Python, Node, Rust and the application build
 dependencies, but not WebKit/MSVC compilation for the Tauri shell. It does not
 produce a finished installer.
