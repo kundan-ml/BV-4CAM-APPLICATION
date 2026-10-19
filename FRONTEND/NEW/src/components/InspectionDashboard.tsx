@@ -234,7 +234,7 @@ export function InspectionDashboard({
   useEffect(()=>{const refresh=()=>{void refreshSystem()};window.addEventListener('lens-system-changed',refresh);window.addEventListener('lens-system-settings-changed',refresh);return()=>{window.removeEventListener('lens-system-changed',refresh);window.removeEventListener('lens-system-settings-changed',refresh)}},[refreshSystem]);
   useEffect(()=>{const refresh=()=>{void api.statusSymbolLegend().then(setStatusLegend).catch(()=>{})};const storage=(event:StorageEvent)=>{if(event.key==='lens-status-legend-version')refresh()};window.addEventListener('lens-status-legend-changed',refresh);window.addEventListener('storage',storage);window.addEventListener('focus',refresh);return()=>{window.removeEventListener('lens-status-legend-changed',refresh);window.removeEventListener('storage',storage);window.removeEventListener('focus',refresh)}},[]);
   useEffect(()=>{const refresh=()=>{void api.getFilters().then(value=>{const filters=displayFilterFrom(value);setDisplayFilter(filters);setCustomDefectIcons(new Set(filters?.error_classes||[]))}).catch(()=>{})};const storage=(event:StorageEvent)=>{if(event.key==='lens-image-filter-version')refresh()};window.addEventListener('lens-image-filter-changed',refresh);window.addEventListener('storage',storage);return()=>{window.removeEventListener('lens-image-filter-changed',refresh);window.removeEventListener('storage',storage)}},[]);
-  const changeOperationMode = useCallback(async (next?: "AUTO" | "MANUAL") => {
+  async function changeOperationMode(next?: "AUTO" | "MANUAL") {
     if(modeBusy)return;
     const target = next || (operationMode === "AUTO" ? "MANUAL" : "AUTO");
     if(target==='MANUAL'&&(!info?.session.logged_in||info.session.role==='NoUser')){setToast('Sign in with Operator or higher permission to enter setup mode.');return}
@@ -244,10 +244,18 @@ export function InspectionDashboard({
       setOperationMode(target);
       localStorage.setItem("lens-operation-mode", target);
       await refreshSystem();
+      // An explicit switch to Automatic also starts the currently loaded lot.
+      // run() retains the login, empty-dataset and active-job safeguards.
+      if (target === "AUTO" && datasetId && samples.length) {
+        setHold(false);
+        setHeldResult(null);
+        setFollowLiveTray(true);
+        await run(datasetId, samples.length);
+      }
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Unable to change operating mode");
     }finally{setModeBusy(false)}
-  }, [info,modeBusy,operationMode,refreshSystem]);
+  }
   async function rebuildGlobalHistory(allDatasets: DatasetSummary[], selectNewest = true, reuseMetadata = false) {
     const historyVersion = ++historyVersionRef.current;
     const ordered = [...allDatasets].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
