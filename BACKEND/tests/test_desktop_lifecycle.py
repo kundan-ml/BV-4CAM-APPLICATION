@@ -21,7 +21,7 @@ import launcher
 
 
 FAKE_SERVICE = r'''
-import json, os, signal, sys, threading
+import faulthandler, json, os, signal, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 from pathlib import Path
@@ -29,6 +29,13 @@ from pathlib import Path
 mode = sys.argv[1] if len(sys.argv) > 1 else "frontend"
 port = int(sys.argv[2] if mode == "backend" else os.environ["PORT"])
 root = Path(os.environ["LENS_TEST_EVENTS_DIR"])
+faulthandler.enable()
+faulthandler.dump_traceback_later(10)
+print("Starting fixture", mode, "pid", os.getpid(), "port", port, flush=True)
+if mode == "frontend":
+    # A UI child must receive EOF independently while the desktop control pipe
+    # remains open. Inheriting that pipe would block here and fail readiness.
+    assert sys.stdin.read(1) == "", "Frontend unexpectedly inherited input"
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         body = b'{"ok":true,"halcon_ready":true}'
@@ -42,6 +49,7 @@ class LocalServer(ThreadingHTTPServer):
         TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 server = LocalServer(("127.0.0.1", port), Handler)
+print("Listening", mode, server.server_address, flush=True)
 (root / (mode + ".json")).write_text(json.dumps({"pid": os.getpid(), "port": server.server_port, "browser_lifecycle": os.environ.get("LENS_BROWSER_LIFECYCLE")}))
 if mode == "backend":
     def parent_closed():
@@ -207,6 +215,7 @@ class DesktopLifecycleTests(unittest.TestCase):
              patch.object(launcher.webbrowser, "open") as open_browser:
             self.assertEqual(launcher.launch_services(config, True), 0)
         self.assertEqual(spawn.call_args_list[1].kwargs["env"]["LENS_BROWSER_LIFECYCLE"], "1")
+        self.assertEqual(spawn.call_args_list[1].kwargs["stdin"], subprocess.DEVNULL)
         open_browser.assert_not_called()
 
     def test_outer_stdin_eof_stops_both_services_without_orphans_or_unrelated_kills(self) -> None:
@@ -249,12 +258,15 @@ class DesktopLifecycleTests(unittest.TestCase):
                 stacks = events / "startup-stacks.log"
                 if stacks.exists():
                     logs.append("startup stacks: " + stacks.read_text(encoding="utf-8", errors="replace")[-12000:])
+                for path in events.glob("*.json"):
+                    logs.append(path.name + ": " + path.read_text())
                 self.fail("Launcher did not create its readiness handshake\n" + "\n".join(logs))
             self.assertEqual(json.loads(ready.read_text())["url"], f"http://127.0.0.1:{frontend_port}")
             for name in ("backend", "frontend"):
                 record = json.loads((events / f"{name}.json").read_text())
                 child_pids.append(record["pid"])
                 self.assertTrue(process_running(record["pid"]))
+                self.assertEqual(record["port"], backend_port if name == "backend" else frontend_port)
                 if name == "frontend":
                     self.assertEqual(record["browser_lifecycle"], "0")
             self.assertIsNotNone(parent.stdin)

@@ -169,3 +169,19 @@ ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
   include launcher logs and a Python thread-stack dump after 20 seconds, in
   addition to child logs, so a blocked parent is no longer invisible.
 - Local suite: 166 tests, two expected skips; inventory and whitespace checks pass.
+
+### Explicit frontend input isolation — 19 October 2026
+
+- The supplied Windows stack establishes that API startup succeeded and the main
+  launcher was waiting for UI HTTP readiness. It does not establish why the UI
+  fixture was not listening; prior DNS/profile fixes did not resolve that wait.
+- The UI process now uses DEVNULL stdin instead of inheriting the desktop parent
+  control pipe. The backend retains its separate PIPE for graceful shutdown.
+- The integration fixture explicitly reads frontend stdin before listening: EOF
+  must arrive while the outer desktop pipe stays open. It verifies both bound
+  ports, readiness, backend graceful EOF, child termination and unrelated-process
+  survival. Mock-spawn coverage also verifies the DEVNULL argument.
+- Added child startup/listening records, child stack dumps and event records to
+  timeout diagnostics. Neither tests nor shutdown checks were disabled.
+- Local suite and source hashes pass. Windows CI must confirm the original
+  platform-specific timeout is resolved; GitHub API still returns 404 locally.

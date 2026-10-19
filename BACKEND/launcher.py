@@ -392,6 +392,7 @@ def launch_services(config: Settings, no_browser: bool) -> int:
             streams.append((root / "logs" / "frontend.log").open("a", encoding="utf-8"))
             with system_dll_search():
                 frontend = subprocess.Popen([str(node), str(server)], cwd=server.parent, env=frontend_env,
+                                            stdin=subprocess.DEVNULL,
                                             stdout=streams[1], stderr=subprocess.STDOUT)
             processes.append(frontend)
             address = f"http://{url_host(browser_host(config.frontend_host))}:{config.frontend_port}"
