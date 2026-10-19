@@ -90,7 +90,7 @@ def _metric_color(value:float,limit:MetricLimit)->str:
 @router.get("/health")
 def health():
     bridge=getattr(BRIDGE,"version","unknown")
-    return {"ok":True,"service":settings.app_name,"bridge":bridge,"halcon_ready":bridge!="dsm-halcon-unavailable","mode":state.MODE,"user":state.SESSION.model_dump()}
+    return {"ok":True,"service":settings.app_name,"bridge":bridge,"halcon_ready":bridge!="dsm-halcon-unavailable","halcon_error":getattr(BRIDGE,"reason",None),"mode":state.MODE,"user":state.SESSION.model_dump()}
 
 @router.get("/system/info")
 def system_info():

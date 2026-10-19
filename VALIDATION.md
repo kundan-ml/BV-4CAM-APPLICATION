@@ -196,3 +196,18 @@ ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
 - Added a regression against install-time packaging lifecycle hooks. All 167
   backend tests pass locally (two expected skips), inventory hashes pass and
   whitespace checks pass. Windows installer success still needs a new CI run.
+
+### Windows HALCON setup dialog — 19 October 2026
+
+- Added environment-first discovery and private persistent runtime/licence paths,
+  with native Windows Forms folder/file selectors (no new Python GUI dependency).
+- Missing installation/licence paths and HALCON health rejection open the dialog;
+  Save & retry launches fresh owned services. Cancel stops startup. HALCON's error
+  is carried in an additive health field, including #2036/#2042 licence errors.
+- The desktop startup deadline pauses while its owned setup dialog is open;
+  process-exit and desktop-close checks remain active. HALCON/algorithm code,
+  native DLLs and authentication rules are unchanged.
+- Validated 174 backend tests (two expected skips), seven Rust tests, formatting
+  and native manifest checks. New tests cover saved paths, environment precedence,
+  invalid inputs, expiry messages, cancel and fresh-service retry. Actual Windows
+  Forms rendering and licensed runtime acceptance require Windows verification.

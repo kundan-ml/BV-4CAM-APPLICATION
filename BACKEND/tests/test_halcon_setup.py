@@ -1,0 +1,115 @@
+"""Machine-path setup regressions; never load HALCON or read licence contents."""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import halcon_setup
+import launcher
+
+
+class HalconSetupTests(unittest.TestCase):
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        directory = self.stack.enter_context(tempfile.TemporaryDirectory(prefix="halcon-setup-"))
+        self.root = Path(directory).resolve()
+        self.stack.enter_context(patch.dict(os.environ, {"LENS_DATA_DIR": str(self.root)}, clear=True))
+
+    def installation(self, name="runtime"):
+        root = self.root / name
+        folder = root / "bin/x64-win64"
+        folder.mkdir(parents=True)
+        for dll in ("halcon.dll", "halconcpp.dll", "hdevenginecpp.dll"):
+            (folder / dll).write_bytes(b"test runtime placeholder, never load")
+        return root
+
+    def test_save_preserves_config_and_applies_saved_paths(self):
+        runtime = self.installation()
+        licence = self.root / "authorised.dat"
+        licence.write_bytes(b"test fixture, not a real licence")
+        config = self.root / "config.json"
+        config.write_text('{"app_port": 8123}')
+        before = licence.read_bytes()
+        halcon_setup.save_setup(str(runtime), str(licence))
+        self.assertEqual(config.read_text(), '{"app_port": 8123}')
+        self.assertEqual(licence.read_bytes(), before)
+        with patch.dict(os.environ, {"HALCON_ROOT": "", "HALCONROOT": "", "HALCON_LICENSE_FILE": ""}):
+            halcon_setup.apply_saved_setup()
+            self.assertEqual(os.environ["HALCONROOT"], str(runtime))
+            self.assertEqual(os.environ["HALCON_LICENSE_FILE"], str(licence))
+
+    def test_valid_environment_wins_and_invalid_first_root_falls_back(self):
+        runtime = self.installation()
+        os.environ.update(HALCON_ROOT=str(self.root / "missing"), HALCONROOT=str(runtime))
+        halcon_setup.apply_saved_setup()
+        self.assertEqual(os.environ["HALCON_ROOT"], str(runtime))
+        other = self.installation("new-runtime")
+        licence = self.root / "new.dat"; licence.write_bytes(b"fixture")
+        halcon_setup.save_setup(str(other), str(licence))
+        os.environ.update(HALCON_ROOT=str(runtime), HALCONROOT=str(runtime))
+        halcon_setup.apply_saved_setup()
+        self.assertEqual(os.environ["HALCONROOT"], str(runtime))
+
+    def test_missing_inputs_are_not_saved(self):
+        with self.assertRaises(ValueError):
+            halcon_setup.save_setup(str(self.root), str(self.root / "missing.dat"))
+        runtime = self.installation()
+        with self.assertRaises(ValueError):
+            halcon_setup.save_setup(str(runtime), str(self.root / "missing.dat"))
+        self.assertFalse((self.root / "halcon-setup.json").exists())
+
+    def test_cancel_removes_wait_marker_without_saving(self):
+        ready = self.root / "ready.json"
+        os.environ["LENS_DESKTOP_READY_FILE"] = str(ready)
+        def cancel(*args, **kwargs):
+            self.assertTrue(Path(str(ready) + ".setup").exists())
+            self.assertIn("#2042", json.loads(kwargs["input"])["details"])
+            return SimpleNamespace(stdout="")
+        with patch.object(halcon_setup.subprocess, "run", side_effect=cancel):
+            self.assertFalse(halcon_setup.request_setup(SimpleNamespace(halcon_root_path=None, license_path=None),
+                                                       "HALCON error #2042: Feature has expired"))
+        self.assertFalse(Path(str(ready) + ".setup").exists())
+        self.assertFalse((self.root / "halcon-setup.json").exists())
+
+    def test_health_failure_preserves_halcon_expiry_reason(self):
+        response = Mock()
+        response.status = 200
+        response.read.return_value = b'{"halcon_ready":false,"halcon_error":"HALCON error #2042: Feature has expired"}'
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        opener = Mock(); opener.open.return_value = response
+        with patch.object(launcher, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(launcher.HalconSetupError, "#2042"):
+                launcher.wait_ready("http://127.0.0.1:8000/api/v1/health", [], 2, require_halcon=True)
+
+    def test_windows_startup_retries_fresh_services_after_expired_licence(self):
+        runtime = self.installation()
+        licence = self.root / "replacement.dat"; licence.write_bytes(b"fixture")
+        def choose(config, details):
+            self.assertIn("#2042", details)
+            halcon_setup.save_setup(str(runtime), str(licence))
+            return True
+        with patch.object(launcher, "os", SimpleNamespace(name="nt", environ=os.environ)), \
+             patch.object(launcher, "initialize_data", return_value=self.root), \
+             patch.object(launcher, "check_configuration", return_value=[]), \
+             patch.object(halcon_setup, "request_setup", side_effect=choose) as dialog, \
+             patch.object(launcher, "launch_services", side_effect=[launcher.HalconSetupError("#2042 expired"), 0]) as launch:
+            self.assertEqual(launcher.main(["--desktop-managed", "--no-browser"]), 0)
+        self.assertEqual(launch.call_count, 2)
+        self.assertEqual(dialog.call_count, 1)
+        self.assertEqual(launch.call_args.args[0].license_path, licence)
+        self.assertEqual(launch.call_args.args[0].halcon_root_path, runtime)
+
+    def test_windows_cancel_stops_without_starting_services(self):
+        with patch.object(launcher, "os", SimpleNamespace(name="nt", environ=os.environ)), \
+             patch.object(launcher, "initialize_data", return_value=self.root), \
+             patch.object(launcher, "check_configuration", return_value=["HALCON root missing"]), \
+             patch.object(halcon_setup, "request_setup", return_value=False), \
+             patch.object(launcher, "launch_services") as launch:
+            self.assertEqual(launcher.main(["--no-browser"]), 1)
+        launch.assert_not_called()

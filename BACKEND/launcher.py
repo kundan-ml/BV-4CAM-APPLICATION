@@ -267,9 +267,11 @@ def wait_ready(url: str, processes: list[subprocess.Popen], timeout: int, *, req
         try:
             with opener.open(Request(url), timeout=1) as response:
                 if response.status == 200:
-                    if require_halcon and not json.load(response).get("halcon_ready"):
-                        raise HalconSetupError("HALCON could not initialize with the installed runtime, bridge, algorithms and license. "
-                                               "The application servers have been stopped.")
+                    if require_halcon:
+                        health = json.load(response)
+                        if not health.get("halcon_ready"):
+                            raise HalconSetupError(str(health.get("halcon_error") or
+                                "HALCON could not initialize. Check the runtime and a valid licence for this PC."))
                     return
         except (URLError, OSError, TimeoutError):
             pass
@@ -437,26 +439,45 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not args.check_config and os.environ.get("LENS_MANAGED_CHILD") != "1":
             initialize_data()
-        from app.core.config import settings
+        if os.name == "nt":
+            from halcon_setup import apply_saved_setup
+            apply_saved_setup()
+        from app.core.config import Settings
+        settings = Settings()
         if args.backend_only and os.environ.get("LENS_MANAGED_CHILD") == "1":
             return serve_backend(settings)
-        errors = check_configuration(settings, backend_only=args.backend_only)
-        if args.check_config:
-            print(json.dumps({"data_directory": str(data_directory()), "backend_port": settings.app_port,
-                              "frontend_port": settings.frontend_port, "frontend_enabled": settings.frontend_enabled,
-                              "halcon_bridge": str(settings.halcon_bridge_path) if settings.halcon_bridge_path else None,
-                              "halcon_root": str(settings.halcon_root_path) if settings.halcon_root_path else None,
-                              "halcon_license": str(settings.license_path) if settings.license_path else "HALCON default license discovery",
-                              "errors": errors}, indent=2))
-            return 2 if errors else 0
-        if errors:
-            if any("HALCON" in error or "DSM" in error for error in errors):
-                raise HalconSetupError("\n".join(errors))
-            raise RuntimeError("\n".join(errors))
-        if args.backend_only:
-            settings = settings.model_copy(update={"frontend_enabled": False})
-        with shutdown_signals():
-            return launch_services(settings, args.no_browser)
+        while True:
+            try:
+                errors = check_configuration(settings, backend_only=args.backend_only)
+                if args.check_config:
+                    print(json.dumps({"data_directory": str(data_directory()), "backend_port": settings.app_port,
+                                      "frontend_port": settings.frontend_port, "frontend_enabled": settings.frontend_enabled,
+                                      "halcon_bridge": str(settings.halcon_bridge_path) if settings.halcon_bridge_path else None,
+                                      "halcon_root": str(settings.halcon_root_path) if settings.halcon_root_path else None,
+                                      "halcon_license": str(settings.license_path) if settings.license_path else "HALCON default license discovery",
+                                      "errors": errors}, indent=2))
+                    return 2 if errors else 0
+                if errors:
+                    if any("HALCON" in error or "DSM" in error for error in errors):
+                        raise HalconSetupError("\n".join(errors))
+                    raise RuntimeError("\n".join(errors))
+                if args.backend_only:
+                    settings = settings.model_copy(update={"frontend_enabled": False})
+                with shutdown_signals():
+                    return launch_services(settings, args.no_browser)
+            except (HalconSetupError, ValueError) as error:
+                if not isinstance(error, HalconSetupError) and "HALCON" not in str(error):
+                    raise
+                if os.name != "nt" or args.check_config or args.backend_only:
+                    raise
+                from halcon_setup import request_setup
+                with system_dll_search():
+                    retry = request_setup(settings, str(error))
+                if not retry:
+                    return 1
+                # A failed native runtime is never reused. launch_services has
+                # already stopped its owned children before reaching this retry.
+                settings = Settings()
     except Exception as error:
         LOG.exception("Launcher failed")
         print(f"Unable to start Lens Inspection: {error}\nCheck your data configuration and data/logs.", file=sys.stderr, flush=True)

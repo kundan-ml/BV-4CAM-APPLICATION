@@ -209,8 +209,19 @@ fn start_services(
     let child = command.spawn()?;
     *guard = Some(child);
     drop(guard);
-    let deadline = Instant::now() + Duration::from_secs(330);
+    let mut deadline = Instant::now() + Duration::from_secs(330);
     while Instant::now() < deadline {
+        // The owner is choosing runtime/licence paths, not a hung service.
+        // Child exit and desktop-close checks below remain active throughout.
+        if ready_file
+            .with_file_name(format!(
+                "{}.setup",
+                ready_file.file_name().unwrap().to_string_lossy()
+            ))
+            .is_file()
+        {
+            deadline = Instant::now() + Duration::from_secs(330);
+        }
         if services.stopping.load(Ordering::Acquire) {
             return Err("Desktop closed during startup".into());
         }

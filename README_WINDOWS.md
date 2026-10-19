@@ -26,6 +26,22 @@ grant the GitHub connection access to this private repository.
 
 ## Configure HALCON on the Windows PC
 
+The Windows desktop now checks `HALCON_ROOT` / `HALCONROOT` and
+`HALCON_LICENSE_FILE` on startup. If paths are missing or HALCON reports an
+unavailable/expired licence, a **HALCON setup** dialog opens. Browse for the
+HALCON 26.05 Progress installation folder and authorised licence file, then choose
+**Save & retry**. HALCON, not the file name or a guessed date, validates the licence.
+If it is still rejected, the dialog reopens with the reported error. Cancel stops
+startup. Install HALCON separately; this dialog does not install or licence it.
+
+Selections persist privately in `data/halcon-setup.json` alongside the app's
+configuration, without copying the licence file or replacing history/settings.
+Valid receiving-PC environment paths take precedence on the next launch; missing
+or invalid environment paths fall back to saved setup. The desktop keeps waiting
+while you choose paths instead of timing out. Command-line `--check-config` and
+backend-only mode remain noninteractive. The manual configuration below remains
+available if needed.
+
 1. Install **HALCON 26.05 Progress x64** and the required Microsoft Visual C++
    x64 runtime. Use a licence authorized for that PC. The supplied evaluation
    licence is not production RT entitlement.

@@ -1,0 +1,163 @@
+"""Private HALCON machine setup; never copy or inspect licence contents."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from app.core.runtime_paths import data_directory
+
+
+def valid_root(path: Path) -> bool:
+    return all((path / "bin/x64-win64" / name).is_file()
+               for name in ("halcon.dll", "halconcpp.dll", "hdevenginecpp.dll"))
+
+
+def apply_saved_setup() -> None:
+    """Valid receiving-PC environment wins; missing/invalid paths use saved setup."""
+    path = data_directory() / "halcon-setup.json"
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        if not isinstance(saved, dict):
+            saved = {}
+    except (OSError, ValueError):
+        saved = {}
+    root = next((value for key in ("HALCON_ROOT", "HALCONROOT")
+                 if (value := os.environ.get(key, "")) and valid_root(Path(value))), None)
+    if not root:
+        root = saved.get("halcon_root", "")
+    if root:
+        os.environ.update(HALCON_ROOT=root, HALCONROOT=root)
+    licence = os.environ.get("HALCON_LICENSE_FILE", "")
+    if not licence or not Path(licence).is_file():
+        licence = saved.get("halcon_license_file", "")
+    if licence:
+        os.environ["HALCON_LICENSE_FILE"] = licence
+
+
+def save_setup(root: str, licence: str) -> None:
+    runtime = Path(root).expanduser().resolve()
+    license_file = Path(licence).expanduser().resolve()
+    if not valid_root(runtime):
+        raise ValueError("Choose the HALCON installation folder containing bin/x64-win64 and its runtime DLLs.")
+    if not license_file.is_file():
+        raise ValueError("Choose an existing HALCON licence file.")
+    target = data_directory() / "halcon-setup.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    values = {"halcon_root": str(runtime), "halcon_license_file": str(license_file)}
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
+                                     prefix="halcon-setup-", suffix=".tmp", delete=False) as output:
+        temporary = Path(output.name)
+        json.dump(values, output, indent=2)
+    try:
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    os.environ.update(HALCON_ROOT=str(runtime), HALCONROOT=str(runtime),
+                      HALCON_LICENSE_FILE=str(license_file), HALCONARCH="x64-win64")
+
+
+# Built-in Windows Forms avoids introducing Tk or another GUI dependency into
+# the frozen service. User paths travel as JSON stdin, never interpolated code.
+WINDOWS_DIALOG = r'''
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$inputData = [Console]::In.ReadToEnd() | ConvertFrom-Json
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$form = New-Object System.Windows.Forms.Form
+$form.Text = 'BV 4CAM | HALCON setup'
+$form.ClientSize = New-Object System.Drawing.Size(660,390)
+$form.StartPosition = 'CenterScreen'
+$form.FormBorderStyle = 'FixedDialog'
+$form.MaximizeBox = $false
+$form.MinimizeBox = $false
+$form.TopMost = $true
+$form.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#171b22')
+$form.ForeColor = [System.Drawing.Color]::WhiteSmoke
+$form.Font = New-Object System.Drawing.Font('Segoe UI',10)
+function Label($text,$x,$y,$w,$h) {
+    $control = New-Object System.Windows.Forms.Label
+    $control.Text=$text; $control.SetBounds($x,$y,$w,$h)
+    $form.Controls.Add($control)
+}
+Label 'Connect your inspection runtime' 24 20 610 32
+Label 'Select HALCON 26.05 Progress x64 and an authorised licence for this PC.' 24 56 610 42
+Label 'HALCON installation folder' 24 110 590 25
+$root = New-Object System.Windows.Forms.TextBox
+$root.SetBounds(24,140,500,30); $root.Text=$inputData.root; $form.Controls.Add($root)
+$browseRoot = New-Object System.Windows.Forms.Button
+$browseRoot.Text='Browse'; $browseRoot.SetBounds(538,138,96,32)
+$browseRoot.Add_Click({
+    $picker=New-Object System.Windows.Forms.FolderBrowserDialog
+    $picker.Description='Select HALCON installation folder'; $picker.SelectedPath=$root.Text
+    if($picker.ShowDialog($form) -eq 'OK'){$root.Text=$picker.SelectedPath}
+    $picker.Dispose()
+}); $form.Controls.Add($browseRoot)
+Label 'HALCON licence file' 24 184 590 25
+$licence = New-Object System.Windows.Forms.TextBox
+$licence.SetBounds(24,214,500,30); $licence.Text=$inputData.licence; $form.Controls.Add($licence)
+$browseLicence=New-Object System.Windows.Forms.Button
+$browseLicence.Text='Browse'; $browseLicence.SetBounds(538,212,96,32)
+$browseLicence.Add_Click({
+    $picker=New-Object System.Windows.Forms.OpenFileDialog
+    $picker.Title='Select authorised HALCON licence'; $picker.Filter='HALCON licence (*.dat;*.lic)|*.dat;*.lic|All files (*.*)|*.*'
+    if($picker.ShowDialog($form) -eq 'OK'){$licence.Text=$picker.FileName}
+    $picker.Dispose()
+}); $form.Controls.Add($browseLicence)
+Label $inputData.details 24 262 610 62
+$cancel=New-Object System.Windows.Forms.Button
+$cancel.Text='Cancel'; $cancel.SetBounds(398,338,100,34)
+$cancel.DialogResult=[System.Windows.Forms.DialogResult]::Cancel; $form.Controls.Add($cancel)
+$save=New-Object System.Windows.Forms.Button
+$save.Text='Save && retry'; $save.SetBounds(510,338,124,34)
+$save.Add_Click({
+    $dlls=@('halcon.dll','halconcpp.dll','hdevenginecpp.dll')
+    foreach($dll in $dlls){
+        if(!(Test-Path -LiteralPath (Join-Path $root.Text ('bin\x64-win64\'+$dll)) -PathType Leaf)){
+            [System.Windows.Forms.MessageBox]::Show($form,'Select a valid HALCON x64 installation folder.','Check installation') | Out-Null; return
+        }
+    }
+    if(!(Test-Path -LiteralPath $licence.Text -PathType Leaf)){
+        [System.Windows.Forms.MessageBox]::Show($form,'Select an existing licence file.','Check licence') | Out-Null; return
+    }
+    $form.DialogResult=[System.Windows.Forms.DialogResult]::OK; $form.Close()
+}); $form.Controls.Add($save)
+$form.AcceptButton=$save; $form.CancelButton=$cancel
+if($form.ShowDialog() -eq 'OK'){
+    @{root=$root.Text;licence=$licence.Text} | ConvertTo-Json -Compress
+}
+$form.Dispose()
+'''
+
+
+def request_setup(config, details: str) -> bool:
+    """Cancel is terminal; licence validity is checked by HALCON on fresh retry."""
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    marker = Path(os.environ["LENS_DESKTOP_READY_FILE"] + ".setup") if os.environ.get("LENS_DESKTOP_READY_FILE") else None
+    if marker:
+        marker.write_text("HALCON setup in progress", encoding="utf-8")
+    try:
+        root = str(config.halcon_root_path or "")
+        try:
+            licence = str(config.license_path or "")
+        except ValueError:
+            licence = ""
+        result = subprocess.run(
+            [str(powershell), "-NoProfile", "-STA", "-EncodedCommand",
+             base64.b64encode(WINDOWS_DIALOG.encode("utf-16le")).decode("ascii")],
+            input=json.dumps({"root": root, "licence": licence, "details": details[:280]}),
+            capture_output=True, text=True, encoding="utf-8", check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if not result.stdout.strip():
+            return False
+        chosen = json.loads(result.stdout.lstrip("\ufeff"))
+        save_setup(chosen["root"], chosen["licence"])
+        return True
+    finally:
+        if marker:
+            marker.unlink(missing_ok=True)
