@@ -63,6 +63,16 @@ def clean_environment(node: Path) -> dict[str, str]:
     env.update({"TMPDIR": str(temporary), "TEMP": str(temporary), "TMP": str(temporary),
                 "NEXT_TELEMETRY_DISABLED": "1", "CI": "true"})
     env["PATH"] = str(node.parent) + os.pathsep + env.get("PATH", "")
+    if platform.system().lower() == "linux":
+        # The bridge is a runtime-loaded plugin, not permission to redistribute
+        # HALCON. CI has no licensed runtime; linuxdeploy must leave its .so
+        # dependencies external, including when the build PC has HALCON installed.
+        exclusions = env.get("LINUXDEPLOY_EXCLUDED_LIBRARIES", "").split(";")
+        env["LINUXDEPLOY_EXCLUDED_LIBRARIES"] = ";".join(dict.fromkeys(
+            item for item in [*exclusions, "libhalcon*.so*", "libhdevengine*.so*"] if item
+        ))
+        env["NO_STRIP"] = "true"
+        env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
     return env
 
 
@@ -178,6 +188,10 @@ def build(args: argparse.Namespace) -> None:
         print(f"Prepared: {sidecar}\nTauri installer compilation was skipped; no finished desktop installer is claimed.")
         return
     command = [str(node), str(npm), "run", "tauri", "--", "build"]
+    if operating_system == "linux":
+        # Otherwise Tauri replaces linuxdeploy's actionable error with only
+        # 'failed to run linuxdeploy'. Keep its diagnostics in the Actions log.
+        command.append("--verbose")
     if args.no_bundle:
         command.append("--no-bundle")
     else:

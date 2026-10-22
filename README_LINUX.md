@@ -84,3 +84,14 @@ not a substitute for final physical-monitor/touch-screen acceptance.
 
 See [README_RELEASE.md](README_RELEASE.md) for rebuilding, Windows packaging and
 deployment prerequisites, and [VALIDATION.md](VALIDATION.md) for verification.
+
+## AppImage packaging on a machine without HALCON
+
+The bridge is included, but the separately installed HALCON runtime must remain
+external. `scripts/build_desktop.py` configures linuxdeploy to exclude only
+`libhalcon*.so*` and `libhdevengine*.so*`. This permits CI packaging without a
+HALCON installation and prevents accidentally bundling its runtime from a local
+development PC. The receiving PC still needs matching HALCON and a valid licence.
+Other missing shared libraries still fail packaging rather than being ignored.
+Linux packaging uses verbose output so an underlying linuxdeploy error remains
+visible in the Actions log. Windows packaging is not changed by these settings.

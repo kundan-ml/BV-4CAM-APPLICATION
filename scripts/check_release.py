@@ -168,9 +168,20 @@ def check_prepared(operating_system: str, manifest: dict) -> None:
     print(f"PASS: exact public resource allowlist, native {platform_name} sidecar and separate licence path")
 
 
+def check_external_halcon_runtime(directory: Path) -> None:
+    """AppImage may contain our bridge, never a build PC's HALCON installation."""
+    for appdir in directory.glob("appimage/*.AppDir"):
+        for path in appdir.rglob("*"):
+            name = path.name.lower()
+            if (name.startswith(("libhalcon", "libhdevengine")) and ".so" in name
+                    and (path.is_file() or path.is_symlink())):
+                raise ValueError(f"HALCON runtime must remain separately installed, not bundled: {path.relative_to(directory)}")
+
+
 def check_artifacts(directory: Path, *, bundles_only: bool = False, operating_system: str | None = None) -> None:
     if not directory.is_dir():
         raise ValueError(f"Artifact directory does not exist: {directory}")
+    check_external_halcon_runtime(directory)
     found = 0
     # Tauri keeps AppDir/NSIS build intermediates beside its finished packages.
     # Validate exactly the same installer paths CI uploads, not those generated

@@ -239,3 +239,25 @@ ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
   formatting across 85 application modules, compile checks and release inventory
   hashes passed. This does not certify a newly built Windows installer or real
   hardware/inference throughput.
+
+### Linux AppImage external-runtime fix — 22 October 2026
+
+- Reproduced linuxdeploy's failure against a diagnostic COPY of the DSM bridge
+  whose build-machine RUNPATH was removed: `libhalconcpp.so.26.05.0` and
+  `libhdevenginecpp.so.26.05.0` could not be resolved, as on the unlicensed CI host.
+  No manifest-guarded input library was modified.
+- Set Linux-only `LINUXDEPLOY_EXCLUDED_LIBRARIES` patterns for `libhalcon*.so*`
+  and `libhdevengine*.so*`, preserving other explicit exclusions. The same
+  dependency test changed from failure to success without installing HALCON.
+  Ordinary missing dependencies still fail; runtime licence checks are unchanged.
+- A full local AppImage packaging-only smoke test with an EXISTING Linux binary
+  succeeded (204.26 MiB). This is packaging evidence, not a fresh application
+  compilation or proof of Ubuntu 22.04/hardware acceptance. The generated AppDir
+  contains our bridge but no copied HALCON/HDevEngine runtime libraries.
+- Added an AppDir guard to reject accidental HALCON runtime redistribution and
+  enabled verbose Linux packaging output. No Windows-specific build path changed.
+- 190 tests completed, with two expected skips; source/native hashes, lint,
+  whitespace and prepared-package checks passed. GitHub must confirm the fresh
+  Ubuntu runner build. Evidence is in ignored
+  `build-cache/appimage-diagnostics/missing-runtime-reproduction.json` and
+  `build-cache/appimage-diagnostics/fixed-packaging.log`.

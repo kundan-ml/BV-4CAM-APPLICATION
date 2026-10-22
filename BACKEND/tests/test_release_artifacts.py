@@ -34,6 +34,19 @@ class ReleaseArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Private file"):
             self.check()
 
+    def test_appimage_must_not_capture_a_build_pc_halcon_runtime(self):
+        library = self.root / "appimage/example.AppDir/usr/lib/libhalconcpp.so.26.05.0"
+        library.parent.mkdir(parents=True)
+        library.write_bytes(b"test forbidden runtime placeholder")
+        with self.assertRaisesRegex(ValueError, "HALCON runtime must remain"):
+            CHECKS.check_external_halcon_runtime(self.root)
+
+    def test_appimage_may_include_the_real_bridge_without_runtime_libraries(self):
+        library = self.root / "appimage/example.AppDir/usr/lib/native/liblens_halcon_dsm_bridge.so"
+        library.parent.mkdir(parents=True)
+        library.write_bytes(b"test bridge placeholder")
+        CHECKS.check_external_halcon_runtime(self.root)
+
     def test_arbitrary_files_are_not_mistaken_for_installers(self):
         (self.root / "random.exe").write_bytes(b"not an allowlisted installer")
         with self.assertRaisesRegex(ValueError, "No build artifacts"):
