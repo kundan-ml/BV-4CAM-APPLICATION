@@ -26,8 +26,14 @@ licence. Never distribute this entire private release folder publicly.
 
 ## First sign-in
 
-There are no default usernames or passwords. Close the app, then create your
-first Superuser from an interactive terminal:
+Fresh desktop installations open a **Set up your workstation** window. Choose
+the initial administrator username and password, then sign in through **Switch
+User**. The wizard appears only when no accounts exist; it never resets existing
+accounts. Add Operator and Tester accounts from the signed-in admin interface.
+There are no shared default passwords.
+
+For optional local Superuser provisioning (UI-adjustment access), close the app
+and use an interactive terminal:
 
 ```sh
 ./dist/linux/BV-4CAM-Linux/lens-service \

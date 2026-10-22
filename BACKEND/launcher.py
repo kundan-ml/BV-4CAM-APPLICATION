@@ -462,6 +462,11 @@ def main(argv: list[str] | None = None) -> int:
                     raise RuntimeError("\n".join(errors))
                 if args.backend_only:
                     settings = settings.model_copy(update={"frontend_enabled": False})
+                if args.desktop_managed and getattr(sys, "frozen", False):
+                    from account_setup import ensure_first_account
+                    with system_dll_search():
+                        if not ensure_first_account():
+                            return 1
                 with shutdown_signals():
                     return launch_services(settings, args.no_browser)
             except (HalconSetupError, ValueError) as error:

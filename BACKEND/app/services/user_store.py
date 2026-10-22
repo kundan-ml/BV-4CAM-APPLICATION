@@ -133,3 +133,30 @@ def provision_privileged_user(
         raise ValueError("Provisioning supports Administrator or Superuser only")
     initialize_users()
     return _insert_user(username, password, role)
+
+
+def provision_first_administrator(username: str, password: str) -> dict[str, str]:
+    """Local desktop setup only. Atomically refuse any nonempty account store."""
+    normalized = _validate_credentials(username, password)
+    initialize_users()
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            raise ValueError(
+                "Accounts already exist. Sign in with an existing account."
+            )
+        connection.execute(
+            "INSERT INTO users (username, password_hash, role, active, created_at) VALUES (?, ?, 'Administrator', 1, ?)",
+            (
+                normalized,
+                _password_hash(password),
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+    return {"username": normalized, "role": "Administrator"}
+
+
+def needs_first_account() -> bool:
+    initialize_users()
+    with _connect() as connection:
+        return connection.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None

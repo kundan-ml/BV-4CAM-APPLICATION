@@ -109,12 +109,13 @@ Superuser-only. These two explicitly requested simple local passwords do not
 relax the signup/password policy for new users. They are weak passwords: use
 only on a trusted, access-controlled deployment.
 
-Without a migrated account database, a clean installation has no default
-accounts. Provision a Superuser/Administrator using the bundled `lens-service.exe`
-from an interactive PowerShell terminal, or follow `README_RELEASE.md`. The
-provisioning command requests a strong password securely; it does not accept
-passwords on the command line. An authenticated admin can create Operator/Tester
-accounts through **Switch User → Create User**.
+Without a migrated account database, a clean desktop installation opens a
+**Set up your workstation** window. Create the initial administrator there;
+no terminal commands are required. Choose a strong password and then sign in
+through **Switch User**. Existing accounts are never replaced. An authenticated
+admin can create Operator/Tester accounts through **Switch User → Create User**.
+Optional Superuser provisioning remains available through the local terminal
+for deployments requiring shared UI-adjustment access (see `README_RELEASE.md`).
 
 ## Alternative: build directly on a Windows x64 PC
 
