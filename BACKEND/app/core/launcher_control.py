@@ -1,14 +1,15 @@
 """Private, per-user control channel for replacing a managed application instance."""
+
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from socketserver import TCPServer
-from urllib.request import Request, ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 def registry_directory() -> Path:
@@ -20,8 +21,12 @@ def control_request(record: dict, action: str) -> dict:
     port = int(record["control_port"])
     if not 0 < port < 65536:
         raise ValueError("Invalid control port")
-    request = Request(f"http://127.0.0.1:{port}/{action}", data=b"",
-                      headers={"Authorization": "Bearer " + record["token"]}, method="POST")
+    request = Request(
+        f"http://127.0.0.1:{port}/{action}",
+        data=b"",
+        headers={"Authorization": "Bearer " + record["token"]},
+        method="POST",
+    )
     with build_opener(ProxyHandler({})).open(request, timeout=2) as response:
         result = json.load(response)
     if result.get("instance") != record["instance"]:
@@ -42,14 +47,20 @@ class LauncherControl:
         # Resolve potentially failing profile configuration before opening a socket.
         directory = registry_directory()
         self.stopping = threading.Event()
-        self.record = {"instance": secrets.token_hex(16), "token": secrets.token_hex(32),
-                       "pid": os.getpid(), "ports": ports}
+        self.record = {
+            "instance": secrets.token_hex(16),
+            "token": secrets.token_hex(32),
+            "pid": os.getpid(),
+            "ports": ports,
+        }
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                if not secrets.compare_digest(self.headers.get("Authorization", ""),
-                                              "Bearer " + owner.record["token"]):
+                if not secrets.compare_digest(
+                    self.headers.get("Authorization", ""),
+                    "Bearer " + owner.record["token"],
+                ):
                     self.send_error(403)
                     return
                 if self.path not in ("/status", "/stop"):
@@ -57,8 +68,9 @@ class LauncherControl:
                     return
                 if self.path == "/stop":
                     owner.stopping.set()
-                body = json.dumps({"instance": owner.record["instance"],
-                                   "ports": ports}).encode()
+                body = json.dumps(
+                    {"instance": owner.record["instance"], "ports": ports}
+                ).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))

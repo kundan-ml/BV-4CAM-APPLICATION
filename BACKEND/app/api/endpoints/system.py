@@ -1,0 +1,234 @@
+"""System HTTP endpoints; public URLs and schemas are unchanged."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+
+from app.api.dependencies import _require, _require_setup
+from app.core.config import settings
+from app.models.system import (
+    FeatureCapability,
+    ModeRequest,
+    SystemSettings,
+    VersionInfo,
+)
+from app.services import registration_service
+from app.services import system_state as state
+from app.services.halcon_adapter import BRIDGE
+from app.services.settings_service import persist_settings, timeout_schedule
+from app.services.tray_layout import get_tray_layout, set_images_per_tray
+
+router = APIRouter()
+
+
+@router.get("/health")
+def health():
+    bridge = getattr(BRIDGE, "version", "unknown")
+    return {
+        "ok": True,
+        "service": settings.app_name,
+        "bridge": bridge,
+        "halcon_ready": bridge != "dsm-halcon-unavailable",
+        "halcon_error": getattr(BRIDGE, "reason", None),
+        "mode": state.MODE,
+        "user": state.SESSION.model_dump(),
+    }
+
+
+@router.get("/system/info")
+def system_info():
+    settings_payload = state.SYSTEM_SETTINGS.model_dump()
+    settings_payload["wt_capacity"] = get_tray_layout()["images_per_tray"]
+    return {
+        "app": settings.app_name,
+        "version": "1.0.0",
+        "mode": state.MODE,
+        "bridge": getattr(BRIDGE, "version", "unknown"),
+        "settings": settings_payload,
+        "session": state.SESSION.model_dump(),
+    }
+
+
+@router.get("/system/capabilities")
+def capabilities():
+    return [
+        x.model_dump()
+        for x in [
+            FeatureCapability(
+                id="offline-folder",
+                title="Offline folder / BV evaluation",
+                implemented=True,
+                mode="offline",
+                notes="BMP/TIFF input, sequential DSM evaluation; exported DSM script only",
+            ),
+            FeatureCapability(
+                id="wt-history",
+                title="WT history / ring buffer",
+                implemented=True,
+                mode="offline",
+                notes="History matrix, hold, archive and icon legend",
+            ),
+            FeatureCapability(
+                id="lens-viewer",
+                title="Lens display",
+                implemented=True,
+                mode="offline",
+                notes="Canvas pan/zoom, gray value, crosshair, defects, H/D channels",
+            ),
+            FeatureCapability(
+                id="image-storage",
+                title="Image filter & storage",
+                implemented=True,
+                mode="offline",
+                notes="Filtered quotas, real BMP/TIF encoding, metadata and anchored recurrence scheduler",
+            ),
+            FeatureCapability(
+                id="registration",
+                title="Registration",
+                implemented=False,
+                mode="simulated-hardware",
+                notes="Per-head development estimates and Inbox/Outbox archives only; calibrated registration is not implemented or applied to DSM",
+            ),
+            FeatureCapability(
+                id="focus",
+                title="Focus / Lens / Lighting / hardware jig",
+                implemented=False,
+                mode="offline",
+                notes="Measured brightness, contrast and sharpness with per-channel limits; calibrated jig geometry unavailable",
+            ),
+            FeatureCapability(
+                id="camera",
+                title="Camera system / triggerbox",
+                implemented=False,
+                mode="hardware-ready",
+                notes="Validated JSON configuration and Outbox only; physical capture/write/discovery and native PFS require vendor SDK",
+            ),
+            FeatureCapability(
+                id="statistics",
+                title="Yield and statistics",
+                implemented=True,
+                mode="offline",
+                notes="Real completed-tray yield history and periodic cumulative CSV export with retention for service-owned CSV files",
+            ),
+            FeatureCapability(
+                id="plc",
+                title="PLC automatic production control",
+                implemented=False,
+                mode="hardware-ready",
+                notes="UI/API contract prepared; Beckhoff ADS mapping still requires the real PLC variable list",
+            ),
+        ]
+    ]
+
+
+@router.post("/system/mode")
+def set_mode(req: ModeRequest):
+    if req.mode == "SETUP":
+        _require("Operator")
+    state.MODE = req.mode
+    state.add_log("info", f"Mode changed to {req.mode}")
+    return {"mode": state.MODE}
+
+
+@router.get("/system/settings", response_model=SystemSettings)
+def get_settings():
+    return state.SYSTEM_SETTINGS
+
+
+@router.put("/system/settings", response_model=SystemSettings)
+def put_settings(req: SystemSettings):
+    _require_setup()
+    _require("Service")
+    try:
+        persist_settings(settings.storage_path, req, state.SESSION)
+    except OSError as exc:
+        raise HTTPException(
+            503,
+            "Unable to save active settings and Settings Outbox; check storage permissions",
+        ) from exc
+    state.SYSTEM_SETTINGS = req
+    state.add_log(
+        "info",
+        f"General system settings updated and saved to Outbox by {state.SESSION.username}",
+    )
+    return req
+
+
+@router.put("/system/wt-capacity")
+def put_wt_capacity(payload: dict):
+    _require("Administrator")
+    try:
+        capacity = int(payload.get("capacity"))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Capacity must be an integer")
+    try:
+        layout = set_images_per_tray(capacity)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    state.SYSTEM_SETTINGS.wt_capacity = capacity
+    state.save_model("system_settings.json", state.SYSTEM_SETTINGS)
+    state.add_log("info", f"WT capacity changed to {capacity}")
+    return {"capacity": capacity, "supported": layout["supported_images_per_tray"]}
+
+
+@router.get("/system/tray-layout")
+def tray_layout():
+    return get_tray_layout()
+
+
+@router.get("/system/version", response_model=VersionInfo)
+def version_info():
+    reg = registration_service.current()
+    bridge = getattr(BRIDGE, "version", "unknown")
+    # The bridge being loaded is not proof of ML, LUT or parameter versions.
+    return VersionInfo(
+        software_version="1.0.0",
+        parameter_versions={},
+        library_version=bridge,
+        machine_learning_active=False,
+        ml_model_id="",
+        smart_cuvette_memory_active=False,
+        last_registration=reg.get("created_at", "not registered"),
+        lookup_table="",
+    )
+
+
+@router.get("/system/timeout-table")
+def timeout_table():
+    return timeout_schedule(
+        state.SYSTEM_SETTINGS, int(get_tray_layout()["images_per_tray"])
+    )
+
+
+@router.get("/system/manual")
+def manual():
+    p = settings.manual_path
+    if not p.exists():
+        raise HTTPException(404, "Manual not bundled")
+    return FileResponse(p, media_type="application/pdf", filename=p.name)
+
+
+@router.get("/system/folder-structure")
+def folder_structure():
+    return {
+        "main": "Oklin3-compatible development storage",
+        "folders": [
+            {
+                "name": "Inbox",
+                "purpose": "Quality-relevant active parameters / registration",
+            },
+            {
+                "name": "Outbox",
+                "purpose": "Changed quality-relevant setup parameters awaiting transfer",
+            },
+            {
+                "name": "LocalSettings",
+                "purpose": "Installation-local non quality-relevant settings",
+            },
+            {"name": "Logs", "purpose": "System messages"},
+            {"name": "Ringbuffer_Archives", "purpose": "Archived WT history images"},
+            {"name": "Snapshots", "purpose": "Lens snapshots"},
+            {"name": "Optimization", "purpose": "Filtered image storage"},
+        ],
+    }

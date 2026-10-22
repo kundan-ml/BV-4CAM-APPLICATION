@@ -1,4 +1,5 @@
 """Shared station-role hierarchy; privileged UI editing is Superuser-only."""
+
 from __future__ import annotations
 
 ROLE_RANK = {
@@ -13,4 +14,8 @@ ROLE_RANK = {
 
 def has_role(role: str, required: str) -> bool:
     """Unknown roles/requirements never accidentally grant access."""
-    return role in ROLE_RANK and required in ROLE_RANK and ROLE_RANK[role] >= ROLE_RANK[required]
+    return (
+        role in ROLE_RANK
+        and required in ROLE_RANK
+        and ROLE_RANK[role] >= ROLE_RANK[required]
+    )

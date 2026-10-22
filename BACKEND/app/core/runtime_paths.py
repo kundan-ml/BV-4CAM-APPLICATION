@@ -1,11 +1,11 @@
 """Separate permanent machine data from PyInstaller's temporary resources."""
+
 from __future__ import annotations
 
 import os
 import shutil
 import sys
 from pathlib import Path
-
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -26,7 +26,11 @@ def resource_root() -> Path:
 
 def data_directory() -> Path:
     configured = os.environ.get("LENS_DATA_DIR", "").strip()
-    path = Path(os.path.expandvars(configured)).expanduser() if configured else application_root() / "data"
+    path = (
+        Path(os.path.expandvars(configured)).expanduser()
+        if configured
+        else application_root() / "data"
+    )
     return (path if path.is_absolute() else application_root() / path).resolve()
 
 
@@ -41,7 +45,11 @@ def resolve_runtime_path(value: str, base: Path | None = None) -> Path:
 
 def settings_json_file() -> Path:
     configured = os.environ.get("LENS_CONFIG_FILE", "").strip()
-    return resolve_runtime_path(configured, data_directory()) if configured else data_directory() / "config.json"
+    return (
+        resolve_runtime_path(configured, data_directory())
+        if configured
+        else data_directory() / "config.json"
+    )
 
 
 def env_files() -> tuple[Path, ...]:

@@ -127,7 +127,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
             first.receive_json()
             with client.websocket_connect("/api/v1/ws/inspection") as second:
                 second.receive_json()
-                with patch.object(routes,"inspect_sample",self.channel_results),patch.object(routes.storage_service,"maybe_store"):
+                with patch("app.api.endpoints.inspection.inspect_sample",self.channel_results),patch.object(routes.storage_service,"maybe_store"):
                     completed=client.post(f"/api/v1/inspect/{self.manifest.id}/sample/sample-1",json={})
                 self.assertEqual(completed.status_code,200)
                 response=completed.json()
@@ -225,7 +225,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_duplicate_concurrent_start_is_idempotent_but_other_dataset_can_run(self)->None:
         from app.api import routes
         other=self.make_manifest("dataset-b")
-        with patch.object(routes,"start_job") as start:
+        with patch("app.api.endpoints.inspection.start_job") as start:
             created=await asyncio.gather(*(routes.inspect_run(self.manifest.id,RunInspectionRequest()) for _ in range(8)))
             self.assertEqual(len({job.id for job in created}),1)
             self.assertEqual(start.call_count,1)
@@ -321,7 +321,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
         app=FastAPI(); app.include_router(router)
         with TestClient(app) as client,client.websocket_connect("/api/v1/ws/inspection") as first:
             first.receive_json()
-            with patch("app.api.routes.start_job"):
+            with patch("app.api.endpoints.inspection.start_job"):
                 job=client.post(f"/api/v1/inspect/{self.manifest.id}/run",json={}).json()
             self.assertEqual(first.receive_json()["type"],"started")
             with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"maybe_store"):
@@ -355,7 +355,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
                 initial=first.receive_json()
                 self.assertEqual(initial["type"],"snapshot")
                 self.assertIsNone(initial["job"])
-                with patch("app.api.routes.start_job") as start:
+                with patch("app.api.endpoints.inspection.start_job") as start:
                     response=client.post(f"/api/v1/inspect/{self.manifest.id}/run",json={})
                     repeated=client.post(f"/api/v1/inspect/{self.manifest.id}/run",json={})
                     self.assertEqual(response.status_code,200)

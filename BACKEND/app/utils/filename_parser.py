@@ -1,7 +1,9 @@
 from __future__ import annotations
+
 import re
 from pathlib import Path
-from app.models.schemas import FilenameMetadata
+
+from app.models.datasets import FilenameMetadata
 
 _PATTERN = re.compile(
     r"^IMG_(?P<image_no>Im\d+)_"
@@ -23,6 +25,7 @@ _TIFF_PATTERN = re.compile(
 
 _TIFF_CHANNELS = {"1": "h", "2": "d", "3": "n", "4": "p"}
 
+
 def parse_inspection_filename(filename: str) -> tuple[str, str, FilenameMetadata]:
     m = _PATTERN.match(filename)
     if m:
@@ -32,7 +35,11 @@ def parse_inspection_filename(filename: str) -> tuple[str, str, FilenameMetadata
         return base_name, channel, FilenameMetadata(**data)
     tiff = _TIFF_PATTERN.match(filename)
     if tiff:
-        return tiff.group("base"), _TIFF_CHANNELS[tiff.group("camera")], FilenameMetadata()
+        return (
+            tiff.group("base"),
+            _TIFF_CHANNELS[tiff.group("camera")],
+            FilenameMetadata(),
+        )
     lower = filename.lower()
     if lower.endswith(".bmp"):
         without_bmp = filename[:-4]

@@ -149,7 +149,7 @@ class ManualSettingsTests(unittest.TestCase):
             self.assertEqual(client.put("/api/v1/system/settings", json=data).status_code, 409)
             state.MODE = "SETUP"
             self.assertEqual(client.put("/api/v1/system/settings", json={**data, "image_processing_timeout_ms": -1}).status_code, 422)
-            with patch.object(routes, "get_tray_layout", return_value={"images_per_tray": 14}):
+            with patch("app.api.endpoints.system.get_tray_layout", return_value={"images_per_tray": 14}):
                 schedule = client.get("/api/v1/system/timeout-table").json()
             self.assertEqual(schedule["positions"][0]["allowed_time_ms"], 4450)
             self.assertEqual(schedule["positions"][-1]["allowed_time_ms"], 2500)

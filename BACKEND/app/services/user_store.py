@@ -5,25 +5,18 @@ import hmac
 import re
 import secrets
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from app.core.config import settings
-from app.models.schemas import UserSession
+from app.models.auth import UserSession
+from app.persistence.database import connect_database, enable_concurrent_reads
+from app.persistence.migrations import migrate_accounts
 
 DB_PATH = settings.storage_path / "application.sqlite3"
 
 
-@contextmanager
-def _connect() -> Iterator[sqlite3.Connection]:
-    connection = sqlite3.connect(DB_PATH)
-    connection.row_factory = sqlite3.Row
-    try:
-        with connection:
-            yield connection
-    finally:
-        connection.close()
+def _connect():
+    return connect_database(DB_PATH)
 
 
 def _password_hash(password: str, salt: bytes | None = None) -> str:
@@ -39,30 +32,14 @@ def initialize_users() -> None:
     Administrator is never implicitly promoted to Superuser during migration.
     """
     with _connect() as connection:
-        connection.execute("BEGIN IMMEDIATE")
-        existing = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
-        needs_migration = existing is not None and "'Superuser'" not in (existing["sql"] or "")
-        table = "users_next" if needs_migration else "users"
-        create_prefix = "CREATE TABLE" if needs_migration else "CREATE TABLE IF NOT EXISTS"
-        connection.execute(f"""
-            {create_prefix} {table} (
-                username TEXT PRIMARY KEY,
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL CHECK(role IN ('Administrator', 'Operator', 'Tester', 'Service', 'Superuser')),
-                active INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL
-            )
-        """)
-        if needs_migration:
-            connection.execute("INSERT INTO users_next (username,password_hash,role,active,created_at) SELECT username,password_hash,role,active,created_at FROM users")
-            connection.execute("DROP TABLE users")
-            connection.execute("ALTER TABLE users_next RENAME TO users")
+        enable_concurrent_reads(connection)
+        migrate_accounts(connection)
 
 
 def authenticate(username: str, password: str) -> dict[str, str] | None:
     with _connect() as connection:
         row = connection.execute(
-            "SELECT username, password_hash, role FROM users WHERE lower(username)=lower(?) AND active=1",
+            "SELECT username, password_hash, role FROM users WHERE username=? COLLATE NOCASE AND active=1",
             (username.strip(),),
         ).fetchone()
     if row is None:
@@ -76,10 +53,13 @@ def authenticate(username: str, password: str) -> dict[str, str] | None:
 
 def user_exists(username: str) -> bool:
     with _connect() as connection:
-        return connection.execute(
-            "SELECT 1 FROM users WHERE lower(username)=lower(?) AND active=1",
-            (username,),
-        ).fetchone() is not None
+        return (
+            connection.execute(
+                "SELECT 1 FROM users WHERE username=? COLLATE NOCASE AND active=1",
+                (username,),
+            ).fetchone()
+            is not None
+        )
 
 
 def restore_user_session(session: UserSession) -> UserSession:
@@ -88,7 +68,7 @@ def restore_user_session(session: UserSession) -> UserSession:
         return UserSession()
     with _connect() as connection:
         row = connection.execute(
-            "SELECT username,role FROM users WHERE lower(username)=lower(?) AND active=1",
+            "SELECT username,role FROM users WHERE username=? COLLATE NOCASE AND active=1",
             (session.username,),
         ).fetchone()
     if row is None:
@@ -100,10 +80,16 @@ def _validate_credentials(username: str, password: str) -> str:
     normalized = username.strip()
     if not 3 <= len(normalized) <= 48:
         raise ValueError("Username must contain 3 to 48 characters")
-    if (not 8 <= len(password) <= 128 or not re.search(r"[A-Z]", password) or
-            not re.search(r"[a-z]", password) or not re.search(r"\d", password) or
-            not re.search(r"[^A-Za-z0-9]", password)):
-        raise ValueError("Password must contain 8 to 128 characters and include uppercase, lowercase, a number, and a special symbol")
+    if (
+        not 8 <= len(password) <= 128
+        or not re.search(r"[A-Z]", password)
+        or not re.search(r"[a-z]", password)
+        or not re.search(r"\d", password)
+        or not re.search(r"[^A-Za-z0-9]", password)
+    ):
+        raise ValueError(
+            "Password must contain 8 to 128 characters and include uppercase, lowercase, a number, and a special symbol"
+        )
     return normalized
 
 
@@ -112,11 +98,20 @@ def _insert_user(username: str, password: str, role: str) -> dict[str, str]:
     try:
         with _connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            if connection.execute("SELECT 1 FROM users WHERE lower(username)=lower(?)", (normalized,)).fetchone():
-                raise ValueError("A user with this name already exists; existing accounts are never changed by provisioning")
+            if connection.execute(
+                "SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (normalized,)
+            ).fetchone():
+                raise ValueError(
+                    "A user with this name already exists; existing accounts are never changed by provisioning"
+                )
             connection.execute(
                 "INSERT INTO users (username, password_hash, role, active, created_at) VALUES (?, ?, ?, 1, ?)",
-                (normalized, _password_hash(password), role, datetime.now(timezone.utc).isoformat()),
+                (
+                    normalized,
+                    _password_hash(password),
+                    role,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
             )
     except sqlite3.IntegrityError as exc:
         raise ValueError("A user with this name already exists") from exc
@@ -130,7 +125,9 @@ def create_user(username: str, password: str, role: str) -> dict[str, str]:
     return _insert_user(username, password, role)
 
 
-def provision_privileged_user(username: str, password: str, role: str) -> dict[str, str]:
+def provision_privileged_user(
+    username: str, password: str, role: str
+) -> dict[str, str]:
     """Local machine-owner operation; deliberately not exposed by an HTTP API."""
     if role not in {"Administrator", "Superuser"}:
         raise ValueError("Provisioning supports Administrator or Superuser only")

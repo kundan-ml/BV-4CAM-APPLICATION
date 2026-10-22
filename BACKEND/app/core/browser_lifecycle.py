@@ -1,13 +1,16 @@
 """Count live frontend tabs without relying on unreliable unload HTTP requests."""
+
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
 import json
 import logging
 import os
+from contextlib import suppress
 from urllib.parse import urlsplit
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
 from app.core.launcher_control import control_request
 
 router = APIRouter()
@@ -37,7 +40,9 @@ class BrowserTabs:
             try:
                 await asyncio.to_thread(self.stop)
             except Exception:
-                logging.getLogger(__name__).exception("Unable to request launcher shutdown")
+                logging.getLogger(__name__).exception(
+                    "Unable to request launcher shutdown"
+                )
 
     async def close(self):
         if self.pending:
@@ -65,7 +70,11 @@ async def browser_lifecycle(socket: WebSocket):
     if expected.hostname in ("localhost", "127.0.0.1", "::1"):
         allowed_hosts.update(("localhost", "127.0.0.1", "::1"))
     try:
-        allowed = origin.scheme == expected.scheme and origin.port == expected.port and origin.hostname in allowed_hosts
+        allowed = (
+            origin.scheme == expected.scheme
+            and origin.port == expected.port
+            and origin.hostname in allowed_hosts
+        )
     except ValueError:
         allowed = False
     if not allowed:

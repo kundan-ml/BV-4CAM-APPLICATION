@@ -3,6 +3,7 @@
 Original inspection images are never modified. Variant filenames include the
 source signature so a replacement image cannot reuse a stale browser/disk asset.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -53,13 +54,17 @@ def _source_image(dataset_id: str, sample_id: str, channel: str) -> Path:
         cached = _MANIFEST_CACHE.get(path)
         if cached is None or cached.signature != signature:
             manifest = load_manifest(dataset_id)
-            samples = MappingProxyType({
-                sample.id: MappingProxyType({
-                    name: Path(image.absolute_path)
-                    for name, image in sample.images.items()
-                })
-                for sample in manifest.samples
-            })
+            samples = MappingProxyType(
+                {
+                    sample.id: MappingProxyType(
+                        {
+                            name: Path(image.absolute_path)
+                            for name, image in sample.images.items()
+                        }
+                    )
+                    for sample in manifest.samples
+                }
+            )
             cached = _ManifestImages(signature=signature, samples=samples)
             _MANIFEST_CACHE[path] = cached
             while len(_MANIFEST_CACHE) > _MANIFEST_CACHE_LIMIT:
@@ -75,8 +80,12 @@ def _source_image(dataset_id: str, sample_id: str, channel: str) -> Path:
 
 
 def _variant_path(
-    folder: Path, source: Path, sample_id: str, channel: str,
-    width: int, image_format: PreviewFormat,
+    folder: Path,
+    source: Path,
+    sample_id: str,
+    channel: str,
+    width: int,
+    image_format: PreviewFormat,
 ) -> Path:
     signature = _signature(source)
     key = f"{_CACHE_VERSION}|{source.resolve()}|{signature}|{width}|{image_format}"
@@ -85,8 +94,12 @@ def _variant_path(
 
 
 def get_image_preview(
-    dataset_id: str, sample_id: str, channel: str, *,
-    width: int = 0, image_format: PreviewFormat = "png",
+    dataset_id: str,
+    sample_id: str,
+    channel: str,
+    *,
+    width: int = 0,
+    image_format: PreviewFormat = "png",
 ) -> Path:
     """Return a cached preview; width bounds both sides, 0 retains full size."""
     if not 0 <= width <= 1024:
@@ -104,13 +117,17 @@ def get_image_preview(
     # Bounded striped locks avoid duplicate generation within this process.
     # Atomic replacement also protects readers when multiple workers generate
     # the same variant independently.
-    lock_index = int(hashlib.sha256(str(target).encode()).hexdigest()[:8], 16) % len(_VARIANT_LOCKS)
+    lock_index = int(hashlib.sha256(str(target).encode()).hexdigest()[:8], 16) % len(
+        _VARIANT_LOCKS
+    )
     with _VARIANT_LOCKS[lock_index]:
         target = _variant_path(folder, source, sample_id, channel, width, image_format)
         if target.is_file():
             return target
 
-        descriptor, temporary_name = tempfile.mkstemp(prefix=".preview-", suffix=f".{image_format}", dir=folder)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=".preview-", suffix=f".{image_format}", dir=folder
+        )
         os.close(descriptor)
         temporary = Path(temporary_name)
         try:
@@ -119,11 +136,19 @@ def get_image_preview(
                     # Browser thumbnails need an 8-bit display image, whereas
                     # the default PNG retains the TIFF's original bit depth.
                     if image.mode.startswith("I;16") or image.mode == "I":
-                        image = image.convert("I").point(lambda value: value / 256).convert("L")
+                        image = (
+                            image.convert("I")
+                            .point(lambda value: value / 256)
+                            .convert("L")
+                        )
                     if width:
-                        image.thumbnail((width, width), Image.Resampling.LANCZOS, reducing_gap=3.0)
+                        image.thumbnail(
+                            (width, width), Image.Resampling.LANCZOS, reducing_gap=3.0
+                        )
                     if image_format == "webp" and image.mode not in {"RGB", "RGBA"}:
-                        image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+                        image = image.convert(
+                            "RGBA" if "transparency" in image.info else "RGB"
+                        )
 
                 if image_format == "webp":
                     image.save(temporary, "WEBP", quality=84, method=2)

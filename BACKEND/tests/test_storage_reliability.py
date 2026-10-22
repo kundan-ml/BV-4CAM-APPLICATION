@@ -183,7 +183,7 @@ class StorageReliabilityTests(unittest.TestCase):
         self.state.save_model("atomic-fixture.json", original)
         target = self.root / "atomic-fixture.json"
         before = target.read_bytes()
-        with patch("app.services.settings_service.os.replace", side_effect=OSError("replacement failed")):
+        with patch("app.persistence.files.os.replace", side_effect=OSError("replacement failed")):
             with self.assertRaisesRegex(OSError, "replacement failed"):
                 self.state.save_model("atomic-fixture.json", SystemSettings(image_format="TIF"))
         self.assertEqual(target.read_bytes(), before)
@@ -287,7 +287,7 @@ class StorageReliabilityTests(unittest.TestCase):
         f=self.state.IMAGE_FILTERS
         f.error_classes=["surface"];f.storage_mode="per-error";f.image_count=1
         result=self.result.model_copy(update={"status":"NOK","defects":[DefectPrediction(name="Surface Imperfection",confidence=1),DefectPrediction(name="Surface Imperfection",confidence=1)]})
-        with patch.object(self.storage,"get_status_legend",return_value={"defects":[{"key":"surface","match_terms":["surface imperfection"]}]}):
+        with patch("app.recording.filters.get_status_legend",return_value={"defects":[{"key":"surface","match_terms":["surface imperfection"]}]}):
             self.storage.start()
             self.assertEqual(len(self.storage._maybe_store(self.manifest,self.sample,result)),1)
             self.assertEqual(self.state.STORAGE_RUNTIME.error_counts["surface"],1)

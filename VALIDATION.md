@@ -211,3 +211,31 @@ ROI evidence: `build-cache/red-roi-qa/report.json` and sixteen screenshots.
   and native manifest checks. New tests cover saved paths, environment precedence,
   invalid inputs, expiry messages, cancel and fresh-service retry. Actual Windows
   Forms rendering and licensed runtime acceptance require Windows verification.
+
+### Modular backend refactor — 22 October 2026
+
+- Split HTTP implementations into eleven capability modules and Pydantic models
+  into capability files. Legacy model imports and route lookups remain available.
+  The complete generated OpenAPI digest matches the pre-refactor baseline:
+  `81e46085d4b806d9f90e466ecd13b7216bc4179094436e061d8846b0b279a3d1`.
+- Extracted native bridge loading, focus metric functions, registration estimates,
+  recording codecs/overlays, filters, recovery journal and JSONL persistence.
+- Added bounded dedicated inference, recording, analysis, IO and maintenance
+  workers, cancellation-safe drain and job/executor shutdown. Per-frame recording
+  still commits before publication/next-frame admission. No uncontrolled parallel
+  HALCON calls, dropped recordings or changed live acknowledgement policy.
+- SQLite now has WAL/FULL durability, busy timeout, foreign-key enforcement,
+  case-insensitive account lookup indexing and idempotent versioned migrations.
+  Existing account hashes/roles and history storage formats remain unchanged.
+- Added a lazy engine protocol/registry and an explicitly disabled YOLOv8 adapter.
+  No model, ML dependency, synthetic detection or automatic fallback was added.
+- Added architecture documentation and CI lint/format checks. Local checks cover
+  worker isolation, queue backpressure, repeated cancellation, shutdown drain,
+  SQLite preservation/indexing, atomic write failure, JSONL tails and API parity.
+- No frontend, native HALCON source, DLL/SO, licence or live account/history data
+  was changed. A fresh installer build and Windows/real-HALCON acceptance are
+  still required; old packaged binaries do not acquire source changes by themselves.
+- Final local validation: 185 tests passed with two expected skips; Ruff lint,
+  formatting across 85 application modules, compile checks and release inventory
+  hashes passed. This does not certify a newly built Windows installer or real
+  hardware/inference throughput.

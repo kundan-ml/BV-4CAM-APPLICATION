@@ -1,5 +1,13 @@
 # Lens Inspection Backend v3
 
+## Modular backend architecture
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for capability modules, replaceable HALCON/
+focus/registration algorithms, bounded worker lanes, SQLite migrations, storage
+compatibility and the reserved YOLOv8 integration point. Public API contracts and
+existing deployment data paths are preserved. Run one backend worker per writable
+data directory; these modules are not separate network microservices.
+
 ## Portable Windows / Linux application
 
 The new `portable.py` launcher starts the existing API and production frontend

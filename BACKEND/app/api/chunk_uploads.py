@@ -3,6 +3,7 @@
 Existing multipart uploads remain unchanged. Raw chunks never use multipart
 temporary files; files are staged on the configured backend storage drive.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -42,7 +43,9 @@ def _read(folder: Path) -> dict:
     try:
         return json.loads((folder / "session.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise HTTPException(404, "Upload session no longer exists; select the folder again") from None
+        raise HTTPException(
+            404, "Upload session no longer exists; select the folder again"
+        ) from None
 
 
 def _save(folder: Path, state: dict) -> None:
@@ -56,11 +59,15 @@ def _relative(raw: str) -> str:
     # must not write outside the private stage or overwrite another camera file.
     normalized = raw.replace("\\", "/")
     parts = normalized.split("/")
-    if len(normalized) > 2048 or any(not part or part in {".", ".."}
-        or any(ord(char) < 32 for char in part) or any(char in part for char in ':<>"|?*')
+    if len(normalized) > 2048 or any(
+        not part
+        or part in {".", ".."}
+        or any(ord(char) < 32 for char in part)
+        or any(char in part for char in ':<>"|?*')
         or part.endswith((".", " "))
         or re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", part)
-        for part in parts):
+        for part in parts
+    ):
         raise HTTPException(400, "Unsafe image path")
     if PurePosixPath(normalized).suffix.lower() not in {".bmp", ".tif", ".tiff"}:
         raise HTTPException(400, "Only BMP, TIF, and TIFF images are supported")
@@ -85,31 +92,48 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
     router = APIRouter(prefix="/datasets/uploads", tags=["dataset uploads"])
 
     def response(manifest, state: dict) -> dict:
-        return manifest.model_dump(mode="json", exclude=set() if state["include_samples"] else {"samples"})
+        return manifest.model_dump(
+            mode="json", exclude=set() if state["include_samples"] else {"samples"}
+        )
 
     def published(state: dict, destination: Path):
         if state.get("dataset_id"):
             try:
                 return load_manifest(state["dataset_id"])
             except FileNotFoundError:
-                raise HTTPException(410, "This completed dataset has been removed") from None
+                raise HTTPException(
+                    410, "This completed dataset has been removed"
+                ) from None
         # Recover a finish interrupted after catalog publication, before the
         # acknowledgement was saved. Never create a second lot on a retry.
         if destination.is_dir():
             source = str(normalize_root(destination).resolve())
-            return next((manifest for manifest in list_manifests() if manifest.source_path == source), None)
+            return next(
+                (
+                    manifest
+                    for manifest in list_manifests()
+                    if manifest.source_path == source
+                ),
+                None,
+            )
         return None
 
     @router.post("")
     async def begin(payload: BeginUpload):
         if payload.file_count > settings.max_upload_files:
-            raise HTTPException(413, f"Too many images; maximum is {settings.max_upload_files}")
+            raise HTTPException(
+                413, f"Too many images; maximum is {settings.max_upload_files}"
+            )
         if payload.total_bytes > settings.max_upload_mb * 1024 * 1024:
-            raise HTTPException(413, f"Folder exceeds the backend limit of {settings.max_upload_mb} MB")
+            raise HTTPException(
+                413, f"Folder exceeds the backend limit of {settings.max_upload_mb} MB"
+            )
         # Large setup/BV folders only need a summary. Four-camera setup uploads
         # can keep their existing samples response without a huge Vercel body.
         if payload.include_samples and payload.file_count > 4:
-            raise HTTPException(400, "Sample details are only included for four-image setup uploads")
+            raise HTTPException(
+                400, "Sample details are only included for four-image setup uploads"
+            )
         upload_id = uuid.uuid4().hex
         folder = _session(upload_id)
         (folder / "images").mkdir(parents=True)
@@ -117,9 +141,14 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
         return {"upload_id": upload_id, "chunk_bytes": CHUNK_BYTES}
 
     @router.put("/{upload_id}/files/{index}")
-    async def chunk(upload_id: str, index: int, request: Request,
-                    path: str = Query(min_length=1, max_length=2048),
-                    size: int = Query(gt=0), offset: int = Query(ge=0)):
+    async def chunk(
+        upload_id: str,
+        index: int,
+        request: Request,
+        path: str = Query(min_length=1, max_length=2048),
+        size: int = Query(gt=0),
+        offset: int = Query(ge=0),
+    ):
         folder = _session(upload_id)
         relative = _relative(path)
         _read(folder)  # Reject unknown sessions before accepting a body.
@@ -128,21 +157,39 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
             state = _read(folder)  # History may have been cleared during transfer.
             if state.get("dataset_id"):
                 raise HTTPException(409, "Upload already completed")
-            if not 0 <= index < state["file_count"] or size > state["total_bytes"] or offset + len(body) > size:
+            if (
+                not 0 <= index < state["file_count"]
+                or size > state["total_bytes"]
+                or offset + len(body) > size
+            ):
                 raise HTTPException(400, "Invalid file index, size, or chunk range")
             key = str(index)
             row = state["files"].get(key)
             if row is None:
                 if offset:
-                    raise HTTPException(409, "The first chunk must start at offset zero")
-                if any(entry["path"].casefold() == relative.casefold() for entry in state["files"].values()):
+                    raise HTTPException(
+                        409, "The first chunk must start at offset zero"
+                    )
+                if any(
+                    entry["path"].casefold() == relative.casefold()
+                    for entry in state["files"].values()
+                ):
                     raise HTTPException(400, "Duplicate image path")
-                if any(entry["path"].casefold().startswith(relative.casefold() + "/")
-                       or relative.casefold().startswith(entry["path"].casefold() + "/")
-                       for entry in state["files"].values()):
-                    raise HTTPException(400, "An image path conflicts with a folder path")
-                if sum(entry["size"] for entry in state["files"].values()) + size > state["total_bytes"]:
-                    raise HTTPException(413, "Declared file sizes exceed the folder size")
+                if any(
+                    entry["path"].casefold().startswith(relative.casefold() + "/")
+                    or relative.casefold().startswith(entry["path"].casefold() + "/")
+                    for entry in state["files"].values()
+                ):
+                    raise HTTPException(
+                        400, "An image path conflicts with a folder path"
+                    )
+                if (
+                    sum(entry["size"] for entry in state["files"].values()) + size
+                    > state["total_bytes"]
+                ):
+                    raise HTTPException(
+                        413, "Declared file sizes exceed the folder size"
+                    )
                 row = {"path": relative, "size": size, "received": 0}
             if row["path"] != relative or row["size"] != size:
                 raise HTTPException(409, "Image metadata changed during upload")
@@ -181,16 +228,26 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
                 _save(folder, state)
                 return response(manifest, state)
             rows = list(state["files"].values())
-            if len(rows) != state["file_count"] or any(row["received"] != row["size"] for row in rows) \
-                or sum(row["size"] for row in rows) != state["total_bytes"]:
+            if (
+                len(rows) != state["file_count"]
+                or any(row["received"] != row["size"] for row in rows)
+                or sum(row["size"] for row in rows) != state["total_bytes"]
+            ):
                 raise HTTPException(409, "Folder upload is incomplete")
             if not destination.exists():
                 (folder / "images").replace(destination)
-            manifest = scan_dataset(normalize_root(destination), source_type="setup-upload" if state["purpose"] == "setup" else "upload", name=state["name"])
+            manifest = scan_dataset(
+                normalize_root(destination),
+                source_type="setup-upload" if state["purpose"] == "setup" else "upload",
+                name=state["name"],
+            )
             state["dataset_id"] = manifest.id
             _save(folder, state)
             from app.services.system_state import add_log
-            add_log("info", f"Uploaded {state['purpose']} dataset {manifest.name} (chunked)")
+
+            add_log(
+                "info", f"Uploaded {state['purpose']} dataset {manifest.name} (chunked)"
+            )
             return response(manifest, state)
 
     @router.delete("/{upload_id}")

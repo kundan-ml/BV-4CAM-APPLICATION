@@ -1,30 +1,18 @@
 """Manual-compatible settings export and timeout calculations, without hardware writes."""
+
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.models.schemas import CameraSystemConfig, SystemSettings, UserSession
+from app.models.auth import UserSession
+from app.models.camera import CameraSystemConfig
+from app.models.system import SystemSettings
+from app.persistence.files import replace_bytes as _replace_bytes
 
 _SAVE_LOCK = threading.Lock()
-
-
-def _replace_bytes(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
 
 
 def persist_settings(root: Path, config: SystemSettings, session: UserSession) -> Path:
@@ -93,7 +81,9 @@ def validate_camera_system(config: CameraSystemConfig) -> None:
     assigned_macs: set[str] = set()
     for camera in config.cameras:
         if camera.head > config.head_count:
-            raise ValueError(f"Camera {camera.id} refers to a head outside the configured head count")
+            raise ValueError(
+                f"Camera {camera.id} refers to a head outside the configured head count"
+            )
         if camera.id in identifiers:
             raise ValueError(f"Camera ID {camera.id} is duplicated")
         identifiers.add(camera.id)
@@ -101,11 +91,18 @@ def validate_camera_system(config: CameraSystemConfig) -> None:
         if slot in slots:
             raise ValueError(f"Head {camera.head} has more than one {slot[1]} camera")
         slots.add(slot)
-        if camera.offset_x + camera.width > 2456 or camera.offset_y + camera.height > 2058:
+        if (
+            camera.offset_x + camera.width > 2456
+            or camera.offset_y + camera.height > 2058
+        ):
             raise ValueError(f"Camera {camera.id} ROI exceeds sensor bounds")
         if camera.assigned:
             if camera.mac_address == "UNASSIGNED":
-                raise ValueError(f"Enter a MAC address before assigning camera {camera.id}")
+                raise ValueError(
+                    f"Enter a MAC address before assigning camera {camera.id}"
+                )
             if camera.mac_address in assigned_macs:
-                raise ValueError(f"MAC address {camera.mac_address} is assigned more than once")
+                raise ValueError(
+                    f"MAC address {camera.mac_address} is assigned more than once"
+                )
             assigned_macs.add(camera.mac_address)

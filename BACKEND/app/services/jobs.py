@@ -1,203 +1,425 @@
 from __future__ import annotations
-import asyncio, json, uuid, time
+
+import asyncio
+import time
+import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from app.core.config import settings
-from app.models.schemas import ChannelInspection, DatasetManifest, DefectPrediction, JobState, SampleInspection, SampleRecord
-from app.services.catalog import load_manifest, manifest_path
-from app.services.halcon_adapter import inspect_sample
-from app.services.frame_inspection import frame_transaction, run_frame_step
-from app.services.system_state import add_log
-from app.services.storage_service import maybe_store
 
-JOBS:dict[str,JobState]={}; SUBSCRIBERS:dict[str,set[asyncio.Queue]]=defaultdict(set); TASKS:dict[str,asyncio.Task]={}
+from app.models.datasets import DatasetManifest, SampleRecord
+from app.models.inspection import (
+    ChannelInspection,
+    DefectPrediction,
+    JobState,
+    SampleInspection,
+)
+from app.persistence.results import append_result, read_results, result_path
+from app.services.catalog import load_manifest, manifest_path
+from app.services.frame_inspection import (
+    frame_transaction,
+    run_frame_step,
+    run_recording_step,
+)
+from app.services.halcon_adapter import inspect_sample
+from app.services.storage_service import maybe_store
+from app.services.system_state import add_log
+
+JOBS: dict[str, JobState] = {}
+SUBSCRIBERS: dict[str, set[asyncio.Queue]] = defaultdict(set)
+TASKS: dict[str, asyncio.Task] = {}
 
 # Shared viewers subscribe to the inspection system, not the tab that started
 # a job. All registry/snapshot operations run on the application's event loop.
-LIVE_SUBSCRIBERS:set[asyncio.Queue]=set()
-LIVE_STREAM_ID=uuid.uuid4().hex
-LIVE_SEQUENCE=0
-JOB_RESULTS:dict[str,list[dict]]={}
-_INSPECTION_DATASETS:dict[str,tuple[int,bool]]={}
+LIVE_SUBSCRIBERS: set[asyncio.Queue] = set()
+LIVE_STREAM_ID = uuid.uuid4().hex
+LIVE_SEQUENCE = 0
+JOB_RESULTS: dict[str, list[dict]] = {}
+_INSPECTION_DATASETS: dict[str, tuple[int, bool]] = {}
 
-def _is_visible_job(job:JobState)->bool:
-    path=manifest_path(job.dataset_id)
+
+def _is_visible_job(job: JobState) -> bool:
+    path = manifest_path(job.dataset_id)
     try:
-        modified=path.stat().st_mtime_ns
-        cached=_INSPECTION_DATASETS.get(job.dataset_id)
-        if cached is not None and cached[0]==modified:return cached[1]
-        manifest=load_manifest(job.dataset_id)
-    except (FileNotFoundError,ValueError):return False
-    setup_names={f"{label} · Camera Head {head}" for label in ("Registration","Focus Check") for head in range(1,5)}
-    visible=manifest.source_type!="setup-upload" and not (manifest.source_type=="upload" and manifest.name in setup_names)
-    _INSPECTION_DATASETS[job.dataset_id]=(modified,visible)
+        modified = path.stat().st_mtime_ns
+        cached = _INSPECTION_DATASETS.get(job.dataset_id)
+        if cached is not None and cached[0] == modified:
+            return cached[1]
+        manifest = load_manifest(job.dataset_id)
+    except (FileNotFoundError, ValueError):
+        return False
+    setup_names = {
+        f"{label} · Camera Head {head}"
+        for label in ("Registration", "Focus Check")
+        for head in range(1, 5)
+    }
+    visible = manifest.source_type != "setup-upload" and not (
+        manifest.source_type == "upload" and manifest.name in setup_names
+    )
+    _INSPECTION_DATASETS[job.dataset_id] = (modified, visible)
     return visible
 
-def current_inspection_job()->JobState|None:
+
+def current_inspection_job() -> JobState | None:
     """The newest active inspection takes precedence over finished jobs."""
-    ordered=list(reversed(JOBS.values()))
-    for active_only in (True,False):
+    ordered = list(reversed(JOBS.values()))
+    for active_only in (True, False):
         for job in ordered:
-            if active_only and job.status not in {"queued","running"}:continue
-            if _is_visible_job(job):return job
+            if active_only and job.status not in {"queued", "running"}:
+                continue
+            if _is_visible_job(job):
+                return job
     return None
 
-def live_snapshot(after_sequence:int|None=None,stream_id:str|None=None)->dict:
+
+def live_snapshot(
+    after_sequence: int | None = None, stream_id: str | None = None
+) -> dict:
     """An atomic, committed view; never includes a previous run's results."""
-    job=current_inspection_job()
-    if stream_id==LIVE_STREAM_ID and after_sequence==LIVE_SEQUENCE:
-        return {"type":"heartbeat","stream_id":LIVE_STREAM_ID,"sequence":LIVE_SEQUENCE,
-                "current_job_id":job.id if job else None}
-    rows=[]
+    job = current_inspection_job()
+    if stream_id == LIVE_STREAM_ID and after_sequence == LIVE_SEQUENCE:
+        return {
+            "type": "heartbeat",
+            "stream_id": LIVE_STREAM_ID,
+            "sequence": LIVE_SEQUENCE,
+            "current_job_id": job.id if job else None,
+        }
+    rows = []
     if job is not None and job.completed:
         # The cache is updated only with the result event, after storage has
         # finished, so job progress and results always describe the same frame.
-        rows=list(JOB_RESULTS.get(job.id,[]))
-    return {"type":"snapshot","stream_id":LIVE_STREAM_ID,"sequence":LIVE_SEQUENCE,
-            "current_job_id":job.id if job else None,
-            "job":job.model_dump(mode="json") if job else None,"results":rows}
+        rows = list(JOB_RESULTS.get(job.id, []))
+    return {
+        "type": "snapshot",
+        "stream_id": LIVE_STREAM_ID,
+        "sequence": LIVE_SEQUENCE,
+        "current_job_id": job.id if job else None,
+        "job": job.model_dump(mode="json") if job else None,
+        "results": rows,
+    }
 
-def _publish_live(payload:dict)->None:
+
+def _publish_live(payload: dict) -> None:
     global LIVE_SEQUENCE
-    LIVE_SEQUENCE+=1
-    current=current_inspection_job()
-    event={**payload,"stream_id":LIVE_STREAM_ID,"sequence":LIVE_SEQUENCE,
-           "current_job_id":current.id if current else None}
+    LIVE_SEQUENCE += 1
+    current = current_inspection_job()
+    event = {
+        **payload,
+        "stream_id": LIVE_STREAM_ID,
+        "sequence": LIVE_SEQUENCE,
+        "current_job_id": current.id if current else None,
+    }
     for queue in tuple(LIVE_SUBSCRIBERS):
-        try:queue.put_nowait(event)
+        try:
+            queue.put_nowait(event)
         except asyncio.QueueFull:
             # Never silently discard an inspection frame. Slow viewers get a
             # new authoritative snapshot instead of a partial/outdated tray.
-            while not queue.empty():queue.get_nowait()
-            queue.put_nowait({"type":"resync","stream_id":LIVE_STREAM_ID,"sequence":LIVE_SEQUENCE})
+            while not queue.empty():
+                queue.get_nowait()
+            queue.put_nowait(
+                {
+                    "type": "resync",
+                    "stream_id": LIVE_STREAM_ID,
+                    "sequence": LIVE_SEQUENCE,
+                }
+            )
 
-def history_cleared()->None:
-    JOB_RESULTS.clear(); _INSPECTION_DATASETS.clear()
-    _publish_live({"type":"snapshot","job":None,"results":[]})
 
-def publish_single_inspection(manifest:DatasetManifest,result:SampleInspection)->None:
+def history_cleared() -> None:
+    JOB_RESULTS.clear()
+    _INSPECTION_DATASETS.clear()
+    _publish_live({"type": "snapshot", "job": None, "results": []})
+
+
+def publish_single_inspection(
+    manifest: DatasetManifest, result: SampleInspection
+) -> None:
     """Share an idle manual completion without rewriting batch result files."""
     # A standalone frame must not supersede an active production tray, nor
     # take authority while a cancelled frame is still completing in HALCON.
     for existing in JOBS.values():
-        if existing.status in {"queued","running"} and _is_visible_job(existing):return
-    for job_id,task in TASKS.items():
-        existing=JOBS.get(job_id)
-        if existing is not None and not task.done() and _is_visible_job(existing):return
+        if existing.status in {"queued", "running"} and _is_visible_job(existing):
+            return
+    for job_id, task in TASKS.items():
+        existing = JOBS.get(job_id)
+        if existing is not None and not task.done() and _is_visible_job(existing):
+            return
 
-    now=datetime.now(timezone.utc)
-    job=JobState(id=uuid.uuid4().hex[:12],dataset_id=manifest.id,status="completed",
-                 total=len(manifest.samples),completed=0,started_at=now,finished_at=now)
-    if not _is_visible_job(job):return
-    baseline=None
+    now = datetime.now(timezone.utc)
+    job = JobState(
+        id=uuid.uuid4().hex[:12],
+        dataset_id=manifest.id,
+        status="completed",
+        total=len(manifest.samples),
+        completed=0,
+        started_at=now,
+        finished_at=now,
+    )
+    if not _is_visible_job(job):
+        return
+    baseline = None
     for previous in reversed(JOBS.values()):
-        if previous.dataset_id==manifest.id and previous.id in JOB_RESULTS and _is_visible_job(previous):
-            baseline=JOB_RESULTS[previous.id]; break
-    if baseline is None:baseline=get_results(manifest.id,limit=max(len(manifest.samples),1))
+        if (
+            previous.dataset_id == manifest.id
+            and previous.id in JOB_RESULTS
+            and _is_visible_job(previous)
+        ):
+            baseline = JOB_RESULTS[previous.id]
+            break
+    if baseline is None:
+        baseline = get_results(manifest.id, limit=max(len(manifest.samples), 1))
     # Preserve prior results but replace repeated inspection of the same lens.
     # Appending the new completion makes the final row the current live frame.
-    merged_by_id={row["sample_id"]:row for row in baseline if row["sample_id"]!=result.sample_id}
-    merged=[*merged_by_id.values(),result.model_dump(mode="json")]
-    job.completed=len(merged)
-    counts={status:sum(row["status"]==status for row in merged) for status in ("OK","NOK","WARN")}
-    job.summary={**counts,"yield":round(counts["OK"]/max(job.completed,1)*100,2)}
-    JOBS[job.id]=job; JOB_RESULTS[job.id]=merged
+    merged_by_id = {
+        row["sample_id"]: row
+        for row in baseline
+        if row["sample_id"] != result.sample_id
+    }
+    merged = [*merged_by_id.values(), result.model_dump(mode="json")]
+    job.completed = len(merged)
+    counts = {
+        status: sum(row["status"] == status for row in merged)
+        for status in ("OK", "NOK", "WARN")
+    }
+    job.summary = {
+        **counts,
+        "yield": round(counts["OK"] / max(job.completed, 1) * 100, 2),
+    }
+    JOBS[job.id] = job
+    JOB_RESULTS[job.id] = merged
     _publish_live(live_snapshot())
 
-def _result_file(dataset_id:str)->Path:
-    p=settings.storage_path/"results"/f"{dataset_id}.jsonl"; p.parent.mkdir(parents=True,exist_ok=True); return p
 
-async def publish(job_id:str,payload:dict):
-    for q in list(SUBSCRIBERS.get(job_id,set())):
-        try:q.put_nowait(payload)
-        except asyncio.QueueFull:pass
-    if _is_visible_job(JOBS[job_id]):_publish_live(payload)
+def _result_file(dataset_id: str) -> Path:
+    return result_path(dataset_id)
 
-def new_job(dataset_id:str,total:int)->JobState:
+
+async def publish(job_id: str, payload: dict):
+    for q in list(SUBSCRIBERS.get(job_id, set())):
+        try:
+            q.put_nowait(payload)
+        except asyncio.QueueFull:
+            pass
+    if _is_visible_job(JOBS[job_id]):
+        _publish_live(payload)
+
+
+def new_job(dataset_id: str, total: int) -> JobState:
     # Clear rerun data before announcing the queued job to late-joining tabs.
-    _result_file(dataset_id).write_text("",encoding="utf-8")
-    job=JobState(id=uuid.uuid4().hex[:12],dataset_id=dataset_id,status="queued",total=total,completed=0,started_at=datetime.now(timezone.utc)); JOBS[job.id]=job
-    JOB_RESULTS[job.id]=[]
-    if _is_visible_job(job):_publish_live({"type":"started","job":job.model_dump(mode="json")})
+    _result_file(dataset_id).write_text("", encoding="utf-8")
+    job = JobState(
+        id=uuid.uuid4().hex[:12],
+        dataset_id=dataset_id,
+        status="queued",
+        total=total,
+        completed=0,
+        started_at=datetime.now(timezone.utc),
+    )
+    JOBS[job.id] = job
+    JOB_RESULTS[job.id] = []
+    if _is_visible_job(job):
+        _publish_live({"type": "started", "job": job.model_dump(mode="json")})
     return job
 
-def _inspection_error_rows(sample:SampleRecord,channels:list[str]|None,exc:Exception,elapsed_ms:float)->list[ChannelInspection]:
-    """Represent a failed lens without inventing a successful HALCON result."""
-    requested={channel.lower() for channel in channels} if channels else None
-    selected=[channel for channel in ("h","d","n","p") if requested is None or channel in requested] or ["h","d","n","p"]
-    error=DefectPrediction(name="Inspection error (TEST_ERROR)",confidence=1.0,severity="critical")
-    message=f"{type(exc).__name__}: {exc}"
-    return [ChannelInspection(
-        channel=channel,image_path=sample.images[channel].absolute_path if channel in sample.images else "",
-        status="WARN",defects=[error] if index==0 else [],engine="inspection-error",
-        elapsed_ms=round(elapsed_ms,3),measurements={"error_code":"TEST_ERROR","inspection_error":message},
-    ) for index,channel in enumerate(selected)]
 
-async def run_job(job_id:str,channels:list[str]|None,max_samples:int|None,delay_ms:int):
-    job=JOBS[job_id]; manifest=load_manifest(job.dataset_id); samples=sorted(manifest.samples,key=lambda sample:(sample.wt_index,sample.position))[:max_samples or None]; job.total=len(samples)
-    if job.status!="cancelled":job.status="running"
-    result_path=_result_file(manifest.id); ok=nok=warn=0; add_log("info",f"Inspection job {job.id} started for {manifest.name}")
-    timings={"inference":0.0,"result_write":0.0,"storage_statistics":0.0,"dispatch":0.0}; measured=0
+def _inspection_error_rows(
+    sample: SampleRecord, channels: list[str] | None, exc: Exception, elapsed_ms: float
+) -> list[ChannelInspection]:
+    """Represent a failed lens without inventing a successful HALCON result."""
+    requested = {channel.lower() for channel in channels} if channels else None
+    selected = [
+        channel
+        for channel in ("h", "d", "n", "p")
+        if requested is None or channel in requested
+    ] or ["h", "d", "n", "p"]
+    error = DefectPrediction(
+        name="Inspection error (TEST_ERROR)", confidence=1.0, severity="critical"
+    )
+    message = f"{type(exc).__name__}: {exc}"
+    return [
+        ChannelInspection(
+            channel=channel,
+            image_path=sample.images[channel].absolute_path
+            if channel in sample.images
+            else "",
+            status="WARN",
+            defects=[error] if index == 0 else [],
+            engine="inspection-error",
+            elapsed_ms=round(elapsed_ms, 3),
+            measurements={"error_code": "TEST_ERROR", "inspection_error": message},
+        )
+        for index, channel in enumerate(selected)
+    ]
+
+
+async def run_job(
+    job_id: str, channels: list[str] | None, max_samples: int | None, delay_ms: int
+):
+    job = JOBS[job_id]
+    manifest = load_manifest(job.dataset_id)
+    samples = sorted(
+        manifest.samples, key=lambda sample: (sample.wt_index, sample.position)
+    )[: max_samples or None]
+    job.total = len(samples)
+    if job.status != "cancelled":
+        job.status = "running"
+    result_path = _result_file(manifest.id)
+    ok = nok = warn = 0
+    add_log("info", f"Inspection job {job.id} started for {manifest.name}")
+    timings = {
+        "inference": 0.0,
+        "result_write": 0.0,
+        "storage_statistics": 0.0,
+        "dispatch": 0.0,
+    }
+    measured = 0
     try:
         for sample in samples:
-            if job.status=="cancelled":break
+            if job.status == "cancelled":
+                break
             # One lens transaction: all four illuminations -> HALCON ->
             # persist/store -> publish. Other batch/manual/camera callers wait
             # until this frame is committed, not merely until HALCON returns.
             async with frame_transaction():
-                if job.status=="cancelled":break
-                job.current_sample_id=sample.id; await publish(job_id,{"type":"progress","job":job.model_dump(mode="json")})
-                started=time.perf_counter()
-                inspection_failed=False
+                if job.status == "cancelled":
+                    break
+                job.current_sample_id = sample.id
+                await publish(
+                    job_id, {"type": "progress", "job": job.model_dump(mode="json")}
+                )
+                started = time.perf_counter()
+                inspection_failed = False
                 try:
-                    channel_results=await run_frame_step(inspect_sample,sample,channels)
+                    channel_results = await run_frame_step(
+                        inspect_sample, sample, channels
+                    )
                 except Exception as exc:
                     # Only input/HALCON failures belong to a single lens. The
                     # result write, storage and publication below must still
                     # succeed before another lens may enter this transaction.
-                    if asyncio.current_task().cancelling():raise asyncio.CancelledError() from exc
-                    inspection_failed=True
-                    channel_results=_inspection_error_rows(sample,channels,exc,(time.perf_counter()-started)*1000)
-                    add_log("error",f"Inspection job {job.id}, sample {sample.id}: {type(exc).__name__}: {exc}. Marked as inspection error; continuing with the next lens.")
-                timings["inference"]+=(time.perf_counter()-started)*1000
-                statuses={r.status for r in channel_results}; status="NOK" if "NOK" in statuses else "WARN" if "WARN" in statuses else "OK"
-                defects=[d for r in channel_results for d in r.defects]
-                result=SampleInspection(dataset_id=manifest.id,sample_id=sample.id,position=sample.position,wt_index=sample.wt_index,category=sample.category,status=status,expected_label=sample.metadata.defect_label,channels=channel_results,defects=defects,created_at=datetime.now(timezone.utc))
-                started=time.perf_counter()
-                with result_path.open("a",encoding="utf-8") as f:f.write(result.model_dump_json()+"\n")
-                timings["result_write"]+=(time.perf_counter()-started)*1000
-                started=time.perf_counter()
+                    if asyncio.current_task().cancelling():
+                        raise asyncio.CancelledError() from exc
+                    inspection_failed = True
+                    channel_results = _inspection_error_rows(
+                        sample, channels, exc, (time.perf_counter() - started) * 1000
+                    )
+                    add_log(
+                        "error",
+                        f"Inspection job {job.id}, sample {sample.id}: {type(exc).__name__}: {exc}. Marked as inspection error; continuing with the next lens.",
+                    )
+                timings["inference"] += (time.perf_counter() - started) * 1000
+                statuses = {r.status for r in channel_results}
+                status = (
+                    "NOK"
+                    if "NOK" in statuses
+                    else "WARN"
+                    if "WARN" in statuses
+                    else "OK"
+                )
+                defects = [d for r in channel_results for d in r.defects]
+                result = SampleInspection(
+                    dataset_id=manifest.id,
+                    sample_id=sample.id,
+                    position=sample.position,
+                    wt_index=sample.wt_index,
+                    category=sample.category,
+                    status=status,
+                    expected_label=sample.metadata.defect_label,
+                    channels=channel_results,
+                    defects=defects,
+                    created_at=datetime.now(timezone.utc),
+                )
+                started = time.perf_counter()
+                await run_recording_step(append_result, result_path, result)
+                timings["result_write"] += (time.perf_counter() - started) * 1000
+                started = time.perf_counter()
                 if inspection_failed:
                     # A missing/corrupt input cannot be decoded for image
                     # optimization. Keep its JSON result and statistics, and
                     # retain the source files for diagnosis.
-                    await run_frame_step(maybe_store,manifest,sample,result,skip_images=True)
-                else:await run_frame_step(maybe_store,manifest,sample,result)
-                timings["storage_statistics"]+=(time.perf_counter()-started)*1000
-                if status=="OK":ok+=1
-                elif status=="NOK":nok+=1
-                else:warn+=1
-                job.completed+=1; job.summary={"OK":ok,"NOK":nok,"WARN":warn,"yield":round(ok/max(job.completed,1)*100,2)}
-                result_payload=result.model_dump(mode="json"); JOB_RESULTS[job_id].append(result_payload)
-                started=time.perf_counter()
-                await publish(job_id,{"type":"result","result":result_payload,"job":job.model_dump(mode="json")})
-                timings["dispatch"]+=(time.perf_counter()-started)*1000; measured+=1
-            if delay_ms:await asyncio.sleep(delay_ms/1000)
-        if job.status!="cancelled":job.status="completed"
-        job.finished_at=datetime.now(timezone.utc); job.results_path=str(result_path); job.current_sample_id=None
-        if measured:add_log("info",f"Job {job.id} measured average ms/lens: "+", ".join(f"{name}={value/measured:.3f}" for name,value in timings.items())+f", configured pacing={delay_ms} ms")
-        add_log("info",f"Inspection job {job.id} {job.status}: {job.summary}"); await publish(job_id,{"type":job.status,"job":job.model_dump(mode="json")})
+                    await run_recording_step(
+                        maybe_store, manifest, sample, result, skip_images=True
+                    )
+                else:
+                    await run_recording_step(maybe_store, manifest, sample, result)
+                timings["storage_statistics"] += (time.perf_counter() - started) * 1000
+                if status == "OK":
+                    ok += 1
+                elif status == "NOK":
+                    nok += 1
+                else:
+                    warn += 1
+                job.completed += 1
+                job.summary = {
+                    "OK": ok,
+                    "NOK": nok,
+                    "WARN": warn,
+                    "yield": round(ok / max(job.completed, 1) * 100, 2),
+                }
+                result_payload = result.model_dump(mode="json")
+                JOB_RESULTS[job_id].append(result_payload)
+                started = time.perf_counter()
+                await publish(
+                    job_id,
+                    {
+                        "type": "result",
+                        "result": result_payload,
+                        "job": job.model_dump(mode="json"),
+                    },
+                )
+                timings["dispatch"] += (time.perf_counter() - started) * 1000
+                measured += 1
+            if delay_ms:
+                await asyncio.sleep(delay_ms / 1000)
+        if job.status != "cancelled":
+            job.status = "completed"
+        job.finished_at = datetime.now(timezone.utc)
+        job.results_path = str(result_path)
+        job.current_sample_id = None
+        if measured:
+            add_log(
+                "info",
+                f"Job {job.id} measured average ms/lens: "
+                + ", ".join(
+                    f"{name}={value / measured:.3f}" for name, value in timings.items()
+                )
+                + f", configured pacing={delay_ms} ms",
+            )
+        add_log("info", f"Inspection job {job.id} {job.status}: {job.summary}")
+        await publish(job_id, {"type": job.status, "job": job.model_dump(mode="json")})
     except Exception as exc:
-        job.status="failed"; job.error=repr(exc); job.finished_at=datetime.now(timezone.utc); add_log("error",f"Job {job.id} failed: {exc}"); await publish(job_id,{"type":"failed","job":job.model_dump(mode="json")})
+        job.status = "failed"
+        job.error = repr(exc)
+        job.finished_at = datetime.now(timezone.utc)
+        add_log("error", f"Job {job.id} failed: {exc}")
+        await publish(job_id, {"type": "failed", "job": job.model_dump(mode="json")})
 
-def start_job(job_id:str,channels:list[str]|None,max_samples:int|None,delay_ms:int):
-    task=asyncio.create_task(run_job(job_id,channels,max_samples,delay_ms)); TASKS[job_id]=task; task.add_done_callback(lambda _:TASKS.pop(job_id,None))
 
-def cancel_job(job_id:str):
-    job=JOBS[job_id]; job.status="cancelled"; return job
+def start_job(
+    job_id: str, channels: list[str] | None, max_samples: int | None, delay_ms: int
+):
+    task = asyncio.create_task(run_job(job_id, channels, max_samples, delay_ms))
+    TASKS[job_id] = task
+    task.add_done_callback(lambda _: TASKS.pop(job_id, None))
 
-def get_results(dataset_id:str,limit:int=1000)->list[dict]:
-    p=_result_file(dataset_id)
-    if not p.exists():return []
-    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()[-limit:] if x.strip()]
+
+def cancel_job(job_id: str):
+    job = JOBS[job_id]
+    job.status = "cancelled"
+    return job
+
+
+async def stop_jobs() -> None:
+    """Drain accepted native/file operations before shutting down executors."""
+    tasks = list(TASKS.items())
+    for job_id, task in tasks:
+        if job_id in JOBS and JOBS[job_id].status in {"queued", "running"}:
+            JOBS[job_id].status = "cancelled"
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*(task for _, task in tasks), return_exceptions=True)
+
+
+def get_results(dataset_id: str, limit: int = 1000) -> list[dict]:
+    return read_results(dataset_id, limit)
