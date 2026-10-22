@@ -12,8 +12,18 @@ from app.core.runtime_paths import data_directory
 
 
 def valid_root(path: Path) -> bool:
-    return all((path / "bin/x64-win64" / name).is_file()
-               for name in ("halcon.dll", "halconcpp.dll", "hdevenginecpp.dll"))
+    return runtime_arch(path) is not None
+
+
+def runtime_arch(path: Path) -> str | None:
+    if all((path / "bin/x64-win64" / name).is_file()
+           for name in ("halcon.dll", "halconcpp.dll", "hdevenginecpp.dll")):
+        return "x64-win64"
+    folder = path / "lib/x64-linux"
+    if all(any(p.is_file() for p in folder.glob(name + ".so*"))
+           for name in ("libhalcon", "libhalconcpp", "libhdevenginecpp")):
+        return "x64-linux"
+    return None
 
 
 def apply_saved_setup() -> None:
@@ -42,7 +52,7 @@ def save_setup(root: str, licence: str) -> None:
     runtime = Path(root).expanduser().resolve()
     license_file = Path(licence).expanduser().resolve()
     if not valid_root(runtime):
-        raise ValueError("Choose the HALCON installation folder containing bin/x64-win64 and its runtime DLLs.")
+        raise ValueError("Choose the HALCON installation folder containing its runtime libraries (bin/x64-win64 or lib/x64-linux).")
     if not license_file.is_file():
         raise ValueError("Choose an existing HALCON licence file.")
     target = data_directory() / "halcon-setup.json"
@@ -57,7 +67,56 @@ def save_setup(root: str, licence: str) -> None:
     finally:
         temporary.unlink(missing_ok=True)
     os.environ.update(HALCON_ROOT=str(runtime), HALCONROOT=str(runtime),
-                      HALCON_LICENSE_FILE=str(license_file), HALCONARCH="x64-win64")
+                      HALCON_LICENSE_FILE=str(license_file), HALCONARCH=runtime_arch(runtime))
+
+
+def tkinter_setup(root: str, licence: str, details: str) -> bool:
+    """Bundled cross-platform fallback; no browser, network or backend required."""
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    window = tk.Tk()
+    window.title("BV 4CAM | HALCON setup")
+    window.geometry("700x430")
+    window.minsize(620, 400)
+    window.attributes("-topmost", True)
+    frame = ttk.Frame(window, padding=24)
+    frame.pack(fill="both", expand=True)
+    frame.columnconfigure(0, weight=1)
+    ttk.Label(frame, text="Connect your inspection runtime", font=("Arial", 17, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+    ttk.Label(frame, text="Select your HALCON installation and a valid licence for this workstation.", wraplength=600).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 16))
+    runtime = tk.StringVar(value=root)
+    license_file = tk.StringVar(value=licence)
+
+    def browse(variable, directory=False):
+        selected = (filedialog.askdirectory(parent=window, title="HALCON installation") if directory
+                    else filedialog.askopenfilename(parent=window, title="Select replacement HALCON licence", filetypes=[("HALCON licence", "*.dat *.lic"), ("All files", "*")]))
+        if selected:
+            variable.set(selected)
+
+    for row, label, variable, directory in ((2, "HALCON installation folder", runtime, True), (4, "Licence file (or replacement for expired licence)", license_file, False)):
+        ttk.Label(frame, text=label).grid(row=row, column=0, columnspan=2, sticky="w", pady=(8, 4))
+        ttk.Entry(frame, textvariable=variable).grid(row=row + 1, column=0, sticky="ew", ipady=5)
+        ttk.Button(frame, text="Browse…", command=lambda v=variable, d=directory: browse(v, d)).grid(row=row + 1, column=1, padx=(10, 0))
+    ttk.Label(frame, text=details[:500], wraplength=600, foreground="#b42318").grid(row=6, column=0, columnspan=2, sticky="w", pady=16)
+    accepted = False
+
+    def save():
+        nonlocal accepted
+        try:
+            save_setup(runtime.get(), license_file.get())
+        except (ValueError, OSError) as error:
+            messagebox.showerror("Check HALCON setup", str(error), parent=window)
+            return
+        accepted = True
+        window.destroy()
+
+    buttons = ttk.Frame(frame)
+    buttons.grid(row=7, column=0, columnspan=2, sticky="e")
+    ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="left", padx=8)
+    ttk.Button(buttons, text="Save and retry", command=save).pack(side="left")
+    window.mainloop()
+    return accepted
 
 
 # Built-in Windows Forms avoids introducing Tk or another GUI dependency into
@@ -146,13 +205,18 @@ def request_setup(config, details: str) -> bool:
             licence = str(config.license_path or "")
         except ValueError:
             licence = ""
-        result = subprocess.run(
+        if os.name != "nt":
+            return tkinter_setup(root, licence, details)
+        try:
+            result = subprocess.run(
             [str(powershell), "-NoProfile", "-STA", "-EncodedCommand",
              base64.b64encode(WINDOWS_DIALOG.encode("utf-16le")).decode("ascii")],
             input=json.dumps({"root": root, "licence": licence, "details": details[:280]}),
             capture_output=True, text=True, encoding="utf-8", check=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+            )
+        except (OSError, subprocess.SubprocessError):
+            return tkinter_setup(root, licence, details)
         if not result.stdout.strip():
             return False
         chosen = json.loads(result.stdout.lstrip("\ufeff"))

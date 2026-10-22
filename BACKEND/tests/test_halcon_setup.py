@@ -70,11 +70,30 @@ class HalconSetupTests(unittest.TestCase):
             self.assertTrue(Path(str(ready) + ".setup").exists())
             self.assertIn("#2042", json.loads(kwargs["input"])["details"])
             return SimpleNamespace(stdout="")
-        with patch.object(halcon_setup.subprocess, "run", side_effect=cancel):
+        with patch.object(halcon_setup, "os", SimpleNamespace(name="nt", environ=os.environ)), patch.object(halcon_setup.subprocess, "run", side_effect=cancel):
             self.assertFalse(halcon_setup.request_setup(SimpleNamespace(halcon_root_path=None, license_path=None),
                                                        "HALCON error #2042: Feature has expired"))
         self.assertFalse(Path(str(ready) + ".setup").exists())
         self.assertFalse((self.root / "halcon-setup.json").exists())
+
+    def test_linux_versioned_runtime_and_saved_architecture(self):
+        runtime = self.root / "linux-runtime"
+        folder = runtime / "lib/x64-linux"
+        folder.mkdir(parents=True)
+        for name in ("libhalcon", "libhalconcpp", "libhdevenginecpp"):
+            (folder / (name + ".so.26.05.0")).write_bytes(b"fixture")
+        licence = self.root / "replacement.dat"
+        licence.write_bytes(b"fixture")
+        halcon_setup.save_setup(str(runtime), str(licence))
+        self.assertEqual(os.environ["HALCONARCH"], "x64-linux")
+
+    def test_linux_recovery_uses_dialog_and_cleans_marker(self):
+        ready = self.root / "ready.json"
+        os.environ["LENS_DESKTOP_READY_FILE"] = str(ready)
+        with patch.object(halcon_setup, "os", SimpleNamespace(name="posix", environ=os.environ)), patch.object(halcon_setup, "tkinter_setup", return_value=False) as dialog:
+            self.assertFalse(halcon_setup.request_setup(SimpleNamespace(halcon_root_path=None, license_path=None), "HALCON #2042 expired"))
+        self.assertIn("#2042", dialog.call_args.args[2])
+        self.assertFalse(Path(str(ready) + ".setup").exists())
 
     def test_health_failure_preserves_halcon_expiry_reason(self):
         response = Mock()

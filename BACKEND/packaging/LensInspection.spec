@@ -16,7 +16,7 @@ datas = [
 if (stage / "node" / "LICENSE").is_file():
     datas.append((str(stage / "node" / "LICENSE"), "node"))
 datas += collect_data_files("reportlab")
-hiddenimports = collect_submodules("app") + collect_submodules("uvicorn")
+hiddenimports = collect_submodules("app") + collect_submodules("uvicorn") + ["tkinter", "tkinter.filedialog", "tkinter.messagebox", "tkinter.ttk"]
 
 a = Analysis(
     [str(backend / "portable.py")],
@@ -27,7 +27,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "tkinter", "IPython", "matplotlib", "numpy", "pandas"],
+    excludes=["pytest", "IPython", "matplotlib", "numpy", "pandas"],
     noarchive=False,
     optimize=1,
 )

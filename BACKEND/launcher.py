@@ -386,7 +386,7 @@ def launch_services(config: Settings, no_browser: bool) -> int:
         health = f"http://{url_host(browser_host(config.app_host))}:{config.app_port}/api/v1/health"
         LOG.info("Starting API: %s", health)
         wait_ready(health, processes, config.launcher_startup_timeout_s,
-                   require_halcon=os.name == "nt" and config.halcon_bridge_path is not None,
+                   require_halcon=config.halcon_bridge_path is not None,
                    stopping=control.stopping)
         address = health.replace("/api/v1/health", "/docs")
         if config.frontend_enabled:
@@ -439,9 +439,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not args.check_config and os.environ.get("LENS_MANAGED_CHILD") != "1":
             initialize_data()
-        if os.name == "nt":
-            from halcon_setup import apply_saved_setup
-            apply_saved_setup()
+        from halcon_setup import apply_saved_setup
+        apply_saved_setup()
         from app.core.config import Settings
         settings = Settings()
         if args.backend_only and os.environ.get("LENS_MANAGED_CHILD") == "1":
@@ -468,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
             except (HalconSetupError, ValueError) as error:
                 if not isinstance(error, HalconSetupError) and "HALCON" not in str(error):
                     raise
-                if os.name != "nt" or args.check_config or args.backend_only:
+                if args.check_config or args.backend_only:
                     raise
                 from halcon_setup import request_setup
                 with system_dll_search():
