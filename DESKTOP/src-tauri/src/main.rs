@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod kiosk;
 mod viewport;
 mod workspace;
 
@@ -11,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
         Arc, Mutex,
     },
     thread,
@@ -23,6 +24,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 struct Services {
     child: Mutex<Option<Child>>,
     stopping: AtomicBool,
+    backend_port: AtomicU16,
+    exit_pending: AtomicBool,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +168,7 @@ fn start_services(
     // canvas zoom/pan and viewer preferences survive a desktop restart.
     let frontend_socket = workspace::frontend_socket(&root)?;
     let backend_port = backend_socket.local_addr()?.port();
+    services.backend_port.store(backend_port, Ordering::Release);
     let frontend_port = frontend_socket.local_addr()?.port();
     let expected_url = format!("http://127.0.0.1:{frontend_port}");
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -304,6 +308,23 @@ fn show_error(app: &tauri::AppHandle, error: &str) {
     }
 }
 
+fn request_admin_shutdown(app: tauri::AppHandle) {
+    let services = app.state::<Arc<Services>>().inner().clone();
+    if services.exit_pending.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    thread::spawn(move || {
+        if kiosk::administrator_signed_in(services.backend_port.load(Ordering::Acquire)) {
+            shutdown(app);
+        } else {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.eval("alert('Sign in as an administrator through Switch User before closing the workstation.');");
+            }
+            services.exit_pending.store(false, Ordering::Release);
+        }
+    });
+}
+
 fn allowed_popup(target: &tauri::Url, origin: &str) -> bool {
     target.origin().ascii_serialization() == origin
         || target.as_str().starts_with(&format!("blob:{origin}/"))
@@ -316,7 +337,7 @@ fn desktop_script() -> String {
     } else {
         "windows"
     };
-    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});window.close=()=>{{window.location.href='bv4cam-close://window/'}};")
+    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});window.close=()=>{{window.location.href='bv4cam-close://window/'}};{}", kiosk::SHORTCUT_GUARD)
 }
 
 fn close_request(url: &tauri::Url) -> bool {
@@ -404,14 +425,18 @@ fn open_workspace(app: &tauri::AppHandle, address: &str) -> tauri::Result<()> {
         .title("BV 4CAM · Lens Inspection")
         .inner_size(1536.0, 864.0)
         .min_inner_size(640.0, 360.0)
-        .maximized(true)
+        .fullscreen(true)
+        .decorations(false)
+        .closable(false)
+        .minimizable(false)
+        .maximizable(false)
         .visible(false)
         .zoom_hotkeys_enabled(false)
         .initialization_script(desktop_script())
         .disable_drag_drop_handler()
         .on_navigation(move |target| {
             if close_request(target) {
-                shutdown(close_app.clone());
+                request_admin_shutdown(close_app.clone());
                 return false;
             }
             allowed_popup(target, &origin) && target.as_str() != "about:blank"
@@ -490,7 +515,11 @@ fn main() {
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } if primary => {
                     api.prevent_close();
-                    shutdown(window.app_handle().clone());
+                    // Startup remains cancellable; the running workspace can
+                    // only exit through its explicit, verified admin action.
+                    if window.label() == "startup" {
+                        shutdown(window.app_handle().clone());
+                    }
                 }
                 tauri::WindowEvent::Destroyed if window.label() == "main" => {
                     shutdown(window.app_handle().clone());
@@ -515,7 +544,9 @@ fn main() {
                 .load(Ordering::Acquire)
             {
                 api.prevent_exit();
-                shutdown(app.clone());
+                if app.get_webview_window("main").is_none() {
+                    shutdown(app.clone());
+                }
             }
         }
     });

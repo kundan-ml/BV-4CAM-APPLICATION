@@ -193,10 +193,19 @@ log. Use that path for configuration and provisioning. Do not edit the
 read-only installed resources or assume that a system installation directory
 is writable. Restart the application after changing native runtime settings.
 
-## 6. Provision the first privileged account
+## 6. Initial accounts and optional Superuser provisioning
 
-There are no shared default passwords. Close the application before local
-provisioning. Use the prepared native service and the same absolute writable
+The packaged desktop initializes an entirely empty account store with the
+requested `admin` / `admin123` (Administrator) and `operator` / `operator123`
+(Operator) accounts, without terminal commands. Existing accounts, including
+disabled accounts, prevent factory seeding; no passwords are reset on upgrade.
+These passwords are weak, shared deployment defaults, not appropriate for an
+untrusted workstation. Ordinary UI signup retains its strong-password policy.
+The desktop starts logged out and exits only via the verified admin Exit action.
+See [KIOSK.md](KIOSK.md) for application/OS kiosk boundaries.
+
+Optional Superuser provisioning remains available. Close the application before
+local provisioning. Use the prepared native service and the same absolute writable
 data directory used by the installed application. Passwords are prompted
 interactively; never place them in a command line or workflow.
 

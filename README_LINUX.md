@@ -26,11 +26,13 @@ licence. Never distribute this entire private release folder publicly.
 
 ## First sign-in
 
-Fresh desktop installations open a **Set up your workstation** window. Choose
-the initial administrator username and password, then sign in through **Switch
-User**. The wizard appears only when no accounts exist; it never resets existing
-accounts. Add Operator and Tester accounts from the signed-in admin interface.
-There are no shared default passwords.
+Fresh desktop installations create the explicitly requested factory accounts:
+`admin` / `admin123` (Administrator) and `operator` / `operator123` (Operator).
+Sign in through **Switch User**. Accounts are seeded atomically only when the
+account store is completely empty; existing accounts/passwords are never reset.
+New users created through the UI still require strong passwords. These shared
+factory passwords are weak; use only on a trusted, access-controlled workstation.
+See [KIOSK.md](KIOSK.md) for fullscreen and admin-only exit behavior.
 
 For optional local Superuser provisioning (UI-adjustment access), close the app
 and use an interactive terminal:

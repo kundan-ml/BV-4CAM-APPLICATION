@@ -109,11 +109,14 @@ Superuser-only. These two explicitly requested simple local passwords do not
 relax the signup/password policy for new users. They are weak passwords: use
 only on a trusted, access-controlled deployment.
 
-Without a migrated account database, a clean desktop installation opens a
-**Set up your workstation** window. Create the initial administrator there;
-no terminal commands are required. Choose a strong password and then sign in
-through **Switch User**. Existing accounts are never replaced. An authenticated
-admin can create Operator/Tester accounts through **Switch User → Create User**.
+Without a migrated account database, a clean desktop installation creates
+`admin` / `admin123` (Administrator) and `operator` / `operator123` (Operator).
+No terminal commands are required. Sign in through **Switch User**. Seeding
+occurs only for a completely empty account store; existing accounts and passwords
+are never replaced. Shared factory passwords are weak: restrict access to the
+workstation. New UI-created accounts still require strong passwords. An admin
+can create Operator/Tester accounts through **Switch User → Create User**.
+See [KIOSK.md](KIOSK.md) for fullscreen and admin-only exit behavior.
 Optional Superuser provisioning remains available through the local terminal
 for deployments requiring shared UI-adjustment access (see `README_RELEASE.md`).
 

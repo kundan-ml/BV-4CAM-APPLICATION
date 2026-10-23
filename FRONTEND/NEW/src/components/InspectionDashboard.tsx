@@ -117,7 +117,7 @@ export function InspectionDashboard({
 }: {
   inspectionMode?: boolean;
 }) {
-  const { prefs, patch, canCustomize, loggedIn, authReady } = useUI();
+  const { prefs, patch, canCustomize, canExitApplication, loggedIn, authReady } = useUI();
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [datasetId, setDatasetId] = useState("");
@@ -783,9 +783,10 @@ export function InspectionDashboard({
     : 0;
 
   function closeApplication() {
-    if(!loggedIn)return;
+    if(!canExitApplication){setToast('Sign in as an administrator through Switch User to close the application.');return}
     if (!window.confirm("Close DSM BV 4Cam Inspection System?")) return;
     window.close();
+    if ('__BV4CAM_DESKTOP_PLATFORM__' in window) return;
     window.setTimeout(() => {
       if (!window.closed) setToast("Your browser prevented this tab from closing. You can close it manually.");
     }, 250);
@@ -2300,7 +2301,8 @@ export function InspectionDashboard({
                   <div className="inspectionPrimaryActions">
                   <button
                     className="closeApplication primaryCommand"
-                    disabled={!loggedIn}
+                    disabled={!canExitApplication}
+                    title={canExitApplication?'Close application':'Administrator sign-in required'}
                     onClick={closeApplication}
                   >
                     <Power />

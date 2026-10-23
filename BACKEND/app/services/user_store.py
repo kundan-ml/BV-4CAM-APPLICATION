@@ -160,3 +160,26 @@ def needs_first_account() -> bool:
     initialize_users()
     with _connect() as connection:
         return connection.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
+
+
+def provision_installation_accounts() -> bool:
+    """Desktop factory setup, not an HTTP API or password-policy exception.
+
+    Only an entirely empty store receives the deployment-owner's requested
+    credentials. Never reset, promote, reactivate or backfill existing accounts.
+    Regular signup continues to require a strong password.
+    """
+    initialize_users()
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            return False
+        created_at = datetime.now(timezone.utc).isoformat()
+        connection.executemany(
+            "INSERT INTO users (username,password_hash,role,active,created_at) VALUES (?,?,?,1,?)",
+            [
+                ("admin", _password_hash("admin123"), "Administrator", created_at),
+                ("operator", _password_hash("operator123"), "Operator", created_at),
+            ],
+        )
+    return True

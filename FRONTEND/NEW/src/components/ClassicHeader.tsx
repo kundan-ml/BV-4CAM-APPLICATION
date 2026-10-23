@@ -20,7 +20,7 @@ type ClassicHeaderProps={
 
 export function ClassicHeader({onSwitchUser,onImageFilter,onRegistration,onFocus,onSettings,onBvTest,onDataset,onInfo,onTrendLine,onExit,onUi}:ClassicHeaderProps){
   const[helpError,setHelpError]=useState('');
-  const{loggedIn,canCustomize}=useUI();
+  const{loggedIn,canCustomize,canExitApplication}=useUI();
   const go=(href:string)=>{window.location.href=href};
   return <><div className="pdfMenuStrip sharedClassicHeader" role="navigation" aria-label="Classic UI navigation">
     <button onClick={onSwitchUser}>Switch User</button>
@@ -32,7 +32,7 @@ export function ClassicHeader({onSwitchUser,onImageFilter,onRegistration,onFocus
     <button disabled={!loggedIn} onClick={onInfo}>Info</button>
     <button disabled={!loggedIn} onClick={()=>void openManual().catch(error=>setHelpError(error.message))}>Help</button>
     <button disabled={!loggedIn} aria-label="Open Trend Line" onClick={onTrendLine||(()=>go('/?trendline=1'))}>Trendline</button>
-    <button disabled={!loggedIn} onClick={onExit}>Exit</button>
+    <button disabled={!canExitApplication} title={canExitApplication?'Close application':'Sign in as an administrator to close'} onClick={onExit}>Exit</button>
     <span/>
     <button disabled={!loggedIn} onClick={onDataset}>Dataset</button>
     {canCustomize?<button onClick={onUi}>UI</button>:<ViewerThemeButton/>}

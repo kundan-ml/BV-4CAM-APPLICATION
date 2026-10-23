@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
@@ -12,6 +13,7 @@ from app.core.browser_lifecycle import router as browser_router
 from app.core.browser_lifecycle import tabs
 from app.core.config import settings
 from app.core.workers import WorkLane, run_worker, shutdown_workers
+from app.models.auth import UserSession
 from app.services import statistics_service, storage_service
 from app.services import system_state as state
 from app.services.demo_data import ensure_demo_dataset
@@ -41,7 +43,13 @@ async def maintain_runtime():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_users()
-    restored_session = restore_user_session(state.SESSION)
+    # Kiosk exit requires signing in during this launch, not yesterday's admin
+    # session restored from disk. Browser/server deployments retain restoration.
+    restored_session = (
+        UserSession()
+        if os.environ.get("LENS_DESKTOP_MANAGED") == "1"
+        else restore_user_session(state.SESSION)
+    )
     if restored_session != state.SESSION:
         state.SESSION = restored_session
         state.save_model("session.json", state.SESSION)
