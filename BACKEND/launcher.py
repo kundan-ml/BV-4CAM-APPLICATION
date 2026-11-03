@@ -134,12 +134,15 @@ def check_configuration(config: Settings, *, backend_only: bool = False) -> list
         if config.app_port == config.frontend_port:
             errors.append("APP_PORT and FRONTEND_PORT must be different")
     library = config.halcon_bridge_path
-    requires_halcon = os.name == "nt" and (library is not None or getattr(sys, "frozen", False))
+    requires_halcon = library is not None or getattr(sys, "frozen", False)
+    if library is not None or requires_halcon:
+        from halcon_setup import configuration_errors
+        errors.extend(configuration_errors(config))
     if requires_halcon and config.halcon_root_path is None:
         errors.append("HALCONROOT (or HALCON_ROOT) is not set on this PC. Use the matching HALCON installation environment.")
     if requires_halcon and library is None:
         errors.append("HALCON bridge is missing from data/halcon.")
-    if requires_halcon and config.halcon_root_path is not None:
+    if os.name == "nt" and requires_halcon and config.halcon_root_path is not None:
         runtime = config.halcon_root_path / "bin" / (config.halcon_arch.strip() or "x64-win64")
         for name in ("halcon.dll", "halconcpp.dll", "hdevenginecpp.dll"):
             if not (runtime / name).is_file():

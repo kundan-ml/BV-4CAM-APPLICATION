@@ -4,6 +4,14 @@ The Linux app starts the existing frontend and backend together inside a native
 Tauri desktop window. Node and Python are bundled; they are not required on the
 machine running this build. HALCON is a separate licensed installation.
 
+On startup, missing/invalid HALCON installation or licence paths open the native
+**HALCON setup** popup. Select the runtime folder and authorised licence file,
+then **Save and retry**. HALCON itself checks licence validity; an expired or
+rejected licence returns to the popup for a replacement. Selections are saved
+privately in `data/halcon-setup.json`, without overwriting inspection history.
+Cancel stops startup. Source-development launchers use this same recovery flow;
+only an explicit developer `--ui-only` option allows preview without ready HALCON.
+
 ## Run on this PC
 
 From this release folder:

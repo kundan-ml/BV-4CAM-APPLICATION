@@ -1,5 +1,6 @@
 """Machine-path setup regressions; never load HALCON or read licence contents."""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import halcon_setup
 import launcher
+import configure_halcon
 
 
 class HalconSetupTests(unittest.TestCase):
@@ -132,3 +134,50 @@ class HalconSetupTests(unittest.TestCase):
              patch.object(launcher, "launch_services") as launch:
             self.assertEqual(launcher.main(["--no-browser"]), 1)
         launch.assert_not_called()
+
+    def test_unset_installation_and_licence_paths_are_both_reported(self):
+        errors = halcon_setup.configuration_errors(SimpleNamespace(halcon_root_path=None, license_path=None))
+        self.assertEqual(len(errors), 2)
+        self.assertIn("installation path is not set", errors[0])
+        self.assertIn("licence file path is not set", errors[1])
+
+    def test_invalid_paths_and_directory_instead_of_licence_are_rejected(self):
+        errors = halcon_setup.configuration_errors(SimpleNamespace(halcon_root_path=self.root, license_path=self.root))
+        self.assertEqual(len(errors), 2)
+
+    def test_file_metadata_does_not_guess_licence_expiry(self):
+        runtime = self.installation()
+        licence = self.root / "expired-2020.dat"
+        licence.write_bytes(b"not a real licence")
+        self.assertEqual(halcon_setup.configuration_errors(SimpleNamespace(halcon_root_path=runtime, license_path=licence)), [])
+        self.assertIn("renewed", halcon_setup.setup_message("HALCON error #2042: Feature has expired"))
+
+    def test_source_setup_cancel_is_explicit_without_launching_backend(self):
+        output = io.StringIO()
+        with patch.object(halcon_setup, "request_setup", return_value=False) as dialog, redirect_stdout(output):
+            self.assertEqual(configure_halcon.main([]), 2)
+        self.assertTrue(json.loads(output.getvalue())["cancelled"])
+        self.assertIn("path is not set", dialog.call_args.args[1])
+
+    def test_source_setup_returns_new_paths_after_selection(self):
+        runtime = self.installation()
+        licence = self.root / "renewed.dat"
+        licence.write_bytes(b"fixture")
+        def choose(config, details):
+            halcon_setup.save_setup(str(runtime), str(licence))
+            return True
+        output = io.StringIO()
+        with patch.object(halcon_setup, "request_setup", side_effect=choose), redirect_stdout(output):
+            self.assertEqual(configure_halcon.main([]), 0)
+        values = json.loads(output.getvalue())
+        self.assertEqual(values["halcon_root"], str(runtime))
+        self.assertEqual(values["halcon_license_file"], str(licence))
+
+    def test_existing_file_still_prompts_when_native_health_reports_expiry(self):
+        runtime = self.installation()
+        licence = self.root / "existing.dat"
+        licence.write_bytes(b"fixture")
+        halcon_setup.save_setup(str(runtime), str(licence))
+        with patch.object(halcon_setup, "request_setup", return_value=False) as dialog, redirect_stdout(io.StringIO()):
+            self.assertEqual(configure_halcon.main(["--reason", "HALCON error #2042: Feature has expired"]), 2)
+        self.assertIn("#2042", dialog.call_args.args[1])

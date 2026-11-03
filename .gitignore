@@ -27,6 +27,8 @@
 
 # Generated build/cache/dependencies, never a release source input.
 /build-cache/
+**/.ruff_cache/
+/development.local.json
 /dist/
 **/node_modules/
 **/.next*/

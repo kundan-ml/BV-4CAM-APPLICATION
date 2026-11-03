@@ -1,0 +1,6 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "com.emage.bv4cam.development",
+  "build": { "devUrl": "http://127.0.0.1:3000" },
+  "bundle": { "active": false, "externalBin": [], "resources": [] }
+}

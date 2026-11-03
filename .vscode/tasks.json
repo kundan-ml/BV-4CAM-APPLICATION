@@ -1,0 +1,9 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "BV 4CAM: setup", "type": "process", "command": "python", "args": ["scripts/develop.py", "setup"], "options": { "cwd": "${workspaceFolder}" }, "problemMatcher": [] },
+    { "label": "BV 4CAM: Chrome", "type": "process", "command": "python", "args": ["scripts/develop.py", "browser"], "options": { "cwd": "${workspaceFolder}" }, "problemMatcher": [] },
+    { "label": "BV 4CAM: Chrome + desktop", "type": "process", "command": "python", "args": ["scripts/develop.py", "desktop"], "options": { "cwd": "${workspaceFolder}" }, "problemMatcher": [] },
+    { "label": "BV 4CAM: environment check", "type": "process", "command": "python", "args": ["scripts/develop.py", "check"], "options": { "cwd": "${workspaceFolder}" }, "problemMatcher": [] }
+  ]
+}

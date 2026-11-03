@@ -3,9 +3,6 @@ name: Build unsigned desktop applications
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - 'release/**'
 
 permissions:
   contents: read
@@ -91,4 +88,4 @@ jobs:
             DESKTOP/src-tauri/target/release/bundle/appimage/*.AppImage
 
 # This workflow creates Actions artifacts only. It does not publish a
-# public GitHub Release, push code, provision accounts, or run HALCON inference.
+# public GitHub Release, push code, provision accounts on CI, or run HALCON inference.

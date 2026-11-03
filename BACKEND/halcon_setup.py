@@ -15,6 +15,32 @@ def valid_root(path: Path) -> bool:
     return runtime_arch(path) is not None
 
 
+def configuration_errors(config) -> list[str]:
+    """Path validation only; actual licence validity belongs to HALCON health."""
+    errors = []
+    root = config.halcon_root_path
+    if root is None:
+        errors.append("HALCON installation path is not set. Select the installed HALCON folder.")
+    elif not valid_root(root):
+        errors.append(f"HALCON installation is missing or does not contain the required runtime libraries: {root}")
+    try:
+        licence = config.license_path
+    except ValueError as error:
+        errors.append(str(error))
+    else:
+        if licence is None:
+            errors.append("HALCON licence file path is not set. Select an authorised .dat or .lic file.")
+        elif not licence.is_file():
+            errors.append(f"HALCON licence file is missing: {licence}")
+    return errors
+
+
+def setup_message(details: str) -> str:
+    if "2042" in details or "expired" in details.lower():
+        return "HALCON licence has expired. Select a renewed authorised licence file, then Save and retry.\n" + details
+    return details
+
+
 def runtime_arch(path: Path) -> str | None:
     if all((path / "bin/x64-win64" / name).is_file()
            for name in ("halcon.dll", "halconcpp.dll", "hdevenginecpp.dll")):
@@ -77,8 +103,8 @@ def tkinter_setup(root: str, licence: str, details: str) -> bool:
 
     window = tk.Tk()
     window.title("BV 4CAM | HALCON setup")
-    window.geometry("700x430")
-    window.minsize(620, 400)
+    window.geometry("740x520")
+    window.minsize(700, 500)
     window.attributes("-topmost", True)
     frame = ttk.Frame(window, padding=24)
     frame.pack(fill="both", expand=True)
@@ -195,6 +221,7 @@ $form.Dispose()
 
 def request_setup(config, details: str) -> bool:
     """Cancel is terminal; licence validity is checked by HALCON on fresh retry."""
+    details = setup_message(details)
     powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     marker = Path(os.environ["LENS_DESKTOP_READY_FILE"] + ".setup") if os.environ.get("LENS_DESKTOP_READY_FILE") else None
     if marker:

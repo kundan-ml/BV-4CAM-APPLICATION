@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod development;
 mod kiosk;
 mod viewport;
 mod workspace;
@@ -26,6 +27,7 @@ struct Services {
     stopping: AtomicBool,
     backend_port: AtomicU16,
     exit_pending: AtomicBool,
+    development: AtomicBool,
 }
 
 #[derive(Deserialize)]
@@ -337,7 +339,13 @@ fn desktop_script() -> String {
     } else {
         "windows"
     };
-    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});window.close=()=>{{window.location.href='bv4cam-close://window/'}};{}", kiosk::SHORTCUT_GUARD)
+    let shortcuts = if cfg!(debug_assertions) && std::env::var_os("LENS_DESKTOP_DEV_URL").is_some()
+    {
+        ""
+    } else {
+        kiosk::SHORTCUT_GUARD
+    };
+    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});window.close=()=>{{window.location.href='bv4cam-close://window/'}};{shortcuts}")
 }
 
 fn close_request(url: &tauri::Url) -> bool {
@@ -416,27 +424,39 @@ fn open_popup(
 }
 
 fn open_workspace(app: &tauri::AppHandle, address: &str) -> tauri::Result<()> {
+    let development = app
+        .state::<Arc<Services>>()
+        .development
+        .load(Ordering::Acquire);
     let url: tauri::Url = address.parse().expect("Owned loopback URL");
     let origin = url.origin().ascii_serialization();
     let popup_origin = origin.clone();
     let popup_app = app.clone();
     let close_app = app.clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-        .title("BV 4CAM · Lens Inspection")
+        .title(if development {
+            "BV 4CAM · Development"
+        } else {
+            "BV 4CAM · Lens Inspection"
+        })
         .inner_size(1536.0, 864.0)
         .min_inner_size(640.0, 360.0)
-        .fullscreen(true)
-        .decorations(false)
-        .closable(false)
-        .minimizable(false)
-        .maximizable(false)
+        .fullscreen(!development)
+        .decorations(development)
+        .closable(development)
+        .minimizable(development)
+        .maximizable(development)
         .visible(false)
         .zoom_hotkeys_enabled(false)
         .initialization_script(desktop_script())
         .disable_drag_drop_handler()
         .on_navigation(move |target| {
             if close_request(target) {
-                request_admin_shutdown(close_app.clone());
+                if development {
+                    shutdown(close_app.clone());
+                } else {
+                    request_admin_shutdown(close_app.clone());
+                }
                 return false;
             }
             allowed_popup(target, &origin) && target.as_str() != "about:blank"
@@ -477,6 +497,12 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let worker = services.clone();
+            if let Some((address, backend_port)) = development::configuration().map_err(io_error)? {
+                worker.development.store(true, Ordering::Release);
+                worker.backend_port.store(backend_port, Ordering::Release);
+                open_workspace(&handle, &address)?;
+                return Ok(());
+            }
             thread::spawn(move || {
                 match start_services(&handle, &worker) {
                     Ok(address) => {
@@ -517,7 +543,12 @@ fn main() {
                     api.prevent_close();
                     // Startup remains cancellable; the running workspace can
                     // only exit through its explicit, verified admin action.
-                    if window.label() == "startup" {
+                    if window.label() == "startup"
+                        || window
+                            .state::<Arc<Services>>()
+                            .development
+                            .load(Ordering::Acquire)
+                    {
                         shutdown(window.app_handle().clone());
                     }
                 }
@@ -544,7 +575,12 @@ fn main() {
                 .load(Ordering::Acquire)
             {
                 api.prevent_exit();
-                if app.get_webview_window("main").is_none() {
+                if app.get_webview_window("main").is_none()
+                    || app
+                        .state::<Arc<Services>>()
+                        .development
+                        .load(Ordering::Acquire)
+                {
                     shutdown(app.clone());
                 }
             }
