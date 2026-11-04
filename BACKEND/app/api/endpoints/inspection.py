@@ -112,7 +112,7 @@ async def inspect_one(
             defects=[d for r in rows for d in r.defects],
             created_at=datetime.now(timezone.utc),
         )
-        await run_recording_step(storage_service.maybe_store, m, s, result)
+        await run_recording_step(storage_service.enqueue_store, m, s, result)
         publish_single_inspection(m, result)
     return result
 

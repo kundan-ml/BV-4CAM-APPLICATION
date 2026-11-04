@@ -1,8 +1,8 @@
 """Bounded, purpose-specific workers for the single-process desktop backend.
 
-Native inference and recording never compete for the same executor. Awaiting a
-recording commit is intentional: it preserves live-frame ordering and prevents
-temporary inputs being removed while a worker still owns them.
+Native inference and result commits never compete for the same executor.
+Recording commits accept small durable queue records, not image exports. The
+separate low-priority image writer never occupies this result-commit lane.
 """
 
 from __future__ import annotations

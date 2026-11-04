@@ -24,6 +24,11 @@ To see the same running application in Chrome **and** a native desktop window:
 Run one launcher at a time. Closing the development desktop or pressing Ctrl+C
 stops its owned services; it does not kill unrelated servers. Logs are in
 `data/logs/development-*.log`. Default URL: <http://127.0.0.1:3000>.
+An OS-owned workspace lock rejects a second development/setup session, even on
+different ports. Development uses `.next-development`, separately from normal
+Next and installer output. This prevents missing image routes/chunks caused by
+two compilers overwriting the same build files. After a crash, the OS releases
+the lock automatically; there is no stale PID to delete or unrelated process to kill.
 Use `python scripts/develop.py --help` for different ports, data directories,
 an explicit Node executable, or `--no-browser`.
 
@@ -60,6 +65,38 @@ This workstation also has an ignored, locally extracted header cache under
 Developer desktop preview is windowed and closable, with normal development
 shortcuts. **Release builds ignore developer attachment variables** and retain
 fullscreen/admin-only exit. Browser routes and backend contracts are unchanged.
+
+## Inference and background image storage
+
+HALCON keeps its dedicated, ordered inference worker. Each completed lens commits
+its result and a small queue record before publishing live output. Copying raw
+frames, drawing overlays on all four illuminations, PNG encoding and sidecars run
+on a separate `bv4cam-image-writer` thread with lower OS scheduling priority
+(best effort on Windows/Linux). No decoded image arrays accumulate in the queue.
+Overlay PNGs use fast, lossless compression; raw image bytes are unchanged.
+
+The existing Image Filter / Storage controls still select the destination,
+positions, classes and quotas. Pending frames reserve quotas immediately, so a
+slow disk cannot overfill a quota. Each request freezes its destination, metadata
+and inspection result. **Stop storage** stops accepting new frames; accepted
+requests finish in the background. An inspection job can complete while image
+saving is still catching up. Saved counters reflect completed exports, and
+System Messages reports queue completion and failures.
+
+Queue records live in `recording_queue.sqlite3` inside the configured backend
+storage directory. Normal shutdown drains the writer; interrupted or failed
+requests are retained and retried on backend restart. Keep their source images
+available until saving finishes. Clearing history is blocked while recordings
+still own those sources. Correct disk/path/source errors shown in System Messages
+before restarting to retry failed requests.
+
+The disk-backed queue accepts at most 2,048 outstanding lens sets, including
+failed requests. If storage cannot keep up indefinitely, a full queue explicitly
+fails the inspection job instead of silently losing selected frames or growing
+memory without limit. Inference no longer waits for image export, but the two
+workers still share physical CPU, memory and disk bandwidth; identical native
+inference timings cannot be guaranteed on a saturated machine. A separate fast
+storage drive is useful for sustained recording.
 
 ## Accounts and HALCON
 
@@ -120,7 +157,7 @@ and for production fullscreen behavior see [KIOSK.md](KIOSK.md).
 
 ## Verified in this folder — 2 November 2026
 
-- Backend: 213 tests ran, 2 expected skips; all remaining tests passed.
+- Backend: 214 tests ran, 2 expected skips; all remaining tests passed.
 - Native debug shell: 10 tests passed; desktop window opened under an isolated
   display and a normal window-close request stopped its owned development services.
 - Frontend page, API proxy, both default account logins and live inspection
@@ -133,3 +170,15 @@ and for production fullscreen behavior see [KIOSK.md](KIOSK.md).
   (3 high, 1 critical). Versions were not force-upgraded during this workspace
   move. Review `npm audit` and test a separate dependency security update before
   exposing the application beyond a trusted local workstation.
+
+### Image rendering recovery — 3 November 2026
+
+The backend returned valid inspection images while the development frontend's
+compiled `/api/image` route was missing and returned an HTML 404 page. The route
+was recompiled without rerunning inference or modifying completed results.
+All four illumination channels now serve full PNG and thumbnail WebP images.
+A read-only Chrome check confirmed `canvas-ready`, visible painted pixels,
+71 successful image responses, no failed image requests and no JavaScript errors.
+The preview/image-proxy regression checks pass. The separate development output
+and workspace session lock prevent managed sessions overwriting the same build
+files; those prevention changes take effect on the next launcher start.

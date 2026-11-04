@@ -22,7 +22,7 @@ from app.services.frame_inspection import (
     run_recording_step,
 )
 from app.services.halcon_adapter import inspect_sample
-from app.services.storage_service import maybe_store
+from app.services.storage_service import enqueue_store
 from app.services.system_state import add_log
 
 JOBS: dict[str, JobState] = {}
@@ -279,8 +279,8 @@ async def run_job(
             if job.status == "cancelled":
                 break
             # One lens transaction: all four illuminations -> HALCON ->
-            # persist/store -> publish. Other batch/manual/camera callers wait
-            # until this frame is committed, not merely until HALCON returns.
+            # commit result/enqueue export -> publish. Image pixels are saved
+            # independently; frame/result ordering stays atomic for all clients.
             async with frame_transaction():
                 if job.status == "cancelled":
                     break
@@ -339,10 +339,10 @@ async def run_job(
                     # optimization. Keep its JSON result and statistics, and
                     # retain the source files for diagnosis.
                     await run_recording_step(
-                        maybe_store, manifest, sample, result, skip_images=True
+                        enqueue_store, manifest, sample, result, skip_images=True
                     )
                 else:
-                    await run_recording_step(maybe_store, manifest, sample, result)
+                    await run_recording_step(enqueue_store, manifest, sample, result)
                 timings["storage_statistics"] += (time.perf_counter() - started) * 1000
                 if status == "OK":
                     ok += 1

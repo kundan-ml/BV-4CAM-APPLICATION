@@ -38,10 +38,10 @@ class BatchInspectionErrorTests(unittest.IsolatedAsyncioTestCase):
         self.patches.enter_context(patch.object(self.jobs, "inspect_sample", self.adapter.inspect_sample))
         self.patches.enter_context(patch.object(self.storage.statistics_service, "record"))
         self.record = self.storage.statistics_service.record
-        # Exercise the real maybe_store/statistics path without saving images
+        # Exercise the real enqueue_store/statistics path without saving images
         # for healthy fixtures. Failed inputs must skip this function entirely.
-        self.optimize = self.patches.enter_context(patch.object(self.storage, "_maybe_store", return_value=[]))
-        self.patches.enter_context(patch.object(self.jobs, "maybe_store", self.storage.maybe_store))
+        self.optimize = self.patches.enter_context(patch.object(self.storage, "_enqueue_images", return_value=[]))
+        self.patches.enter_context(patch.object(self.jobs, "enqueue_store", self.storage.enqueue_store))
         self.queue = asyncio.Queue()
         self.jobs.LIVE_SUBSCRIBERS.add(self.queue)
         self.samples = []

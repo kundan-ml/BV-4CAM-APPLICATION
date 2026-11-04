@@ -26,6 +26,62 @@ DESKTOP = ROOT / "DESKTOP"
 CACHE = ROOT / "build-cache/development"
 
 
+class WorkspaceSession:
+    """An OS-owned lock prevents two compilers corrupting one Next workspace.
+
+    The OS releases the lock after a crash; the persistent file is not a PID
+    or stale marker, and no existing process needs to be killed or guessed.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.stream = None
+
+    def acquire(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        stream = self.path.open("a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                stream.seek(0, os.SEEK_END)
+                if stream.tell() == 0:
+                    stream.write(b"\0")
+                    stream.flush()
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            stream.close()
+            raise RuntimeError(
+                "This workspace already has a running development/setup session. "
+                "Use its existing Chrome/desktop window, or stop it with Ctrl+C "
+                "before starting another. Different ports do not isolate its build files. "
+                "No existing service was stopped."
+            ) from error
+        self.stream = stream
+
+    def close(self) -> None:
+        stream, self.stream = self.stream, None
+        if stream is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        finally:
+            stream.close()
+
+
 def python_executable() -> Path:
     return CACHE / ("venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python")
 
@@ -177,7 +233,7 @@ def development_environment(
         LENS_UI_CONFIG_FILE=str(directory / "ui-preferences.json"),
         LENS_BROWSER_LIFECYCLE="0",
         NEXT_TELEMETRY_DISABLED="1",
-        NEXT_DIST_DIR=".next",
+        NEXT_DIST_DIR=".next-development",
         TMPDIR=str(temporary),
         TEMP=str(temporary),
         TMP=str(temporary),
@@ -374,11 +430,15 @@ def main() -> int:
     args = parser.parse_args()
     processes: list[subprocess.Popen] = []
     logs = []
+    session = None
     try:
         if args.backend_port == args.frontend_port or not all(
             1 <= port <= 65535 for port in (args.backend_port, args.frontend_port)
         ):
             raise ValueError("Choose two different ports between 1 and 65535.")
+        if args.mode != "check":
+            session = WorkspaceSession(CACHE / "session.lock")
+            session.acquire()
         directory = args.data_dir.expanduser().resolve()
         node = choose_node(args.node)
         npm = npm_command(node)
@@ -576,6 +636,8 @@ def main() -> int:
             stop_owned(process)
         for output in logs:
             output.close()
+        if session:
+            session.close()
 
 
 if __name__ == "__main__":

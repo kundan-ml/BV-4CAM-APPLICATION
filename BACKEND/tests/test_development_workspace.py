@@ -44,6 +44,7 @@ class DevelopmentWorkspaceTests(unittest.TestCase):
             self.assertEqual(env["HALCONROOT"], str(directory / "runtime"))
             self.assertEqual(Path(env["TMPDIR"]), directory / "tmp")
             self.assertEqual(Path(env["LENS_UI_CONFIG_FILE"]), directory / "ui-preferences.json")
+            self.assertEqual(env["NEXT_DIST_DIR"], ".next-development")
 
     def test_busy_port_is_reported_without_stopping_any_service(self):
         with socket.socket() as listener:
@@ -58,6 +59,21 @@ class DevelopmentWorkspaceTests(unittest.TestCase):
         child.returncode = 7
         with self.assertRaisesRegex(RuntimeError, "Service exited"):
             develop.wait_ready("http://127.0.0.1:1", child, timeout=1)
+
+    def test_only_one_development_session_can_own_a_workspace(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "session.lock"
+            first, second = develop.WorkspaceSession(path), develop.WorkspaceSession(path)
+            try:
+                first.acquire()
+                with self.assertRaisesRegex(RuntimeError, "already has a running"):
+                    second.acquire()
+            finally:
+                first.close()
+            second.acquire()
+            second.close()
+            second.close()
+            self.assertTrue(path.is_file(), "A stale file must not prevent a new OS lock")
 
     def test_expired_runtime_is_stopped_before_prompt_and_fresh_retry(self):
         first, second = Mock(), Mock()

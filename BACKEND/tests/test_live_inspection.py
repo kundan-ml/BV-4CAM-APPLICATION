@@ -127,7 +127,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
             first.receive_json()
             with client.websocket_connect("/api/v1/ws/inspection") as second:
                 second.receive_json()
-                with patch("app.api.endpoints.inspection.inspect_sample",self.channel_results),patch.object(routes.storage_service,"maybe_store"):
+                with patch("app.api.endpoints.inspection.inspect_sample",self.channel_results),patch.object(routes.storage_service,"enqueue_store"):
                     completed=client.post(f"/api/v1/inspect/{self.manifest.id}/sample/sample-1",json={})
                 self.assertEqual(completed.status_code,200)
                 response=completed.json()
@@ -145,7 +145,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
         job=self.jobs.new_job(self.manifest.id,3)
         legacy=asyncio.Queue(maxsize=200); self.jobs.SUBSCRIBERS[job.id].add(legacy)
         try:
-            with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"maybe_store"):
+            with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"enqueue_store"):
                 await self.jobs.run_job(job.id,None,None,0)
             left=[first.get_nowait() for _ in range(first.qsize())]
             right=[second.get_nowait() for _ in range(second.qsize())]
@@ -168,7 +168,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
         entered=threading.Event(); release=threading.Event()
         def blocked_store(*args:object)->None:
             entered.set(); release.wait(timeout=3)
-        with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"maybe_store",blocked_store):
+        with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"enqueue_store",blocked_store):
             task=asyncio.create_task(self.jobs.run_job(job.id,None,None,0))
             try:
                 for _ in range(1000):
@@ -187,7 +187,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rerun_clears_old_results_before_queued_announcement(self)->None:
         old=self.jobs.new_job(self.manifest.id,3)
-        with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"maybe_store"):
+        with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"enqueue_store"):
             await self.jobs.run_job(old.id,None,None,0)
         self.assertEqual(len(self.jobs.get_results(self.manifest.id)),3)
         newer=self.jobs.new_job(self.manifest.id,3)
@@ -252,7 +252,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
         try:
             many=self.make_manifest("overflow-dataset",count=110)
             job=self.jobs.new_job(many.id,110)
-            with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"maybe_store"):
+            with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"enqueue_store"):
                 await self.jobs.run_job(job.id,None,None,0)
             socket.release.set()
             for _ in range(1000):
@@ -278,7 +278,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
         def blocked_inspect(sample:SampleRecord,channels:list[str]|None)->list[ChannelInspection]:
             entered.set(); release.wait(timeout=3)
             return self.channel_results(sample,channels)
-        with patch.object(self.jobs,"inspect_sample",blocked_inspect),patch.object(self.jobs,"maybe_store"):
+        with patch.object(self.jobs,"inspect_sample",blocked_inspect),patch.object(self.jobs,"enqueue_store"):
             initial=await routes.inspect_run(self.manifest.id,RunInspectionRequest())
             initial_task=self.jobs.TASKS[initial.id]
             try:
@@ -324,7 +324,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
             with patch("app.api.endpoints.inspection.start_job"):
                 job=client.post(f"/api/v1/inspect/{self.manifest.id}/run",json={}).json()
             self.assertEqual(first.receive_json()["type"],"started")
-            with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"maybe_store"):
+            with patch.object(self.jobs,"inspect_sample",self.channel_results),patch.object(self.jobs,"enqueue_store"):
                 client.portal.call(self.jobs.run_job,job["id"],None,None,0)
             observed=[first.receive_json() for _ in range(7)]
             self.assertEqual(observed[-1]["type"],"completed")

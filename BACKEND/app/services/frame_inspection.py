@@ -1,8 +1,8 @@
 """Serialize a whole four-illumination frame, including its result commit.
 
 Folder jobs and individual API requests share this boundary. HALCON's native
-mutex protects execution; this lock also protects the save/storage/live-result
-steps that must finish before the next frame starts on this backend worker.
+mutex protects execution; this lock also protects result/queue acceptance and
+live publication. Slow image exports are deliberately outside this boundary.
 """
 
 from __future__ import annotations

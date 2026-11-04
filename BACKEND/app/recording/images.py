@@ -137,5 +137,7 @@ def _save_annotated(src: Path, dst: Path, defects: list[DefectPrediction]):
                 font=font,
                 fill="#ffb454",
             )
-        image.save(dst, "PNG")
+        # Lossless fast encoding: much less CPU than PNG's default level 6.
+        # Raw frames remain byte-identical; only overlay file size changes.
+        image.save(dst, "PNG", compress_level=1)
     return dst

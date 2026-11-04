@@ -14,7 +14,9 @@ from app.api.dependencies import _manifest, _require, _sample
 from app.core.config import settings
 from app.models.history import RingBufferArchiveRequest, SnapshotRequest
 from app.services import system_state as state
+from app.services.frame_inspection import frame_transaction
 from app.services.jobs import JOBS, TASKS, history_cleared
+from app.services.storage_service import pending_recordings
 
 router = APIRouter()
 
@@ -59,6 +61,13 @@ def archive_ring_buffer(req: RingBufferArchiveRequest):
 async def clear_history():
     """Clear uploaded datasets and their inspection results, preserving users and settings."""
     _require("Administrator")
+    # A manual inspection may be accepting a recording without a batch task.
+    # No new admission can race deletion after the queue ownership check.
+    async with frame_transaction():
+        return _clear_history()
+
+
+def _clear_history():
     active_jobs = [
         job.id for job in JOBS.values() if job.status in {"queued", "running"}
     ]
@@ -70,6 +79,13 @@ async def clear_history():
         raise HTTPException(
             409,
             "Please wait for the current inspection frame to finish before clearing history",
+        )
+    if pending_recordings():
+        raise HTTPException(
+            409,
+            "Image storage still owns queued frames. Wait for the background writer "
+            "to finish, or correct the storage error shown in System Messages, "
+            "before clearing history.",
         )
     folders = ("catalogs", "results", "uploads", "previews")
     removed = {}

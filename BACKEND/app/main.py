@@ -59,6 +59,7 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             print("Demo dataset creation failed", exc)
     add_log("info", "Backend v3 started")
+    await asyncio.to_thread(storage_service.start_recording_worker)
     maintenance = asyncio.create_task(maintain_runtime())
     try:
         yield
@@ -68,6 +69,7 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await maintenance
         await stop_jobs()
+        await asyncio.to_thread(storage_service.shutdown_recording)
         await asyncio.to_thread(shutdown_workers)
 
 

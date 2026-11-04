@@ -33,10 +33,11 @@
     "**/*.tsx",
     ".next-build/types/**/*.ts",
     ".next-portable/types/**/*.ts",
+    ".next-release-qa/types/**/*.ts",
     ".next-trend-qa/types/**/*.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
-    ".next-release-qa/types/**/*.ts"
+    ".next-development/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

@@ -15,16 +15,232 @@ from app.core.config import settings
 from app.models.datasets import DatasetManifest, SampleRecord
 from app.models.inspection import SampleInspection
 from app.models.storage import ImageFilterSettings
+from app.persistence.files import replace_bytes
+from app.recording.export import RecordingRequest
 from app.recording.filters import _matches, _selected_defect_keys
 from app.recording.images import _save_annotated
 from app.recording.images import _save_image as _save_image
 from app.recording.journal import _flush_pending
+from app.recording.queue import RecordingQueue
 from app.services import statistics_service
 from app.services import system_state as state
 from app.services.storage_schedule import current_slot
 from app.services.tray_layout import get_tray_layout
 
 _lock = threading.RLock()
+_recording_queue: RecordingQueue | None = None
+
+
+def _run_key() -> str:
+    r = state.STORAGE_RUNTIME
+    try:
+        capture = (
+            (settings.storage_path / "recording_capture.txt")
+            .read_text(encoding="ascii")
+            .strip()
+        )
+    except FileNotFoundError:
+        capture = "legacy"
+    return f"{capture}:{r.started_at}:{r.event_count}:{r.interval_index}:{r.window_key}"
+
+
+def _baseline_counts() -> dict:
+    r = state.STORAGE_RUNTIME
+    return {
+        "lenses": r.window_saved_lenses,
+        "total_lenses": r.saved_lenses,
+        "images": r.saved_images,
+        "positions": dict(r.position_counts),
+        "errors": dict(r.error_counts),
+        "last_saved_at": r.last_saved_at.isoformat() if r.last_saved_at else None,
+    }
+
+
+def _refresh_recording_counts(run_key: str) -> None:
+    with _lock:
+        current_key = _run_key()
+        if (
+            _recording_queue is None
+            or run_key.split(":", 1)[0] != current_key.split(":", 1)[0]
+        ):
+            return  # Older runs must not overwrite the current run's counters.
+        saved, reserved = _recording_queue.counts(current_key, _baseline_counts())
+        r = state.STORAGE_RUNTIME
+        before = r.model_dump_json()
+        r.saved_lenses = saved["total_lenses"]
+        r.window_saved_lenses = saved["lenses"]
+        r.saved_images = saved["images"]
+        r.position_counts = saved["positions"]
+        r.error_counts = saved["errors"]
+        r.last_saved_at = (
+            datetime.fromisoformat(saved["last_saved_at"])
+            if saved["last_saved_at"]
+            else r.last_saved_at
+        )
+        if r.active and _quota_reached(reserved):
+            _finish_capture()
+        if r.count_complete and saved["lenses"] == reserved["lenses"]:
+            r.reason = "count reached"
+        if before != r.model_dump_json():
+            state.save_model("storage_runtime.json", r)
+        if saved["total_lenses"] and _recording_queue.pending() == 0:
+            state.add_log(
+                "info", f"Image storage queue drained: {saved['lenses']} lenses saved"
+            )
+
+
+def start_recording_worker() -> RecordingQueue:
+    """Recover accepted disk-backed requests before starting new inspection."""
+    global _recording_queue
+    with _lock:
+        if _recording_queue is None:
+            queue = RecordingQueue(
+                settings.storage_path / "recording_queue.sqlite3",
+                _refresh_recording_counts,
+                lambda message: state.add_log("error", message),
+            )
+            _recording_queue = queue
+            _refresh_recording_counts(_run_key())
+            pending = queue.pending()
+            if pending:
+                state.add_log(
+                    "info", f"Recovering {pending} queued image-storage requests"
+                )
+            queue.start()
+        return _recording_queue
+
+
+def pending_recordings() -> int:
+    with _lock:
+        if (
+            _recording_queue is None
+            and not (settings.storage_path / "recording_queue.sqlite3").exists()
+        ):
+            return 0
+        return start_recording_worker().pending()
+
+
+def shutdown_recording() -> None:
+    """Call after producers stop, without holding state/queue locks."""
+    global _recording_queue
+    queue = _recording_queue
+    if queue is not None:
+        queue.close()
+        _recording_queue = None
+
+
+def _record_statistics(manifest: DatasetManifest, result: SampleInspection) -> None:
+    if manifest.source_type != "setup-upload":
+        try:
+            statistics_service.record(result)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            _warn(f"Optional inspection statistics could not be saved: {error}")
+
+
+def enqueue_store(
+    manifest: DatasetManifest,
+    sample: SampleRecord,
+    result: SampleInspection,
+    *,
+    skip_images: bool = False,
+) -> None:
+    """Commit metadata only; image decoding/export runs on its own thread.
+
+    Admission freezes filters, target, quota reservation and user metadata.
+    Stopping capture/changing filters cannot retarget/drop accepted frames.
+    A full queue is an explicit failure, never a silent dropped recording.
+    """
+    _record_statistics(manifest, result)
+    if skip_images:
+        return
+    _enqueue_images(manifest, sample, result)
+
+
+def _enqueue_images(
+    manifest: DatasetManifest, sample: SampleRecord, result: SampleInspection
+) -> None:
+    with _lock:
+        _tick_locked(datetime.now())
+        r, f = state.STORAGE_RUNTIME, state.IMAGE_FILTERS
+        if not r.active or not _matches(sample, result):
+            return
+        queue = start_recording_worker()
+        baseline = _baseline_counts()
+        _, reserved = queue.counts(_run_key(), baseline)
+        if _quota_reached(reserved):
+            _finish_capture()
+            state.save_model("storage_runtime.json", r)
+            return
+        keys = _selected_defect_keys(result)
+        if (
+            f.storage_mode == "per-position"
+            and reserved["positions"].get(str(sample.position), 0) >= f.image_count
+        ):
+            return
+        if f.storage_mode == "per-error" and not any(
+            reserved["errors"].get(key, 0) < f.image_count
+            for key in keys & set(f.error_classes)
+        ):
+            return
+        stamp = (r.started_at or datetime.now(timezone.utc)).strftime(
+            "%Y%m%d_%H%M%S_%f"
+        )
+        root = (
+            _target_root(create=False)
+            / datetime.now().strftime("%Y-%m-%d")
+            / f"event_{r.event_count:04d}_{stamp}_interval_{r.interval_index:04d}"
+        )
+        request = RecordingRequest(
+            run_key=_run_key(),
+            root=str(root),
+            dataset=manifest.name,
+            sample=sample,
+            result=result,
+            defect_keys=sorted(keys),
+            metadata={
+                "storage_information": f.storage_information,
+                "saved_at": datetime.now(timezone.utc).isoformat(),
+                "installation": state.SYSTEM_SETTINGS.installation_name,
+                "station": state.SYSTEM_SETTINGS.station_name,
+                "user": state.SESSION.username,
+            },
+        )
+        queue.enqueue(request, baseline)
+        reserved["lenses"] += 1
+        position = str(sample.position)
+        reserved["positions"][position] = reserved["positions"].get(position, 0) + 1
+        for key in keys:
+            reserved["errors"][key] = reserved["errors"].get(key, 0) + 1
+        if _quota_reached(reserved):
+            _finish_capture()
+            state.save_model("storage_runtime.json", r)
+        if reserved["lenses"] == 1:
+            state.add_log(
+                "info",
+                "Image storage is queued on a separate background writer; inference does not wait for image export",
+            )
+
+
+def _quota_reached(counts: dict) -> bool:
+    f = state.IMAGE_FILTERS
+    if f.storage_mode == "total":
+        return counts["lenses"] >= f.image_count
+    if f.storage_mode == "per-position":
+        return bool(f.positions) and all(
+            counts["positions"].get(str(p), 0) >= f.image_count for p in f.positions
+        )
+    return bool(f.error_classes) and all(
+        counts["errors"].get(key, 0) >= f.image_count for key in f.error_classes
+    )
+
+
+def _finish_capture() -> None:
+    r = state.STORAGE_RUNTIME
+    r.active = False
+    r.count_complete = True
+    r.reason = "count queued; finishing image storage"
+    if not state.IMAGE_FILTERS.recurring.enabled:
+        _clear_information()
 
 
 def save_filters(filters: ImageFilterSettings) -> ImageFilterSettings:
@@ -60,7 +276,7 @@ def validate_start():
         raise ValueError("Select at least one defect class for per-error storage")
 
 
-def _target_root() -> Path:
+def _target_root(*, create: bool = True) -> Path:
     raw = Path(state.IMAGE_FILTERS.storage_path).expanduser()
     if not raw.is_absolute():
         prefix = Path(settings.storage_root)
@@ -73,7 +289,8 @@ def _target_root() -> Path:
             else raw
         )
         raw = settings.storage_path / relative
-    raw.mkdir(parents=True, exist_ok=True)
+    if create:
+        raw.mkdir(parents=True, exist_ok=True)
     return raw
 
 
@@ -87,6 +304,12 @@ def start(reason: str = "manual"):
         validate_start()
         _flush_pending()
         _target_root()
+        # A new arm/start is distinct even when a recurring slot has the same
+        # timestamp. Persist the namespace so pending work survives a restart.
+        replace_bytes(
+            settings.storage_path / "recording_capture.txt",
+            uuid.uuid4().hex.encode("ascii"),
+        )
         r = state.STORAGE_RUNTIME
         r.active = True
         r.started_at = datetime.now(timezone.utc)
@@ -354,11 +577,7 @@ def maybe_store(
     *,
     skip_images: bool = False,
 ):
-    if manifest.source_type != "setup-upload":
-        try:
-            statistics_service.record(result)
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            _warn(f"Optional inspection statistics could not be saved: {error}")
+    _record_statistics(manifest, result)
     # Failed inference/input rows still count in inspection statistics. They
     # must not reopen unreadable images or consume an optimization quota.
     if skip_images:

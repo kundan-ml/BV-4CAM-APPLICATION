@@ -77,6 +77,8 @@ class DesktopSessionTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(main, "maintain_runtime", new_callable=AsyncMock), \
                  patch.object(main.tabs, "close", new_callable=AsyncMock), \
                  patch.object(main, "stop_jobs", new_callable=AsyncMock), \
+                 patch.object(main.storage_service, "start_recording_worker"), \
+                 patch.object(main.storage_service, "shutdown_recording"), \
                  patch.object(main, "shutdown_workers"):
                 async with main.lifespan(main.app):
                     self.assertEqual(main.state.SESSION.logged_in, managed != "1")
