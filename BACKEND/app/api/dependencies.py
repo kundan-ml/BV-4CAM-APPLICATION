@@ -16,6 +16,8 @@ def _manifest(id):
         return load_manifest(id)
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def _sample(ds, sid):
@@ -36,7 +38,8 @@ def _normalize_scan_root(root: Path) -> Path:
 def _require(role: str):
     if not state.can(role):
         raise HTTPException(
-            403, f"{role} permission required; current role is {state.SESSION.role}"
+            403,
+            f"{role} permission required; current role is {state.current_session().role}",
         )
 
 

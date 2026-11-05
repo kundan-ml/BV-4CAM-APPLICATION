@@ -28,8 +28,16 @@ fn administrator_response(response: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
-pub fn administrator_signed_in(port: u16) -> bool {
+pub fn administrator_signed_in(port: u16, ticket: &str) -> bool {
     if port == 0 {
+        return false;
+    }
+    if ticket.len() < 32
+        || ticket.len() > 256
+        || !ticket
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
         return false;
     }
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
@@ -38,7 +46,7 @@ pub fn administrator_signed_in(port: u16) -> bool {
     };
     if stream.set_read_timeout(Some(Duration::from_secs(2))).is_err()
         || stream.set_write_timeout(Some(Duration::from_secs(2))).is_err()
-        || stream.write_all(format!("GET /api/v1/auth/current HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).is_err()
+        || stream.write_all(format!("POST /api/v1/auth/desktop-exit/validate HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {ticket}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).is_err()
     {
         return false;
     }
@@ -85,7 +93,7 @@ mod tests {
         ] {
             assert!(!administrator_response(response.as_bytes()));
         }
-        assert!(!administrator_signed_in(0));
+        assert!(!administrator_signed_in(0, ""));
     }
 
     #[test]
@@ -104,12 +112,16 @@ mod tests {
                 request.push(byte[0]);
                 assert!(request.len() < 1024);
             }
-            assert!(
-                String::from_utf8_lossy(&request).starts_with("GET /api/v1/auth/current HTTP/1.0")
-            );
+            assert!(String::from_utf8_lossy(&request)
+                .starts_with("POST /api/v1/auth/desktop-exit/validate HTTP/1.0"));
+            assert!(String::from_utf8_lossy(&request)
+                .contains("Authorization: Bearer audit_ticket_012345678901234567890123456789"));
             stream.write_all(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n{\"logged_in\":true,\"role\":\"Administrator\"}").unwrap();
         });
-        assert!(administrator_signed_in(port));
+        assert!(administrator_signed_in(
+            port,
+            "audit_ticket_012345678901234567890123456789"
+        ));
         worker.join().unwrap();
     }
 }

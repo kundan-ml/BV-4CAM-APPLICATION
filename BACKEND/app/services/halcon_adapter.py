@@ -7,10 +7,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.core.engine_workers import EngineLane, engine_workers
 from app.engines.classification import ClassificationEngine
 from app.engines.combined import CombinedEngine
 from app.engines.halcon import HalconEngine
-from app.engines.native_halcon import NativeDsmHalconBridge, UnavailableHalconBridge
+from app.engines.halcon_process import HalconWorkerBridge
+from app.engines.native_halcon import NativeDsmHalconBridge as NativeDsmHalconBridge
+from app.engines.native_halcon import UnavailableHalconBridge
 from app.engines.registry import engines
 from app.engines.selection import selected_ml_engine
 from app.engines.yolov8 import YoloV8Engine
@@ -19,7 +22,7 @@ from app.models.inspection import ChannelInspection, DefectPrediction
 from app.services import system_state as state
 
 
-def build_bridge() -> NativeDsmHalconBridge | UnavailableHalconBridge:
+def build_bridge() -> HalconWorkerBridge | UnavailableHalconBridge:
     library = settings.halcon_bridge_path
     if library is None:
         return UnavailableHalconBridge(
@@ -27,7 +30,7 @@ def build_bridge() -> NativeDsmHalconBridge | UnavailableHalconBridge:
             "BUILD_DSM_HALCON=ON and set HALCON_BRIDGE_LIB to liblens_halcon_dsm_bridge.so."
         )
     try:
-        return NativeDsmHalconBridge(str(library))
+        return HalconWorkerBridge(str(library))
     except Exception as exc:
         return UnavailableHalconBridge(f"Unable to load the DSM HALCON bridge: {exc}")
 
@@ -37,6 +40,12 @@ engines.register("halcon", lambda: HalconEngine(lambda: BRIDGE))
 engines.register("yolov8", YoloV8Engine)
 engines.register("classification", ClassificationEngine)
 engines.register("both", CombinedEngine)
+
+
+def close_native_bridge() -> None:
+    close = getattr(BRIDGE, "close", None)
+    if close is not None:
+        close()
 
 
 CHANNELS = ("h", "d", "n", "p")
@@ -73,7 +82,14 @@ def inspect_frame_paths(
             state.SYSTEM_SETTINGS.inspection_model_type
         ]
     )
-    raw = engines.get(selected).inspect_lens(paths)
+    if selected == "both":
+        # CombinedEngine coordinates the two dedicated engine lanes itself.
+        raw = engines.get(selected).inspect_lens(paths)
+    else:
+        lane = EngineLane.RULE_BASED if selected == "halcon" else EngineLane.ML
+        raw = engine_workers.run(
+            lane, lambda: engines.get(selected).inspect_lens(paths)
+        ).value
     if not isinstance(raw, dict):
         raise ValueError("Inspection engine returned an invalid frame result")
     if raw.get("error"):

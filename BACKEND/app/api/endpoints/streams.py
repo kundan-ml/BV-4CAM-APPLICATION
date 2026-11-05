@@ -6,7 +6,8 @@ import asyncio
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.services.jobs import JOBS, LIVE_SUBSCRIBERS, SUBSCRIBERS, live_snapshot
+from app.core.data_operations import run_data_io
+from app.services.jobs import LIVE_SUBSCRIBERS, SUBSCRIBERS, get_job, live_snapshot
 
 router = APIRouter()
 
@@ -14,17 +15,16 @@ router = APIRouter()
 @router.websocket("/ws/jobs/{job_id}")
 async def job_socket(ws: WebSocket, job_id: str):
     await ws.accept()
-    if job_id not in JOBS:
+    record = await run_data_io(get_job, job_id)
+    if record is None:
         await ws.send_json({"type": "failed", "error": "Unknown job"})
         await ws.close(code=1008)
         return
     q: asyncio.Queue = asyncio.Queue(maxsize=200)
     SUBSCRIBERS[job_id].add(q)
     try:
-        await ws.send_json(
-            {"type": "snapshot", "job": JOBS[job_id].model_dump(mode="json")}
-        )
-        if JOBS[job_id].status in {"completed", "failed", "cancelled"}:
+        await ws.send_json({"type": "snapshot", "job": record.model_dump(mode="json")})
+        if record.status in {"completed", "failed", "cancelled"}:
             return
         while True:
             payload = await q.get()
@@ -35,6 +35,8 @@ async def job_socket(ws: WebSocket, job_id: str):
         pass
     finally:
         SUBSCRIBERS[job_id].discard(q)
+        if not SUBSCRIBERS[job_id]:
+            SUBSCRIBERS.pop(job_id, None)
 
 
 @router.websocket("/ws/inspection")

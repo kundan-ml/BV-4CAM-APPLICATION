@@ -43,7 +43,7 @@ def run_registration(
         sample_id=sample.id,
         transforms=transforms,
         created_at=datetime.now(timezone.utc),
-        user=state.SESSION.username,
+        user=state.current_session().username,
         note="Unverified compatibility estimate, including assumed 14737 µm reference width. Real registration and scale calibration are not connected to HALCON.",
     )
     with _LOCK:
@@ -137,7 +137,7 @@ def direct_inbox(camera_head: int | None = None) -> Path:
                 bundle.write(previous, "Registration.json")
                 bundle.writestr(
                     "change.txt",
-                    f"time={datetime.now(timezone.utc).isoformat()}\nuser={state.SESSION.username}\ncamera_head={head}\ncalibration_status=offline-estimate\n",
+                    f"time={datetime.now(timezone.utc).isoformat()}\nuser={state.current_session().username}\ncamera_head={head}\ncalibration_status=offline-estimate\n",
                 )
             # Prune only this head's owned ZIPs; preserve legacy directories.
             for old in sorted(
@@ -151,6 +151,6 @@ def direct_inbox(camera_head: int | None = None) -> Path:
             _atomic_json(legacy, payload)
     state.add_log(
         "warning",
-        f"Unverified registration estimate for head {head} transferred to Inbox by {state.SESSION.username}; not applied to DSM inference",
+        f"Unverified registration estimate for head {head} transferred to Inbox by {state.current_session().username}; not applied to DSM inference",
     )
     return target

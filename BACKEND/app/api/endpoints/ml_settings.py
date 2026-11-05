@@ -50,7 +50,7 @@ def save_model_configuration(request: ModelConfiguration):
     engines.close()
     state.add_log(
         "info",
-        f"{request.model_type.title()} model configuration saved by {state.SESSION.username}",
+        f"{request.model_type.title()} model configuration saved by {state.current_session().username}",
     )
     return saved
 

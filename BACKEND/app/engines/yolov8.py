@@ -48,6 +48,12 @@ class YoloV8Engine:
             raise RuntimeError(
                 "Install BACKEND/requirements-ml.txt before running ML inspection"
             ) from error
+        # Leave CPU headroom for native HALCON and live result publication.
+        # In the recommended setup this affects only the separate ML process.
+        torch.set_num_threads(config.cpu_threads)
+        import cv2
+
+        cv2.setNumThreads(1)
         device = "0" if torch.cuda.is_available() else "cpu"
         if config.device != "auto":
             device = config.device
@@ -56,6 +62,11 @@ class YoloV8Engine:
                 "Half precision requires an accelerator; use half=false on CPU"
             )
         model = YOLO(str(path), task="detect")
+        # Ultralytics' CPU device setup can override Torch's thread setting.
+        # Its public prediction callback reapplies the cap after device setup.
+        model.add_callback(
+            "on_predict_start", lambda _: torch.set_num_threads(config.cpu_threads)
+        )
         names = model.names
         actual = [names[index] for index in sorted(names)]
         if actual != config.class_order:
@@ -74,6 +85,7 @@ class YoloV8Engine:
                 if (
                     self._worker is None
                     or self._worker.executable != config.python_executable
+                    or not self._worker.is_alive
                 ):
                     self.close()
                     self._worker = MLWorker(config.python_executable)
@@ -81,9 +93,10 @@ class YoloV8Engine:
         return self.inspect_local(images, config)
 
     def close(self):
-        if self._worker is not None:
-            self._worker.close()
-            self._worker = None
+        with self._lock:
+            if self._worker is not None:
+                self._worker.close()
+                self._worker = None
 
     def inspect_local(
         self, images: Mapping[str, str], config: MLConfig

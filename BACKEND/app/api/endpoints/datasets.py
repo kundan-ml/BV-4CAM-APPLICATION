@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
 import uuid
-import zipfile
 from pathlib import Path
 from typing import Literal
 
@@ -16,9 +14,11 @@ from app.api.chunk_uploads import create_chunk_upload_router
 from app.api.dependencies import _manifest, _normalize_scan_root, _require, _sample
 from app.api.upload_route import FolderUploadRoute
 from app.core.config import settings
+from app.core.upload_workers import run_upload
 from app.models.datasets import DatasetManifest, LocalPathRequest
 from app.services import system_state as state
-from app.services.catalog import list_manifests, scan_dataset
+from app.services.catalog import list_manifest_summaries, scan_dataset
+from app.services.dataset_uploads import import_folder, import_zip
 from app.services.image_previews import get_image_preview
 
 router = APIRouter()
@@ -31,20 +31,24 @@ def datasets():
     # Setup images remain addressable by ID for Focus/Registration, but must
     # never consume a tray number or appear in inspection history.
     return [
-        m.model_dump(mode="json", exclude={"samples"})
-        for m in list_manifests()
-        if not _is_setup_dataset(m)
+        summary
+        for summary in list_manifest_summaries()
+        if summary["source_type"] != "setup-upload"
+        and not (summary["source_type"] == "upload" and summary["name"] in _SETUP_NAMES)
     ]
+
+
+_SETUP_NAMES = {
+    f"{label} · Camera Head {head}"
+    for label in ("Registration", "Focus Check")
+    for head in range(1, 5)
+}
 
 
 def _is_setup_dataset(manifest: DatasetManifest) -> bool:
     if manifest.source_type == "setup-upload":
         return True
-    return manifest.source_type == "upload" and manifest.name in {
-        f"{label} · Camera Head {head}"
-        for label in ("Registration", "Focus Check")
-        for head in range(1, 5)
-    }
+    return manifest.source_type == "upload" and manifest.name in _SETUP_NAMES
 
 
 @router.get("/datasets/local-folders")
@@ -63,11 +67,13 @@ def local_folders(path: str | None = None):
 
 
 @router.post("/datasets/from-path", response_model=DatasetManifest)
-def dataset_from_path(req: LocalPathRequest):
+async def dataset_from_path(req: LocalPathRequest):
     if not settings.allow_arbitrary_local_paths:
         raise HTTPException(403, "Local path loading disabled")
     try:
-        m = scan_dataset(Path(req.path), source_type="local-path", name=req.name)
+        m = await run_upload(
+            scan_dataset, Path(req.path), source_type="local-path", name=req.name
+        )
         state.add_log(
             "info", f"Loaded folder dataset {m.name} ({m.sample_count} samples)"
         )
@@ -86,23 +92,16 @@ async def upload_folder(
     if len(files) != len(relative_paths):
         raise HTTPException(400, "files and relative_paths length mismatch")
     root = settings.storage_path / "uploads" / uuid.uuid4().hex[:12]
-    root.mkdir(parents=True, exist_ok=True)
-    total = 0
-    max_bytes = settings.max_upload_mb * 1024 * 1024
-    for file, rel in zip(files, relative_paths):
-        rel_path = Path(rel)
-        if rel_path.is_absolute() or ".." in rel_path.parts:
-            raise HTTPException(400, f"Unsafe path {rel}")
-        target = root / rel_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("wb") as dst:
-            while chunk := await file.read(1024 * 1024):
-                total += len(chunk)
-                if total > max_bytes:
-                    raise HTTPException(413, "Upload too large")
-                dst.write(chunk)
-    source_type = "setup-upload" if purpose == "setup" else "upload"
-    m = scan_dataset(_normalize_scan_root(root), source_type=source_type, name=name)
+    # run_worker drains accepted work on cancellation before FastAPI can close
+    # the multipart files. Neither file writes nor catalog scans block live IO.
+    m = await run_upload(
+        import_folder,
+        [(file.file, relative) for file, relative in zip(files, relative_paths)],
+        root,
+        _normalize_scan_root,
+        name,
+        purpose,
+    )
     state.add_log("info", f"Uploaded {purpose} dataset {m.name}")
     return m
 
@@ -115,18 +114,8 @@ async def upload_zip(file: UploadFile = File(...), name: str = Form("uploaded-zi
     if not (file.filename or "").lower().endswith(".zip"):
         raise HTTPException(400, "Expected .zip")
     token = uuid.uuid4().hex[:12]
-    zpath = settings.storage_path / "uploads" / f"{token}.zip"
     root = settings.storage_path / "uploads" / token
-    root.mkdir(parents=True, exist_ok=True)
-    with zpath.open("wb") as out:
-        shutil.copyfileobj(file.file, out)
-    with zipfile.ZipFile(zpath) as zf:
-        for member in zf.infolist():
-            dest = (root / member.filename).resolve()
-            if root.resolve() not in dest.parents and dest != root.resolve():
-                raise HTTPException(400, "Unsafe ZIP")
-        zf.extractall(root)
-    return scan_dataset(_normalize_scan_root(root), source_type="zip-upload", name=name)
+    return await run_upload(import_zip, file.file, root, _normalize_scan_root, name)
 
 
 @router.get("/datasets/{dataset_id}", response_model=DatasetManifest)

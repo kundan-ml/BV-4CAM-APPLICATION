@@ -7,8 +7,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.core.config import settings
+from app.core.identifiers import validate_dataset_id
 from app.models.datasets import DatasetManifest, ImageRecord, SampleRecord
 from app.persistence.files import replace_bytes
+from app.persistence.manifest_cache import manifest_cache
 from app.utils.filename_parser import parse_inspection_filename
 
 
@@ -111,6 +113,7 @@ def scan_dataset(
 
 
 def manifest_path(dataset_id: str) -> Path:
+    validate_dataset_id(dataset_id)
     folder = settings.storage_path / "catalogs"
     folder.mkdir(parents=True, exist_ok=True)
     return folder / f"{dataset_id}.json"
@@ -126,7 +129,7 @@ def load_manifest(dataset_id: str) -> DatasetManifest:
     p = manifest_path(dataset_id)
     if not p.exists():
         raise FileNotFoundError(f"Unknown dataset: {dataset_id}")
-    return DatasetManifest.model_validate_json(p.read_text(encoding="utf-8"))
+    return manifest_cache.load(p)
 
 
 def list_manifests() -> list[DatasetManifest]:
@@ -137,11 +140,25 @@ def list_manifests() -> list[DatasetManifest]:
         folder.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True
     ):
         try:
-            out.append(
-                DatasetManifest.model_validate_json(p.read_text(encoding="utf-8"))
-            )
+            out.append(manifest_cache.load(p))
         except Exception:
             pass
+    return out
+
+
+def list_manifest_summaries() -> list[dict]:
+    """List metadata without copying/serializing every sample on cache hits."""
+    folder = settings.storage_path / "catalogs"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = []
+    for path in sorted(
+        folder.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True
+    ):
+        try:
+            out.append(manifest_cache.summary(path))
+        except (OSError, ValueError):
+            # Keep the existing listing behavior for removed/corrupt catalogs.
+            continue
     return out
 
 

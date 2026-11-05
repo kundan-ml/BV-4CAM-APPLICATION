@@ -310,13 +310,13 @@ fn show_error(app: &tauri::AppHandle, error: &str) {
     }
 }
 
-fn request_admin_shutdown(app: tauri::AppHandle) {
+fn request_admin_shutdown(app: tauri::AppHandle, ticket: String) {
     let services = app.state::<Arc<Services>>().inner().clone();
     if services.exit_pending.swap(true, Ordering::AcqRel) {
         return;
     }
     thread::spawn(move || {
-        if kiosk::administrator_signed_in(services.backend_port.load(Ordering::Acquire)) {
+        if kiosk::administrator_signed_in(services.backend_port.load(Ordering::Acquire), &ticket) {
             shutdown(app);
         } else {
             if let Some(window) = app.get_webview_window("main") {
@@ -333,7 +333,7 @@ fn allowed_popup(target: &tauri::Url, origin: &str) -> bool {
         || target.as_str() == "about:blank"
 }
 
-fn desktop_script() -> String {
+fn desktop_script(main_window: bool) -> String {
     let platform = if cfg!(target_os = "linux") {
         "linux"
     } else {
@@ -345,7 +345,12 @@ fn desktop_script() -> String {
     } else {
         kiosk::SHORTCUT_GUARD
     };
-    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});window.close=()=>{{window.location.href='bv4cam-close://window/'}};{shortcuts}")
+    let close = if main_window {
+        r#"window.close=async()=>{try{const r=await fetch('/api/backend/auth/desktop-exit-ticket',{method:'POST',credentials:'same-origin'});if(!r.ok)throw new Error('Sign in as an administrator through Switch User before closing the workstation.');const value=await r.json();window.location.href='bv4cam-close://window/?ticket='+encodeURIComponent(value.ticket);}catch(error){alert(error.message||'Unable to verify exit permission.');}};"#
+    } else {
+        "window.close=()=>{window.location.href='bv4cam-close://window/'};"
+    };
+    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});{close}{shortcuts}")
 }
 
 fn close_request(url: &tauri::Url) -> bool {
@@ -395,7 +400,7 @@ fn open_popup(
         .title("BV 4CAM")
         .inner_size(960.0, 800.0)
         .window_features(features)
-        .initialization_script(desktop_script())
+        .initialization_script(desktop_script(false))
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
             if close_request(url) {
@@ -448,14 +453,19 @@ fn open_workspace(app: &tauri::AppHandle, address: &str) -> tauri::Result<()> {
         .maximizable(development)
         .visible(false)
         .zoom_hotkeys_enabled(false)
-        .initialization_script(desktop_script())
+        .initialization_script(desktop_script(true))
         .disable_drag_drop_handler()
         .on_navigation(move |target| {
             if close_request(target) {
                 if development {
                     shutdown(close_app.clone());
                 } else {
-                    request_admin_shutdown(close_app.clone());
+                    let ticket = target
+                        .query_pairs()
+                        .find(|(key, _)| key == "ticket")
+                        .map(|(_, value)| value.into_owned())
+                        .unwrap_or_default();
+                    request_admin_shutdown(close_app.clone(), ticket);
                 }
                 return false;
             }

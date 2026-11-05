@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from threading import RLock
 
+from app.core.engine_workers import engine_workers
 from app.engines.contracts import InspectionEngine
 
 
@@ -27,13 +28,23 @@ class EngineRegistry:
             return self._instances[name]
 
     def close(self) -> None:
-        with self._lock:
-            instances = list(self._instances.values())
-            self._instances.clear()
-        for engine in instances:
-            close = getattr(engine, "close", None)
-            if close is not None:
-                close()
+        with engine_workers.reset():
+            with self._lock:
+                instances = list(self._instances.items())
+                self._instances.clear()
+            # Attempt every cleanup even if a single model fails to close.
+            failures = []
+            for name, engine in instances:
+                close = getattr(engine, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception as error:
+                        with self._lock:
+                            self._instances[name] = engine  # Retain for cleanup retry.
+                        failures.append(error)
+            if failures:
+                raise ExceptionGroup("Inspection engine cleanup failed", failures)
 
 
 engines = EngineRegistry()

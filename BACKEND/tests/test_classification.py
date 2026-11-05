@@ -153,7 +153,7 @@ class ClassificationTests(unittest.TestCase):
 
         with patch("app.engines.combined.engines.get", return_value=fake) as get:
             combined = CombinedEngine().inspect_lens(paths)
-        self.assertEqual(
+        self.assertCountEqual(
             [call.args[0] for call in get.call_args_list], ["halcon", "classification"]
         )
         self.assertEqual(combined["status"], "NOK")

@@ -32,6 +32,7 @@ class FolderUploadRoute(APIRoute):
                 max_files=settings.max_upload_files,
                 max_fields=settings.max_upload_files
                 + 2,  # relative_paths, name, purpose
+                max_part_size=8192,
             ):
                 # FastAPI reuses the parsed form on this same Request instance.
                 return await handler(request)

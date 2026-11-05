@@ -7,6 +7,8 @@ from fastapi.responses import FileResponse
 
 from app.api.dependencies import _require, _require_setup
 from app.core.config import settings
+from app.core.engine_workers import engine_workers
+from app.core.upload_workers import active_upload_operations
 from app.engines.selection import validate_selected_ml as validate_ml_available
 from app.models.system import (
     FeatureCapability,
@@ -17,6 +19,7 @@ from app.models.system import (
 from app.services import registration_service
 from app.services import system_state as state
 from app.services.halcon_adapter import BRIDGE
+from app.services.jobs import job_cache_status
 from app.services.settings_service import persist_settings, timeout_schedule
 from app.services.tray_layout import get_tray_layout, set_images_per_tray
 
@@ -25,9 +28,10 @@ router = APIRouter()
 
 @router.get("/health")
 def health():
+    worker_status = engine_workers.snapshot()
     bridge = getattr(BRIDGE, "version", "unknown")
     mode = state.SYSTEM_SETTINGS.inspection_model_type
-    inspection_error = None
+    inspection_error = worker_status["cleanup_error"]
     if mode in {"ml", "both"}:
         try:
             validate_ml_available()
@@ -43,8 +47,11 @@ def health():
         "inspection_ready": inspection_error is None
         and (mode == "ml" or bridge != "dsm-halcon-unavailable"),
         "inspection_error": inspection_error,
+        "inference_workers": worker_status,
+        "job_cache": job_cache_status(),
+        "active_upload_operations": active_upload_operations(),
         "mode": state.MODE,
-        "user": state.SESSION.model_dump(),
+        "user": state.current_session().model_dump(),
     }
 
 
@@ -58,7 +65,7 @@ def system_info():
         "mode": state.MODE,
         "bridge": getattr(BRIDGE, "version", "unknown"),
         "settings": settings_payload,
-        "session": state.SESSION.model_dump(),
+        "session": state.current_session().model_dump(),
     }
 
 
@@ -170,7 +177,7 @@ def put_settings(req: SystemSettings):
             except (OSError, ValueError) as error:
                 raise HTTPException(422, str(error)) from error
     try:
-        persist_settings(settings.storage_path, req, state.SESSION)
+        persist_settings(settings.storage_path, req, state.current_session())
     except OSError as exc:
         raise HTTPException(
             503,
@@ -179,7 +186,7 @@ def put_settings(req: SystemSettings):
     state.SYSTEM_SETTINGS = req
     state.add_log(
         "info",
-        f"General system settings updated and saved to Outbox by {state.SESSION.username}",
+        f"General system settings updated and saved to Outbox by {state.current_session().username}",
     )
     return req
 

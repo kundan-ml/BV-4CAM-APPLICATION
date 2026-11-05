@@ -72,6 +72,51 @@ fullscreen/admin-only exit. Browser routes and backend contracts are unchanged.
 
 ## Inference and background image storage
 
+The existing `bv4cam-inference` coordinator still serializes each complete lens
+transaction. It dispatches inference to two lazy, persistent, single-owner lanes:
+`bv4cam-rule-based` for HALCON and `bv4cam-ml` for the selected ML engine. In
+**Both** mode they run concurrently on the same four image paths. Both results
+must finish before merging, committing history and publishing live output; the
+next lens cannot overtake that boundary. Failure and cancellation also drain
+both branches before temporary inputs are removed. There is no fail-open OK
+fallback, duplicate-frame retry or change to algorithm thresholds/verdict rules.
+
+Each lane admits at most one running and one queued callback. Native/model
+instances are not accessed concurrently. `EngineWorkers` owns queue backpressure,
+context propagation, branch timings and lifecycle in one module. Registry reset
+waits for active engine calls, pauses new admissions, closes all model resources
+and stops their worker threads before a clean lazy restart. A failed cleanup
+blocks inference until cleanup succeeds or the service restarts, rather than
+starting a second model beside a potentially orphaned instance. Recording drain
+and executor cleanup still run if model cleanup fails during normal shutdown.
+
+`/api/v1/health` includes `inference_workers` (per-lane running/queued/waiting,
+completed/failed callbacks and last execution/queue times). Both-mode measurements
+include `rule_based_ms`, `ml_engine_ms`, `combined_wall_ms`, `rule_queue_ms` and
+`ml_queue_ms`. These are measured wall times, not sums of concurrent branches.
+Existing per-lens UI timings still cover the whole inspection call.
+
+The persistent ML subprocess uses serialized request/reply access, bounded IPC,
+an 8 MiB reply limit and the configured request timeout. A crashed/timed-out
+worker fails that lens explicitly; it is recreated before the **next** lens, not
+silently retried on the current frame. Model errors do not turn into OK results.
+Reader threads and child processes are stopped on cleanup, including with full
+reply queues. YOLO's CPU thread budget defaults to **2**, adjustable under
+Settings → Configure model or `cpu_threads` in `ml-inspection.json`; OpenCV uses
+one preprocessing thread. Classification retains its own CPU-thread setting.
+Framework cold initialization and HALCON's internal native parallelism can use
+additional resources; separate lanes do not reserve dedicated physical cores.
+
+For production, run **one backend process per station**: its frame coordinator,
+native bridge and live event state are process-local. Multiple Uvicorn workers
+would create independent coordinators and models, not a safe shared camera queue.
+Use the packaged launcher/`run.py` defaults. Validate sustained recording, target
+hardware, licence recovery and emergency shutdown on the actual workstation
+before production acceptance. HALCON now executes in a supervised process, so a
+native timeout can be contained without trying to kill an ordinary Python thread.
+No long-duration soak or hardware certification is
+implied by unit tests or a small local timing comparison.
+
 HALCON keeps its dedicated, ordered inference worker. Each completed lens commits
 its result and a small queue record before publishing live output. Copying raw
 frames, drawing overlays on all four illuminations, PNG encoding and sidecars run
@@ -105,6 +150,11 @@ inference timings cannot be guaranteed on a saturated machine. A separate fast
 storage drive is useful for sustained recording.
 
 ## ML, rule-based and combined inspection
+
+Backend resource limits, completed-job archival, upload isolation, large-history
+reads and production acceptance checks are documented in
+[BACKEND/PRODUCTION.md](BACKEND/PRODUCTION.md). No algorithm accuracy settings are
+changed by these infrastructure optimizations.
 
 In **Setup** mode, sign in as Service/Administrator, then open **Settings →
 Inspection model**. Choose **Rule-based**, **ML**, or **Both**, and press Apply.

@@ -16,6 +16,7 @@ class MLConfig(BaseModel):
     worker_timeout_seconds: int = Field(default=300, ge=5, le=1800)
     model_path: str = Field(min_length=1)
     device: str = "auto"
+    cpu_threads: int = Field(default=2, ge=1, le=32)
     channels: list[Literal["h", "d", "n", "p"]] = Field(min_length=1, max_length=4)
     image_size: int = Field(default=1536, ge=32, le=4096)
     confidence: float = Field(default=0.005, gt=0, le=1, allow_inf_nan=False)

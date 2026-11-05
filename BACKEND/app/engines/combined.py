@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 
+from app.core.engine_workers import engine_workers
 from app.engines.registry import engines
 from app.engines.selection import selected_ml_engine
 
@@ -14,10 +15,14 @@ class CombinedEngine:
 
     def inspect_lens(self, images: Mapping[str, str]) -> dict[str, object]:
         started = time.perf_counter()
-        rule = engines.get("halcon").inspect_lens(dict(images))
+        # Freeze the model family and each branch's path mapping before dispatch.
+        ml_name = selected_ml_engine()
+        rule_call, ml_call = engine_workers.run_pair(
+            lambda: engines.get("halcon").inspect_lens(dict(images)),
+            lambda: engines.get(ml_name).inspect_lens(dict(images)),
+        )
+        rule, ml = rule_call.value, ml_call.value
         self._validate(rule, "Rule-based")
-        rule_ms = (time.perf_counter() - started) * 1000
-        ml = engines.get(selected_ml_engine()).inspect_lens(dict(images))
         self._validate(ml, "ML")
         statuses = {rule["status"], ml["status"]}
         return {
@@ -37,7 +42,11 @@ class CombinedEngine:
                 **ml.get("measurements", {}),
                 "rule_based_status": rule["status"],
                 "ml_status": ml["status"],
-                "rule_based_ms": round(rule_ms, 3),
+                "rule_based_ms": round(rule_call.execution_ms, 3),
+                "ml_engine_ms": round(ml_call.execution_ms, 3),
+                "rule_queue_ms": round(rule_call.queue_ms, 3),
+                "ml_queue_ms": round(ml_call.queue_ms, 3),
+                "combined_wall_ms": round((time.perf_counter() - started) * 1000, 3),
             },
         }
 

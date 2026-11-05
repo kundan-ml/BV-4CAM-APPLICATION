@@ -12,13 +12,15 @@ from app.api.routes import router
 from app.core.browser_lifecycle import router as browser_router
 from app.core.browser_lifecycle import tabs
 from app.core.config import settings
+from app.core.request_budget import RequestBudgetMiddleware
 from app.core.workers import WorkLane, run_worker, shutdown_workers
 from app.engines.registry import engines
 from app.models.auth import UserSession
 from app.services import statistics_service, storage_service
 from app.services import system_state as state
 from app.services.demo_data import ensure_demo_dataset
-from app.services.jobs import stop_jobs
+from app.services.halcon_adapter import close_native_bridge
+from app.services.jobs import compact_completed_jobs, stop_jobs
 from app.services.system_state import add_log
 from app.services.user_store import initialize_users, restore_user_session
 
@@ -38,12 +40,32 @@ async def maintain_runtime():
                     add_log("warning", message)
                 except OSError:
                     logging.getLogger(__name__).warning(message)
+        # Archive IO has its own ownership lease; it cannot stall lens admission.
+        await compact_completed_jobs()
         await asyncio.sleep(15)
+
+
+async def shutdown_inspection_runtime():
+    """A failed model cleanup must not skip recording drain or executor teardown."""
+    failures = []
+    for callback in (
+        stop_jobs,
+        lambda: asyncio.to_thread(engines.close),
+        lambda: asyncio.to_thread(close_native_bridge),
+        lambda: asyncio.to_thread(storage_service.shutdown_recording),
+        lambda: asyncio.to_thread(shutdown_workers),
+    ):
+        try:
+            await callback()
+        except Exception as error:
+            failures.append(error)
+    if failures:
+        raise ExceptionGroup("Inspection runtime shutdown failed", failures)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    initialize_users()
+    initialize_users(invalidate_sessions=os.environ.get("LENS_DESKTOP_MANAGED") == "1")
     # Kiosk exit requires signing in during this launch, not yesterday's admin
     # session restored from disk. Browser/server deployments retain restoration.
     restored_session = (
@@ -69,10 +91,7 @@ async def lifespan(app: FastAPI):
         maintenance.cancel()
         with suppress(asyncio.CancelledError):
             await maintenance
-        await stop_jobs()
-        await asyncio.to_thread(engines.close)
-        await asyncio.to_thread(storage_service.shutdown_recording)
-        await asyncio.to_thread(shutdown_workers)
+        await shutdown_inspection_runtime()
 
 
 app = FastAPI(
@@ -88,6 +107,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestBudgetMiddleware)
 app.include_router(router)
 app.include_router(browser_router)
 

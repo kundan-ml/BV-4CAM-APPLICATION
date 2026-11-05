@@ -25,7 +25,7 @@ def _password_hash(password: str, salt: bytes | None = None) -> str:
     return f"{salt.hex()}:{digest.hex()}"
 
 
-def initialize_users() -> None:
+def initialize_users(*, invalidate_sessions: bool = False) -> None:
     """Create/migrate the account store without creating default credentials.
 
     Existing accounts, password hashes and enabled states are preserved. An
@@ -34,6 +34,11 @@ def initialize_users() -> None:
     with _connect() as connection:
         enable_concurrent_reads(connection)
         migrate_accounts(connection)
+        from app.services.auth_sessions import initialize_sessions
+
+        initialize_sessions(connection)
+        if invalidate_sessions:
+            connection.execute("DELETE FROM auth_sessions")
 
 
 def authenticate(username: str, password: str) -> dict[str, str] | None:

@@ -78,6 +78,7 @@ class ClassificationEngine:
                 if (
                     self._worker is None
                     or self._worker.executable != config.python_executable
+                    or not self._worker.is_alive
                 ):
                     self.close()
                     self._worker = MLWorker(config.python_executable, "classification")
@@ -85,9 +86,10 @@ class ClassificationEngine:
         return self.inspect_local(images, config)
 
     def close(self):
-        if self._worker is not None:
-            self._worker.close()
-            self._worker = None
+        with self._lock:
+            if self._worker is not None:
+                self._worker.close()
+                self._worker = None
 
     @staticmethod
     def select_prediction(scores, config: ClassificationConfig):

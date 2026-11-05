@@ -10,23 +10,24 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.core.config import settings
+from app.persistence.files import replace_bytes
 from app.services import system_state as state
 
 _lock = threading.RLock()
 _loaded_root: Path | None = None
 _statistics: dict = {}
+_seen_ids: set[str] = set()
 
 
 def _load():
-    global _loaded_root, _statistics
+    global _loaded_root, _statistics, _seen_ids
     root = settings.storage_path
     if root == _loaded_root:
         return
-    _loaded_root = root
     path = root / "statistics_runtime.json"
     try:
         _statistics = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         _statistics = {
             "total": 0,
             "OK": 0,
@@ -36,33 +37,48 @@ def _load():
             "last_export": None,
             "seen": [],
         }
+    _seen_ids = set(_statistics["seen"])
+    _loaded_root = root
 
 
 def _save():
     path = settings.storage_path / "statistics_runtime.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(
-        json.dumps(_statistics, ensure_ascii=False, indent=2), encoding="utf-8"
+    replace_bytes(
+        path,
+        json.dumps(_statistics, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        ),
     )
-    temporary.replace(path)
 
 
 def record(result):
+    global _statistics
     with _lock:
         _load()
         identity = (
             f"{result.dataset_id}:{result.sample_id}:{result.created_at.isoformat()}"
         )
-        if identity in _statistics["seen"]:
+        if identity in _seen_ids:
             return
-        _statistics["seen"] = (_statistics["seen"] + [identity])[-4096:]
+        previous = _statistics
+        _statistics = {
+            **previous,
+            "seen": [*previous["seen"], identity][-4096:],
+            "defects": dict(previous["defects"]),
+        }
         _statistics["total"] += 1
         _statistics[result.status] = _statistics.get(result.status, 0) + 1
         for name in {item.name for item in result.defects}:
             _statistics["defects"][name] = _statistics["defects"].get(name, 0) + 1
         _statistics["last_result"] = result.created_at.isoformat()
-        _save()
+        try:
+            _save()
+        except BaseException:
+            _statistics = previous
+            raise
+        _seen_ids.add(identity)
+        if len(previous["seen"]) >= 4096:
+            _seen_ids.discard(previous["seen"][0])
 
 
 def tick(now: datetime | None = None):
@@ -124,8 +140,13 @@ def tick(now: datetime | None = None):
                     and path.stat().st_mtime < cutoff
                 ):
                     path.unlink()
+        previous_export = _statistics.get("last_export")
         _statistics["last_export"] = now.isoformat()
-        _save()
+        try:
+            _save()
+        except BaseException:
+            _statistics["last_export"] = previous_export
+            raise
 
 
 def snapshot():

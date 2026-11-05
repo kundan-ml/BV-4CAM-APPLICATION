@@ -15,3 +15,8 @@ class HalconEngine:
 
     def inspect_lens(self, images: Mapping[str, str]) -> dict[str, object]:
         return self._provider().inspect_lens(dict(images))
+
+    def close(self) -> None:
+        close = getattr(self._provider(), "close", None)
+        if close is not None:
+            close()

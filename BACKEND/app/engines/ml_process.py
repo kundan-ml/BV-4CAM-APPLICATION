@@ -8,11 +8,13 @@ import queue
 import subprocess
 import sys
 import threading
+from contextlib import suppress
 from pathlib import Path
 
 from app.core.runtime_paths import data_directory, resource_file
 
 PREFIX = "BV4CAM_ML_RESULT "
+MAX_REPLY_BYTES = 8 * 1024 * 1024
 
 
 class MLWorker:
@@ -46,6 +48,10 @@ class MLWorker:
                 else:
                     environment.pop("LD_LIBRARY_PATH", None)
         self.replies: queue.Queue = queue.Queue(maxsize=2)
+        self._closed = threading.Event()
+        self._close_complete = False
+        self._request_lock = threading.Lock()
+        self._close_lock = threading.Lock()
         try:
             self.process = subprocess.Popen(
                 [
@@ -70,18 +76,55 @@ class MLWorker:
         )
         self.reader.start()
 
+    @property
+    def is_alive(self) -> bool:
+        return (
+            not self._closed.is_set()
+            and self.process.poll() is None
+            and self.reader.is_alive()
+        )
+
+    def _offer(self, reply: dict) -> None:
+        # A full reply queue must not leave a daemon thread stuck after close.
+        while not self._closed.is_set():
+            try:
+                self.replies.put(reply, timeout=0.1)
+                return
+            except queue.Full:
+                continue
+
     def _read(self):
         try:
-            for line in self.process.stdout:
+            while not self._closed.is_set():
+                line = self.process.stdout.readline(MAX_REPLY_BYTES + 1)
+                if not line:
+                    break
+                if (
+                    len(line) > MAX_REPLY_BYTES
+                    or len(line.encode("utf-8")) > MAX_REPLY_BYTES
+                ):
+                    raise ValueError("ML reply exceeded the 8 MiB protocol limit")
                 if line.startswith(PREFIX):
-                    self.replies.put(json.loads(line[len(PREFIX) :]))
+                    reply = json.loads(line[len(PREFIX) :])
+                    if not isinstance(reply, dict):
+                        raise ValueError("Expected a JSON result object")
+                    self._offer(reply)
         except (OSError, ValueError) as error:
-            self.replies.put({"error": f"ML worker protocol error: {error}"})
+            self._offer({"error": f"ML worker protocol error: {error}", "fatal": True})
         finally:
-            self.replies.put({"error": f"ML worker exited; see data/logs/{self.log_name}"})
+            self._offer(
+                {
+                    "error": f"ML worker exited; see data/logs/{self.log_name}",
+                    "fatal": True,
+                }
+            )
 
     def inspect(self, images: dict[str, str], timeout: int) -> dict:
-        if self.process.poll() is not None:
+        with self._request_lock:
+            return self._inspect(images, timeout)
+
+    def _inspect(self, images: dict[str, str], timeout: int) -> dict:
+        if not self.is_alive:
             raise RuntimeError(
                 f"ML worker stopped; check data/logs/{self.log_name} and restart the backend"
             )
@@ -94,21 +137,46 @@ class MLWorker:
             raise RuntimeError(
                 f"ML worker timed out or stopped; see data/logs/{self.log_name}"
             ) from error
+        if self._closed.is_set():
+            raise RuntimeError("ML worker was closed before inspection completed")
+        if response.get("fatal"):
+            self.close()
         if response.get("error"):
             raise RuntimeError(response["error"])
         if not isinstance(response.get("result"), dict):
+            self.close()
             raise RuntimeError("ML worker returned an invalid result")
         return response["result"]
 
     def close(self):
-        if self.process.poll() is None:
-            self.process.terminate()
+        with self._close_lock:
+            if self._close_complete:
+                return
+            self._closed.set()
             try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
-        self.reader.join(timeout=2)
-        self.process.stdin.close()
-        self.process.stdout.close()
-        self.log.close()
+                if self.process.poll() is None:
+                    self.process.terminate()
+                    try:
+                        self.process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        self.process.kill()
+                        self.process.wait(timeout=5)
+            finally:
+                try:
+                    self.replies.put_nowait(
+                        {"error": "ML worker closed", "fatal": True}
+                    )
+                except queue.Full:
+                    pass
+                if self.process.poll() is not None:
+                    self.reader.join(timeout=2)
+                    if self.reader.is_alive():
+                        raise RuntimeError(
+                            "ML reader did not stop; refusing to abandon its process pipes"
+                        )
+                    # BrokenPipe during flush/close is expected after a child
+                    # crash. It must not skip closing the other owned handles.
+                    for stream in (self.process.stdin, self.process.stdout, self.log):
+                        with suppress(OSError, ValueError):
+                            stream.close()
+                    self._close_complete = True

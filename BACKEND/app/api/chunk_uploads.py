@@ -19,7 +19,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
-from app.services.catalog import list_manifests, load_manifest, scan_dataset
+from app.core.storage_budget import ensure_storage_space
+from app.core.upload_workers import run_upload
+from app.services.catalog import list_manifest_summaries, load_manifest, scan_dataset
 
 CHUNK_BYTES = 2 * 1024 * 1024
 _LOCKS = [asyncio.Lock() for _ in range(128)]
@@ -110,16 +112,16 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
             source = str(normalize_root(destination).resolve())
             return next(
                 (
-                    manifest
-                    for manifest in list_manifests()
-                    if manifest.source_path == source
+                    load_manifest(summary["id"])
+                    for summary in list_manifest_summaries()
+                    if summary["source_path"] == source
                 ),
                 None,
             )
         return None
 
-    @router.post("")
-    async def begin(payload: BeginUpload):
+    def begin_upload(payload: BeginUpload):
+        ensure_storage_space(settings.storage_path)
         if payload.file_count > settings.max_upload_files:
             raise HTTPException(
                 413, f"Too many images; maximum is {settings.max_upload_files}"
@@ -140,6 +142,10 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
         _save(folder, {**payload.model_dump(), "files": {}, "dataset_id": None})
         return {"upload_id": upload_id, "chunk_bytes": CHUNK_BYTES}
 
+    @router.post("")
+    async def begin(payload: BeginUpload):
+        return await run_upload(begin_upload, payload)
+
     @router.put("/{upload_id}/files/{index}")
     async def chunk(
         upload_id: str,
@@ -151,120 +157,128 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
     ):
         folder = _session(upload_id)
         relative = _relative(path)
-        _read(folder)  # Reject unknown sessions before accepting a body.
+        await run_upload(_read, folder)
         body = await _body(request)
         async with _LOCKS[int(upload_id[:8], 16) % len(_LOCKS)]:
-            state = _read(folder)  # History may have been cleared during transfer.
-            if state.get("dataset_id"):
-                raise HTTPException(409, "Upload already completed")
-            if (
-                not 0 <= index < state["file_count"]
-                or size > state["total_bytes"]
-                or offset + len(body) > size
+            return await run_upload(
+                write_chunk, folder, index, relative, size, offset, body
+            )
+
+    def write_chunk(
+        folder: Path, index: int, relative: str, size: int, offset: int, body: bytes
+    ):
+        state = _read(folder)  # History may have been cleared during transfer.
+        if state.get("dataset_id"):
+            raise HTTPException(409, "Upload already completed")
+        if (
+            not 0 <= index < state["file_count"]
+            or size > state["total_bytes"]
+            or offset + len(body) > size
+        ):
+            raise HTTPException(400, "Invalid file index, size, or chunk range")
+        key = str(index)
+        row = state["files"].get(key)
+        if row is None:
+            if offset:
+                raise HTTPException(409, "The first chunk must start at offset zero")
+            if any(
+                entry["path"].casefold() == relative.casefold()
+                for entry in state["files"].values()
             ):
-                raise HTTPException(400, "Invalid file index, size, or chunk range")
-            key = str(index)
-            row = state["files"].get(key)
-            if row is None:
-                if offset:
-                    raise HTTPException(
-                        409, "The first chunk must start at offset zero"
-                    )
-                if any(
-                    entry["path"].casefold() == relative.casefold()
-                    for entry in state["files"].values()
-                ):
-                    raise HTTPException(400, "Duplicate image path")
-                if any(
-                    entry["path"].casefold().startswith(relative.casefold() + "/")
-                    or relative.casefold().startswith(entry["path"].casefold() + "/")
-                    for entry in state["files"].values()
-                ):
-                    raise HTTPException(
-                        400, "An image path conflicts with a folder path"
-                    )
-                if (
-                    sum(entry["size"] for entry in state["files"].values()) + size
-                    > state["total_bytes"]
-                ):
-                    raise HTTPException(
-                        413, "Declared file sizes exceed the folder size"
-                    )
-                row = {"path": relative, "size": size, "received": 0}
-            if row["path"] != relative or row["size"] != size:
-                raise HTTPException(409, "Image metadata changed during upload")
-            target = folder / "images" / relative
-            received = row["received"]
-            if offset < received:
-                with target.open("rb") as existing:
-                    existing.seek(offset)
-                    duplicate = existing.read(len(body))
-                if offset + len(body) <= received and duplicate == body:
-                    return {"next_offset": offset + len(body)}
-                raise HTTPException(409, "Conflicting retried chunk")
-            if offset != received:
-                raise HTTPException(409, f"Expected chunk offset {received}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # A process interruption may leave unacknowledged trailing bytes.
-            # Roll back only this private upload file to its committed offset.
-            with target.open("r+b" if target.exists() else "w+b") as output:
-                output.truncate(received)
-                output.seek(received)
-                output.write(body)
-            row["received"] += len(body)
-            state["files"][key] = row
-            _save(folder, state)
-            return {"next_offset": row["received"]}
+                raise HTTPException(400, "Duplicate image path")
+            if any(
+                entry["path"].casefold().startswith(relative.casefold() + "/")
+                or relative.casefold().startswith(entry["path"].casefold() + "/")
+                for entry in state["files"].values()
+            ):
+                raise HTTPException(400, "An image path conflicts with a folder path")
+            if (
+                sum(entry["size"] for entry in state["files"].values()) + size
+                > state["total_bytes"]
+            ):
+                raise HTTPException(413, "Declared file sizes exceed the folder size")
+            row = {"path": relative, "size": size, "received": 0}
+        if row["path"] != relative or row["size"] != size:
+            raise HTTPException(409, "Image metadata changed during upload")
+        target = folder / "images" / relative
+        received = row["received"]
+        if offset < received:
+            with target.open("rb") as existing:
+                existing.seek(offset)
+                duplicate = existing.read(len(body))
+            if offset + len(body) <= received and duplicate == body:
+                return {"next_offset": offset + len(body)}
+            raise HTTPException(409, "Conflicting retried chunk")
+        if offset != received:
+            raise HTTPException(409, f"Expected chunk offset {received}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        ensure_storage_space(folder, len(body))
+        # Drain in-flight writes before releasing the session's async lock.
+        # A retry truncates only unacknowledged bytes in this private stage.
+        with target.open("r+b" if target.exists() else "w+b") as output:
+            output.truncate(received)
+            output.seek(received)
+            output.write(body)
+        row["received"] += len(body)
+        state["files"][key] = row
+        _save(folder, state)
+        return {"next_offset": row["received"]}
 
     @router.post("/{upload_id}/finish")
     async def finish(upload_id: str):
         folder = _session(upload_id)
         async with _LOCKS[int(upload_id[:8], 16) % len(_LOCKS)]:
-            state = _read(folder)
-            destination = settings.storage_path / "uploads" / upload_id
-            manifest = published(state, destination)
-            if manifest is not None:
-                state["dataset_id"] = manifest.id
-                _save(folder, state)
-                return response(manifest, state)
-            rows = list(state["files"].values())
-            if (
-                len(rows) != state["file_count"]
-                or any(row["received"] != row["size"] for row in rows)
-                or sum(row["size"] for row in rows) != state["total_bytes"]
-            ):
-                raise HTTPException(409, "Folder upload is incomplete")
-            if not destination.exists():
-                (folder / "images").replace(destination)
-            manifest = scan_dataset(
-                normalize_root(destination),
-                source_type="setup-upload" if state["purpose"] == "setup" else "upload",
-                name=state["name"],
-            )
+            return await run_upload(finish_upload, folder, upload_id)
+
+    def finish_upload(folder: Path, upload_id: str):
+        state = _read(folder)
+        destination = settings.storage_path / "uploads" / upload_id
+        manifest = published(state, destination)
+        if manifest is not None:
             state["dataset_id"] = manifest.id
             _save(folder, state)
-            from app.services.system_state import add_log
-
-            add_log(
-                "info", f"Uploaded {state['purpose']} dataset {manifest.name} (chunked)"
-            )
             return response(manifest, state)
+        rows = list(state["files"].values())
+        if (
+            len(rows) != state["file_count"]
+            or any(row["received"] != row["size"] for row in rows)
+            or sum(row["size"] for row in rows) != state["total_bytes"]
+        ):
+            raise HTTPException(409, "Folder upload is incomplete")
+        if not destination.exists():
+            (folder / "images").replace(destination)
+        manifest = scan_dataset(
+            normalize_root(destination),
+            source_type="setup-upload" if state["purpose"] == "setup" else "upload",
+            name=state["name"],
+        )
+        state["dataset_id"] = manifest.id
+        _save(folder, state)
+        from app.services.system_state import add_log
+
+        add_log(
+            "info", f"Uploaded {state['purpose']} dataset {manifest.name} (chunked)"
+        )
+        return response(manifest, state)
 
     @router.delete("/{upload_id}")
     async def abort(upload_id: str):
         folder = _session(upload_id)
         async with _LOCKS[int(upload_id[:8], 16) % len(_LOCKS)]:
-            if not folder.exists():
-                return {"ok": True}
-            state = _read(folder)
-            destination = settings.storage_path / "uploads" / upload_id
-            if published(state, destination) is not None:
-                # A lost finish response must never make client cleanup delete
-                # a dataset that other users can already inspect.
-                return {"ok": True, "published": True}
-            if destination.exists():
-                shutil.rmtree(destination)
-            shutil.rmtree(folder)
+            return await run_upload(abort_upload, folder, upload_id)
+
+    def abort_upload(folder: Path, upload_id: str):
+        if not folder.exists():
             return {"ok": True}
+        state = _read(folder)
+        destination = settings.storage_path / "uploads" / upload_id
+        if published(state, destination) is not None:
+            # A lost finish response must never make client cleanup delete
+            # a dataset that other users can already inspect.
+            return {"ok": True, "published": True}
+        if destination.exists():
+            shutil.rmtree(destination)
+        shutil.rmtree(folder)
+        return {"ok": True}
 
     return router

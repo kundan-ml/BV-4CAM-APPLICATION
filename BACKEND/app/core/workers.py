@@ -25,6 +25,8 @@ class WorkLane(str, Enum):
     RECORDING = "recording"
     ANALYSIS = "analysis"
     IO = "io"
+    UPLOAD = "upload"
+    AUTH = "auth"
     MAINTENANCE = "maintenance"
 
 
@@ -34,6 +36,8 @@ _SIZES = {
     WorkLane.RECORDING: 1,
     WorkLane.ANALYSIS: 2,
     WorkLane.IO: 2,
+    WorkLane.UPLOAD: 2,
+    WorkLane.AUTH: 2,
     WorkLane.MAINTENANCE: 1,
 }
 _executors: dict[WorkLane, ThreadPoolExecutor] = {}

@@ -296,6 +296,8 @@ for field in ('inspection_model_type','ml_model_type'):
     s['components']['schemas']['SystemSettings']['properties'].pop(field)
 s['components']['schemas']['DefectPrediction']['properties'].pop('source_engine')
 s['paths'].pop('/api/v1/config/ml-models/{model_type}')
+for path in ('/api/v1/auth/desktop-exit-ticket','/api/v1/auth/desktop-exit/validate'):
+    s['paths'].pop(path)
 for name in ('ClassificationClass','ClassificationConfig','MLConfig','ModelConfiguration-Input','ModelConfiguration-Output'):
     s['components']['schemas'].pop(name)
 print(hashlib.sha256(json.dumps(s,sort_keys=True,separators=(',',':')).encode()).hexdigest())

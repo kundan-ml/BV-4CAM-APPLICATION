@@ -4,7 +4,7 @@ Implementations live in endpoints/<capability>.py. New callers should import
 their capability directly; this facade keeps existing internal lookups working.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from app.api.endpoints import auth as _auth
 from app.api.endpoints import camera as _camera
@@ -18,6 +18,7 @@ from app.api.endpoints import registration as _registration
 from app.api.endpoints import reports as _reports
 from app.api.endpoints import streams as _streams
 from app.api.endpoints import system as _system
+from app.core.http_session import authorize_mutation
 
 _MODULES = (
     _auth,
@@ -33,7 +34,7 @@ _MODULES = (
     _registration,
     _streams,
 )
-router = APIRouter(prefix="/api/v1")
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(authorize_mutation)])
 for module in _MODULES:
     router.include_router(module.router)
 

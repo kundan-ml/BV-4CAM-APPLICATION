@@ -313,7 +313,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
 
           <section className="settingsSection settingsSession" aria-labelledby="settings-session-title">
             <div className="settingsSectionHeading"><span><Clock3/></span><div><small>03 / ACCESS</small><h3 id="settings-session-title">Session</h3></div></div>
-            <label>Auto-logoff<input type="number" min="1" max="120" step="1" value={draft.autologoff_minutes} onChange={event=>patch('autologoff_minutes',event.target.value)} disabled={!editable||saving}/><small title="The current backend uses a shared station session. Per-client idle logout is not enforced yet.">Minutes · 1–120 · Configuration only</small></label>
+            <label>Auto-logoff<input type="number" min="1" max="120" step="1" value={draft.autologoff_minutes} onChange={event=>patch('autologoff_minutes',event.target.value)} disabled={!editable||saving}/><small title="Per-client sessions have a server-configured expiry. This idle timer remains configuration-only.">Minutes · 1–120 · Configuration only</small></label>
           </section>
 
           <section className="settingsSection settingsSpc" aria-labelledby="settings-spc-title">

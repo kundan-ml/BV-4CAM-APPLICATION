@@ -85,6 +85,7 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
           <label className="mlCheck"><input type="checkbox" checked={value.config.class_mapping_confirmed} disabled={disabled||value.config.classes.length!==value.config.expected_output_classes} onChange={e=>classification({class_mapping_confirmed:e.target.checked})}/>I verified the trained output class order</label>
         </fieldset>:<fieldset disabled={disabled}>
           <legend>Detection parameters</legend>
+          <label>CPU threads<input type="number" min="1" max="32" value={value.config.cpu_threads} onChange={e=>detection({cpu_threads:Number(e.target.value)})}/></label>
           <label>Image size<input type="number" min="32" max="4096" value={value.config.image_size} onChange={e=>detection({image_size:Number(e.target.value)})}/></label>
           <label>Global confidence<input type="number" min="0.00001" max="1" step="0.001" value={value.config.confidence} onChange={e=>detection({confidence:Number(e.target.value)})}/></label>
           <label>IoU threshold<input type="number" min="0.01" max="1" step="0.01" value={value.config.iou} onChange={e=>detection({iou:Number(e.target.value)})}/></label>

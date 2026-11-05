@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 import uuid
 from datetime import datetime, timezone
@@ -10,12 +9,16 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
 
-from app.api.dependencies import _manifest, _sample
+from app.api.dependencies import _manifest, _require, _sample
 from app.core.config import settings
+from app.core.data_operations import run_data_io
+from app.core.identifiers import validate_dataset_id
 from app.core.workers import WorkLane, run_worker
 from app.models.inspection import JobState, RunInspectionRequest, SampleInspection
+from app.persistence.job_archive import cancel_archived_job
 from app.services import storage_service
 from app.services.bv_scripts import available_scripts, validate_requested_script
+from app.services.dataset_uploads import copy_frame_upload
 from app.services.frame_inspection import (
     frame_transaction,
     run_frame_step,
@@ -26,8 +29,12 @@ from app.services.jobs import (
     JOBS,
     TASKS,
     cancel_job,
+    check_job_admission,
+    compact_completed_jobs,
+    get_job,
     get_results,
     live_snapshot,
+    manual_baseline,
     new_job,
     publish_single_inspection,
     start_job,
@@ -49,11 +56,13 @@ async def inspect_frame(
     one HALCON execution. Folder jobs call the same bridge sequentially for
     each logical lens rather than passing a directory to HALCON.
     """
+    _require("Operator")
     uploads = {"h": bright_field, "d": dark_field, "n": spot, "p": phase_contrast}
     with tempfile.TemporaryDirectory(
         prefix="lens-frame-", dir=settings.storage_path
     ) as temporary:
         paths = {}
+        remaining = settings.max_frame_mb * 1024 * 1024
         for channel, upload in uploads.items():
             suffix = Path(upload.filename or "frame.tif").suffix.lower()
             if suffix not in {".tif", ".tiff", ".bmp"}:
@@ -62,7 +71,10 @@ async def inspect_frame(
             with target.open("wb") as output:
                 # Keep large TIFF copies off the event loop, and wait for an
                 # in-flight copy before cancellation can remove its temp file.
-                await run_worker(WorkLane.IO, shutil.copyfileobj, upload.file, output)
+                copied = await run_worker(
+                    WorkLane.IO, copy_frame_upload, upload.file, output, remaining
+                )
+                remaining -= copied
             paths[channel] = str(target)
         async with frame_transaction():
             try:
@@ -83,6 +95,7 @@ async def inspect_frame(
 async def inspect_one(
     dataset_id: str, sample_id: str, req: RunInspectionRequest | None = None
 ):
+    _require("Operator")
     try:
         validate_requested_script(
             req.script if req else None, req.lens_type if req else None
@@ -91,7 +104,10 @@ async def inspect_one(
         raise HTTPException(422, str(error)) from error
     m = _manifest(dataset_id)
     s = _sample(m, sample_id)
+    check_job_admission()
     async with frame_transaction():
+        # A waiting request may have been admitted before an archive failure.
+        check_job_admission()
         try:
             rows = await run_frame_step(
                 inspect_sample, s, req.channels if req else None
@@ -113,12 +129,15 @@ async def inspect_one(
             created_at=datetime.now(timezone.utc),
         )
         await run_recording_step(storage_service.enqueue_store, m, s, result)
-        publish_single_inspection(m, result)
+        baseline = await manual_baseline(m)
+        publish_single_inspection(m, result, baseline)
+    await compact_completed_jobs()
     return result
 
 
 @router.post("/inspect/{dataset_id}/run", response_model=JobState)
 async def inspect_run(dataset_id: str, req: RunInspectionRequest):
+    _require("Operator")
     try:
         validate_requested_script(req.script, req.lens_type)
     except ValueError as error:
@@ -142,6 +161,7 @@ async def inspect_run(dataset_id: str, req: RunInspectionRequest):
                 "Please wait for the current inspection frame to finish before starting this dataset again",
             )
     m = _manifest(dataset_id)
+    check_job_admission()
     total = min(len(m.samples), req.max_samples) if req.max_samples else len(m.samples)
     job = new_job(dataset_id, total)
     start_job(
@@ -160,16 +180,23 @@ def bv_scripts():
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobState)
 async def cancel(job_id: str):
-    if job_id not in JOBS:
+    _require("Operator")
+    if job_id in JOBS:
+        return cancel_job(job_id)
+    archived = await run_data_io(cancel_archived_job, job_id)
+    if archived is None:
         raise HTTPException(404, "Unknown job")
-    return cancel_job(job_id)
+    return archived
 
 
 @router.get("/jobs/{job_id}", response_model=JobState)
-def job(job_id: str):
-    if job_id not in JOBS:
+async def job(job_id: str):
+    record = JOBS.get(job_id)
+    if record is None:
+        record = await run_data_io(get_job, job_id)
+    if record is None:
         raise HTTPException(404, "Unknown job")
-    return JOBS[job_id]
+    return record
 
 
 @router.get("/inspection/live")
@@ -184,5 +211,9 @@ async def inspection_live(
 
 
 @router.get("/results/{dataset_id}")
-def results(dataset_id: str, limit: int = 1000):
-    return {"items": get_results(dataset_id, limit)}
+async def results(dataset_id: str, limit: int = 1000):
+    try:
+        validate_dataset_id(dataset_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return {"items": await run_data_io(get_results, dataset_id, limit)}

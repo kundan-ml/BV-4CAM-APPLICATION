@@ -47,7 +47,7 @@ def save_focus_config(req: FocusConfig):
     state.FOCUS_CONFIG = req
     state.save_model("focus_config.json", req)
     state.add_log(
-        "info", f"Focus evaluation limits updated by {state.SESSION.username}"
+        "info", f"Focus evaluation limits updated by {state.current_session().username}"
     )
     return req
 
@@ -65,7 +65,7 @@ async def focus_check(req: FocusCheckRequest):
             req.channel,
             req.tab,
             state.FOCUS_CONFIG,
-            state.SESSION.role,
+            state.current_session().role,
         )
     except ValueError as error:
         raise HTTPException(422, str(error)) from error

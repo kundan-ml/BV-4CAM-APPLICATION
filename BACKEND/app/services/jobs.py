@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+from fastapi import HTTPException
+
+from app.core.config import settings
+from app.core.data_operations import run_data_io
+from app.core.workers import WorkLane, run_worker
 from app.models.datasets import DatasetManifest, SampleRecord
 from app.models.inspection import (
     ChannelInspection,
@@ -14,7 +20,13 @@ from app.models.inspection import (
     JobState,
     SampleInspection,
 )
-from app.persistence.results import append_result, read_results, result_path
+from app.persistence.job_archive import archive_jobs, archived_baseline, archived_job
+from app.persistence.results import (
+    append_result,
+    clear_results,
+    read_results,
+    result_path,
+)
 from app.services.catalog import load_manifest, manifest_path
 from app.services.frame_inspection import (
     frame_transaction,
@@ -36,6 +48,103 @@ LIVE_STREAM_ID = uuid.uuid4().hex
 LIVE_SEQUENCE = 0
 JOB_RESULTS: dict[str, list[dict]] = {}
 _INSPECTION_DATASETS: dict[str, tuple[int, bool]] = {}
+_CACHE_ERROR: str | None = None
+_COMPACTING = False
+
+
+def _overflow_jobs() -> list[str]:
+    # Preserve the newest visible terminal snapshot even while another dataset
+    # is running; slow clients must still be able to resync without lost rows.
+    terminal = [job for job in JOBS.values() if job.status not in {"queued", "running"}]
+    pinned = next((job.id for job in reversed(terminal) if _is_visible_job(job)), None)
+    entries = len(terminal)
+    rows = sum(len(JOB_RESULTS.get(job.id, [])) for job in terminal)
+    candidates = []
+    for job in terminal:
+        if (
+            entries <= settings.completed_job_cache_entries
+            and rows <= settings.completed_job_cache_rows
+        ):
+            break
+        task = TASKS.get(job.id)
+        if job.id == pinned or (task is not None and not task.done()):
+            continue
+        if SUBSCRIBERS.get(job.id):
+            continue
+        candidates.append(job.id)
+        entries -= 1
+        rows -= len(JOB_RESULTS.get(job.id, []))
+    return candidates
+
+
+def check_job_admission() -> None:
+    if _CACHE_ERROR and _overflow_jobs():
+        raise HTTPException(
+            503,
+            "Job archive is unavailable; correct storage before starting another inspection",
+        )
+    active = {
+        job.id for job in JOBS.values() if job.status in {"queued", "running"}
+    } | {job_id for job_id, task in TASKS.items() if not task.done()}
+    if len(active) >= settings.max_active_inspection_jobs:
+        raise HTTPException(
+            429, "Inspection queue is full; wait for an active job to finish"
+        )
+
+
+async def compact_completed_jobs() -> None:
+    """Freeze terminal records, archive off-loop, then recheck before eviction."""
+    global _CACHE_ERROR, _COMPACTING
+    if _COMPACTING:
+        return
+    identifiers = _overflow_jobs()
+    if not identifiers:
+        return
+    records = [
+        (JOBS[key].model_copy(deep=True), JOB_RESULTS.get(key, []))
+        for key in identifiers
+    ]
+    _COMPACTING = True
+    try:
+        await run_data_io(archive_jobs, records)
+    except Exception as error:
+        _CACHE_ERROR = str(error)
+        logging.getLogger(__name__).exception("Could not archive completed jobs")
+        # Keep the committed results. Admission backpressure prevents repeated
+        # completed runs growing memory indefinitely on a failed storage drive.
+        return
+    finally:
+        _COMPACTING = False
+    _CACHE_ERROR = None
+    still_eligible = set(_overflow_jobs())
+    for archived, rows in records:
+        current = JOBS.get(archived.id)
+        if (
+            current is not None
+            and current == archived
+            and archived.id in still_eligible
+        ):
+            JOBS.pop(archived.id, None)
+            JOB_RESULTS.pop(archived.id, None)
+    datasets = {job.dataset_id for job in JOBS.values()}
+    for dataset_id in list(_INSPECTION_DATASETS):
+        if dataset_id not in datasets:
+            _INSPECTION_DATASETS.pop(dataset_id, None)
+
+
+def get_job(job_id: str) -> JobState | None:
+    return JOBS.get(job_id) or archived_job(job_id)
+
+
+def job_cache_status() -> dict:
+    return {
+        "jobs_in_memory": len(JOBS),
+        "cached_result_rows": sum(len(rows) for rows in tuple(JOB_RESULTS.values())),
+        "completed_entry_limit": settings.completed_job_cache_entries,
+        "completed_row_limit": settings.completed_job_cache_rows,
+        "active_job_limit": settings.max_active_inspection_jobs,
+        "archive_error": _CACHE_ERROR,
+    }
 
 
 def _is_visible_job(job: JobState) -> bool:
@@ -56,6 +165,10 @@ def _is_visible_job(job: JobState) -> bool:
     visible = manifest.source_type != "setup-upload" and not (
         manifest.source_type == "upload" and manifest.name in setup_names
     )
+    # Setup uploads do not enter JOBS, so ordinary completed-job compaction
+    # alone cannot reclaim their visibility entries during repeated Focus use.
+    if job.dataset_id not in _INSPECTION_DATASETS and len(_INSPECTION_DATASETS) >= 256:
+        _INSPECTION_DATASETS.pop(next(iter(_INSPECTION_DATASETS)))
     _INSPECTION_DATASETS[job.dataset_id] = (modified, visible)
     return visible
 
@@ -127,13 +240,44 @@ def _publish_live(payload: dict) -> None:
 
 
 def history_cleared() -> None:
+    global _CACHE_ERROR
+    _CACHE_ERROR = None
+    JOBS.clear()
     JOB_RESULTS.clear()
     _INSPECTION_DATASETS.clear()
     _publish_live({"type": "snapshot", "job": None, "results": []})
 
 
+def _cached_manual_baseline(manifest: DatasetManifest) -> list[dict] | None:
+    for previous in reversed(JOBS.values()):
+        if (
+            previous.dataset_id == manifest.id
+            and previous.id in JOB_RESULTS
+            and _is_visible_job(previous)
+        ):
+            return JOB_RESULTS[previous.id]
+    return None
+
+
+def _persisted_manual_baseline(manifest: DatasetManifest) -> list[dict]:
+    rows = archived_baseline(manifest.id)
+    if rows is not None:
+        return rows
+    return get_results(manifest.id, limit=max(len(manifest.samples), 1))
+
+
+async def manual_baseline(manifest: DatasetManifest) -> list[dict]:
+    """Read evicted baselines off-loop while the manual frame barrier is held."""
+    cached = _cached_manual_baseline(manifest)
+    if cached is not None:
+        return cached
+    return await run_worker(WorkLane.IO, _persisted_manual_baseline, manifest)
+
+
 def publish_single_inspection(
-    manifest: DatasetManifest, result: SampleInspection
+    manifest: DatasetManifest,
+    result: SampleInspection,
+    baseline: list[dict] | None = None,
 ) -> None:
     """Share an idle manual completion without rewriting batch result files."""
     # A standalone frame must not supersede an active production tray, nor
@@ -158,17 +302,11 @@ def publish_single_inspection(
     )
     if not _is_visible_job(job):
         return
-    baseline = None
-    for previous in reversed(JOBS.values()):
-        if (
-            previous.dataset_id == manifest.id
-            and previous.id in JOB_RESULTS
-            and _is_visible_job(previous)
-        ):
-            baseline = JOB_RESULTS[previous.id]
-            break
+    cached = _cached_manual_baseline(manifest)
+    if cached is not None:
+        baseline = cached
     if baseline is None:
-        baseline = get_results(manifest.id, limit=max(len(manifest.samples), 1))
+        baseline = _persisted_manual_baseline(manifest)
     # Preserve prior results but replace repeated inspection of the same lens.
     # Appending the new completion makes the final row the current live frame.
     merged_by_id = {
@@ -207,7 +345,7 @@ async def publish(job_id: str, payload: dict):
 
 def new_job(dataset_id: str, total: int) -> JobState:
     # Clear rerun data before announcing the queued job to late-joining tabs.
-    _result_file(dataset_id).write_text("", encoding="utf-8")
+    clear_results(dataset_id)
     job = JobState(
         id=uuid.uuid4().hex[:12],
         dataset_id=dataset_id,
@@ -394,6 +532,7 @@ async def run_job(
         job.finished_at = datetime.now(timezone.utc)
         add_log("error", f"Job {job.id} failed: {exc}")
         await publish(job_id, {"type": "failed", "job": job.model_dump(mode="json")})
+    await compact_completed_jobs()
 
 
 def start_job(

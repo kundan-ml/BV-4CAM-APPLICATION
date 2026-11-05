@@ -6,24 +6,28 @@ or write to the application's history/storage.
 from __future__ import annotations
 
 import asyncio
-from contextlib import ExitStack
-from copy import deepcopy
-from datetime import datetime, timezone
 import importlib
 import io
-from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import ExitStack
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 
+from app.core.config import settings
+from app.models.schemas import (
+    DatasetManifest,
+    FilenameMetadata,
+    ImageRecord,
+    RunInspectionRequest,
+    SampleRecord,
+)
 from fastapi import UploadFile
 from PIL import Image
-
-from app.core.config import settings
-from app.models.schemas import DatasetManifest, FilenameMetadata, ImageRecord, RunInspectionRequest, SampleRecord
-
 
 CHANNELS = ("h", "d", "n", "p")
 
@@ -50,6 +54,9 @@ class IsolatedFrameFixture:
         self.patches.enter_context(patch.object(settings, "storage_root", self.temporary.name))
         self.patches.enter_context(patch.object(settings, "halcon_bridge_lib", ""))
         self.adapter = importlib.import_module("app.services.halcon_adapter")
+        from app.models.auth import UserSession
+        from app.services import system_state
+        self.patches.enter_context(patch.object(system_state, "SESSION", UserSession(username="frame-fixture",role="Operator",logged_in=True)))
         self.bridge = FakeBridge({"status": "OK", "defects": [], "measurements": {}})
         self.patches.enter_context(patch.object(self.adapter, "BRIDGE", self.bridge))
         self.quads = [self.make_quad(index) for index in range(1, 6)]

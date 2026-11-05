@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import shutil
+import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +14,8 @@ from fastapi.responses import FileResponse
 
 from app.api.dependencies import _manifest, _require, _sample
 from app.core.config import settings
+from app.core.data_operations import active_data_operations
+from app.core.upload_workers import active_upload_operations
 from app.models.history import RingBufferArchiveRequest, SnapshotRequest
 from app.services import system_state as state
 from app.services.frame_inspection import frame_transaction
@@ -68,6 +72,14 @@ async def clear_history():
 
 
 def _clear_history():
+    if active_data_operations():
+        raise HTTPException(
+            409, "Wait for history archive operations to finish before clearing history"
+        )
+    if active_upload_operations():
+        raise HTTPException(
+            409, "Wait for the current dataset upload to finish before clearing history"
+        )
     active_jobs = [
         job.id for job in JOBS.values() if job.status in {"queued", "running"}
     ]
@@ -98,7 +110,8 @@ def _clear_history():
             removed[folder] = 0
         target.mkdir(parents=True, exist_ok=True)
     state.add_log(
-        "warning", f"Inspection history cleared by {state.SESSION.username}: {removed}"
+        "warning",
+        f"Inspection history cleared by {state.current_session().username}: {removed}",
     )
     history_cleared()
     return {"ok": True, "removed": removed}
@@ -106,12 +119,14 @@ def _clear_history():
 
 @router.get("/actions/archive/{dataset_id}")
 def archive(dataset_id: str):
+    _require("Operator")
     m = _manifest(dataset_id)
     folder = settings.storage_path / "archives"
     folder.mkdir(parents=True, exist_ok=True)
+    label = re.sub(r"[^A-Za-z0-9_-]+", "_", m.name).strip("_")[:80] or "inspection"
     target = (
         folder
-        / f"{m.name.replace(' ', '_')}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+        / f"{label}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:12]}.zip"
     )
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         for s in m.samples:

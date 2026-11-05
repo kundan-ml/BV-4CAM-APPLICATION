@@ -20,9 +20,11 @@ export async function GET(){
 }
 
 export async function PUT(request:Request){
+  const origin=request.headers.get('origin');
+  if(request.headers.get('sec-fetch-site')==='cross-site'||(origin!==null&&origin!==new URL(request.url).origin))return NextResponse.json({error:'Cross-origin UI changes are not allowed.'},{status:403});
   try{
     const backend=getBackendApiUrl();
-    const sessionResponse=await fetch(`${backend}/auth/current`,{cache:'no-store'});
+    const sessionResponse=await fetch(`${backend}/auth/current`,{cache:'no-store',headers:{cookie:request.headers.get('cookie')||'',authorization:request.headers.get('authorization')||''}});
     const session=sessionResponse.ok?await sessionResponse.json():null;
     if(!canCustomizeInterface(session?.role,session?.logged_in===true))return NextResponse.json({error:'Superuser permission required to change the interface.'},{status:403});
     const preferences=await request.json();

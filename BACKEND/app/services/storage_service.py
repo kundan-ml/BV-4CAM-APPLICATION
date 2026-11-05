@@ -207,7 +207,7 @@ def _enqueue_images(
                 "saved_at": datetime.now(timezone.utc).isoformat(),
                 "installation": state.SYSTEM_SETTINGS.installation_name,
                 "station": state.SYSTEM_SETTINGS.station_name,
-                "user": state.SESSION.username,
+                "user": state.current_session().username,
             },
         )
         queue.enqueue(request, baseline)
@@ -481,7 +481,7 @@ def _maybe_store(
                 "saved_at": datetime.now(timezone.utc).isoformat(),
                 "installation": state.SYSTEM_SETTINGS.installation_name,
                 "station": state.SYSTEM_SETTINGS.station_name,
-                "user": state.SESSION.username,
+                "user": state.current_session().username,
             }
             channel_result = next(
                 (item for item in result.channels if item.channel == ch), None

@@ -3,6 +3,7 @@
   "worker_timeout_seconds": 300,
   "model_path": "models/ml/epoch26.pt",
   "device": "auto",
+  "cpu_threads": 2,
   "channels": ["h", "d", "n", "p"],
   "image_size": 1536,
   "confidence": 0.005,

@@ -4,6 +4,7 @@ import json
 import threading
 import warnings
 from collections import deque
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,6 +54,16 @@ IMAGE_FILTERS = _load_model(
 FOCUS_CONFIG = _load_model("focus_config.json", FocusConfig, FocusConfig())
 STORAGE_RUNTIME = _load_model("storage_runtime.json", StorageRuntime, StorageRuntime())
 SESSION = _load_model("session.json", UserSession, UserSession())
+REQUEST_SESSION: ContextVar[UserSession | None] = ContextVar(
+    "bv4cam_request_user", default=None
+)
+
+
+def current_session() -> UserSession:
+    # Direct station-local commands/tests may provide SESSION explicitly. HTTP
+    # requests always bind an authenticated user or NoUser in their own context.
+    scoped = REQUEST_SESSION.get()
+    return scoped if scoped is not None else SESSION
 
 
 def save_model(name: str, obj):
@@ -111,6 +122,7 @@ def get_logs(limit: int = 200):
 
 
 def can(required: str) -> bool:
-    return (SESSION.logged_in or required == "NoUser") and has_role(
-        SESSION.role, required
+    session = current_session()
+    return (session.logged_in or required == "NoUser") and has_role(
+        session.role, required
     )

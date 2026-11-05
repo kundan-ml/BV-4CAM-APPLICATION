@@ -29,16 +29,30 @@ class Settings(BaseSettings):
     app_host: str = "0.0.0.0"
     app_port: int = Field(default=8000, ge=1, le=65535)
     app_access_log: bool = True
+    session_ttl_minutes: int = Field(default=480, ge=5, le=10080)
+    session_cookie_secure: bool = False
+    login_attempts_per_minute: int = Field(default=20, ge=1, le=1000)
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     storage_root: str = "./storage"
     halcon_bridge_lib: str = ""
     halcon_root: str = ""
     halcon_license_file: str = ""
     halcon_arch: str = ""
+    halcon_request_timeout_s: float = Field(default=30, ge=0.1, le=600)
+    halcon_startup_timeout_s: float = Field(default=60, ge=1, le=300)
     dsm_algo_dir: str = ""
     allow_arbitrary_local_paths: bool = True
     max_upload_mb: int = 4096
     max_upload_files: int = Field(default=20000, ge=4, le=50000)
+    max_frame_mb: int = Field(default=128, ge=1, le=4096)
+    max_http_requests: int = Field(default=128, ge=4, le=2048)
+    max_websocket_connections: int = Field(default=64, ge=1, le=1024)
+    max_concurrent_imports: int = Field(default=8, ge=1, le=64)
+    storage_min_free_mb: int = Field(default=256, ge=0, le=1048576)
+    request_body_timeout_s: int = Field(default=120, ge=5, le=3600)
+    max_active_inspection_jobs: int = Field(default=8, ge=1, le=64)
+    completed_job_cache_entries: int = Field(default=64, ge=1, le=1024)
+    completed_job_cache_rows: int = Field(default=4096, ge=1, le=100000)
     auto_create_demo: bool = False
     default_job_delay_ms: int = 120
     frontend_enabled: bool = Field(default_factory=portable_mode)

@@ -38,7 +38,7 @@ def _report(
             f"Camera head {camera_head} | {escape(manifest.name)}", styles["Heading2"]
         ),
         Paragraph(
-            f"Generated {datetime.now(timezone.utc).isoformat()} | User {escape(state.SESSION.username)}",
+            f"Generated {datetime.now(timezone.utc).isoformat()} | User {escape(state.current_session().username)}",
             small,
         ),
         Paragraph(f"Sample: {escape(sample.base_name if sample else 'n/a')}", small),
