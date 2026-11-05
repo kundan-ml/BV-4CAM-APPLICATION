@@ -25,7 +25,13 @@ BACKEND_DIR = Path(__file__).resolve().parent
 DEFAULT_FRONTEND_DIR = BACKEND_DIR.parent / "FRONTEND" / "NEW"
 FRONTEND_DIST_DIR = ".next-portable"
 APP_NAME = "LensInspection"
-DEFAULT_FILES = ("status-symbol-legend.json", "tray-layout.json")
+DEFAULT_FILES = ("status-symbol-legend.json", "tray-layout.json", "ml-inspection.json", "classification-inspection.json")
+ML_WORKER_FILES = (
+    "ml_worker.py", "app/__init__.py", "app/core/__init__.py",
+    "app/core/runtime_paths.py", "app/engines/__init__.py",
+    "app/engines/ml_config.py", "app/engines/yolov8.py", "app/engines/ml_process.py",
+    "app/engines/classification_config.py", "app/engines/classification.py",
+)
 MANUAL_FILENAME = "Oklin3-Handbuch_V8.0_en.pdf"
 ALGORITHM_EXTENSIONS = frozenset({".hdev", ".hdvp", ".hdpl"})
 EXCLUDED_PARTS = frozenset({".git", ".cache", "__pycache__"})
@@ -184,6 +190,12 @@ def stage_resources(frontend: Path, node: Path, node_details: dict[str, str], st
     (resources / "config").mkdir(parents=True)
     for filename in DEFAULT_FILES:
         shutil.copy2(BACKEND_DIR / "config" / filename, resources / "config" / filename)
+    # A configured external ML Python needs only these small source adapters,
+    # not the private model weights, HALCON SDK or the entire backend service.
+    for filename in ML_WORKER_FILES:
+        target = resources / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(BACKEND_DIR / filename, target)
     manual = BACKEND_DIR / MANUAL_FILENAME
     if manual.is_file():
         shutil.copy2(manual, resources / MANUAL_FILENAME)

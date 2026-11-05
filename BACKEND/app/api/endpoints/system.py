@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 
 from app.api.dependencies import _require, _require_setup
 from app.core.config import settings
+from app.engines.selection import validate_selected_ml as validate_ml_available
 from app.models.system import (
     FeatureCapability,
     ModeRequest,
@@ -25,12 +26,23 @@ router = APIRouter()
 @router.get("/health")
 def health():
     bridge = getattr(BRIDGE, "version", "unknown")
+    mode = state.SYSTEM_SETTINGS.inspection_model_type
+    inspection_error = None
+    if mode in {"ml", "both"}:
+        try:
+            validate_ml_available()
+        except (OSError, ValueError) as error:
+            inspection_error = str(error)
     return {
         "ok": True,
         "service": settings.app_name,
         "bridge": bridge,
         "halcon_ready": bridge != "dsm-halcon-unavailable",
         "halcon_error": getattr(BRIDGE, "reason", None),
+        "inspection_model_type": mode,
+        "inspection_ready": inspection_error is None
+        and (mode == "ml" or bridge != "dsm-halcon-unavailable"),
+        "inspection_error": inspection_error,
         "mode": state.MODE,
         "user": state.SESSION.model_dump(),
     }
@@ -140,6 +152,23 @@ def get_settings():
 def put_settings(req: SystemSettings):
     _require_setup()
     _require("Service")
+    if (req.inspection_model_type, req.ml_model_type) != (
+        state.SYSTEM_SETTINGS.inspection_model_type,
+        state.SYSTEM_SETTINGS.ml_model_type,
+    ):
+        from app.services.jobs import JOBS, TASKS
+
+        if any(job.status in {"running", "queued"} for job in JOBS.values()) or any(
+            not task.done() for task in TASKS.values()
+        ):
+            raise HTTPException(
+                409, "Finish or stop the current inspection before changing model type"
+            )
+        if req.inspection_model_type in {"ml", "both"}:
+            try:
+                validate_ml_available(req.ml_model_type)
+            except (OSError, ValueError) as error:
+                raise HTTPException(422, str(error)) from error
     try:
         persist_settings(settings.storage_path, req, state.SESSION)
     except OSError as exc:
@@ -186,8 +215,15 @@ def version_info():
         software_version="1.0.0",
         parameter_versions={},
         library_version=bridge,
-        machine_learning_active=False,
-        ml_model_id="",
+        machine_learning_active=state.SYSTEM_SETTINGS.inspection_model_type
+        in {"ml", "both"},
+        ml_model_id=(
+            "classification"
+            if state.SYSTEM_SETTINGS.ml_model_type == "classification"
+            else "epoch26"
+        )
+        if state.SYSTEM_SETTINGS.inspection_model_type in {"ml", "both"}
+        else "",
         smart_cuvette_memory_active=False,
         last_registration=reg.get("created_at", "not registered"),
         lookup_table="",

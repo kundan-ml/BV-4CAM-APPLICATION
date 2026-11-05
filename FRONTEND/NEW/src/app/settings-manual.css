@@ -1,5 +1,47 @@
 /* Scoped manual controls; existing application/theme tokens remain authoritative. */
+.settingsInspectionFields{display:flex;min-height:0;flex-direction:column;justify-content:center;gap:20px;padding:24px;overflow:auto}.settingsInspectionHeading small{font-size:10px;font-weight:750;letter-spacing:.12em;color:var(--accent)}.settingsInspectionHeading h3{margin:8px 0;color:var(--text-primary);font-size:23px}.settingsInspectionHeading p,.settingsInspectionNote p{margin:0;color:var(--text-secondary);font-size:12px;line-height:1.6}.settingsModelOptions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border:0;margin:0;padding:0}.settingsModelOption{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-height:156px;padding:20px;border:1px solid var(--border);border-radius:12px;background:var(--surface-elevated);color:var(--text-primary);cursor:pointer;transition:background .2s,border-color .2s,box-shadow .2s}.settingsModelOption.selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface-elevated));box-shadow:0 5px 20px color-mix(in srgb,var(--accent) 12%,transparent)}.settingsModelOption>svg{width:27px;height:27px;color:var(--accent)}.settingsModelOption>b{font-size:16px}.settingsModelOption>span{font-size:11px;line-height:1.4;color:var(--text-secondary)}.settingsModelOption>input{position:absolute;right:16px;top:16px;accent-color:var(--accent);width:17px;height:17px}.settingsModelOption:focus-within{outline:2px solid var(--accent);outline-offset:3px}.settingsModelOptions:disabled .settingsModelOption{cursor:default;opacity:.7}.settingsInspectionNote{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:9px;background:var(--surface-hover)}.settingsInspectionNote svg{width:22px;height:22px;flex:none;color:var(--accent)}.settingsInspectionConfig{color:var(--text-muted);font-size:10px;overflow-wrap:anywhere}@media(max-width:650px){.settingsInspectionFields{padding:14px;gap:12px}.settingsModelOptions{gap:8px}.settingsModelOption{min-height:140px;padding:12px}.settingsModelOption>b{font-size:13px}.settingsModelOption>span{font-size:10px}.settingsInspectionHeading h3{font-size:19px}.settingsManualTabs>span{display:none}}@media(max-height:650px){.settingsInspectionFields{gap:12px;padding:14px}.settingsModelOption{min-height:122px;gap:8px;padding:14px}.settingsInspectionHeading h3{font-size:19px}}
 .settingsManualWindow{height:min(682px,calc(100dvh - 28px))}
+.mlClassRow .mlClassMapping{display:grid;gap:4px}.mlClassMapping>small{font-size:8px;color:var(--text-muted)}.mlClassMapping>span{display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px}.mlConfigurationEditor .mlClassMapping input{min-height:29px;font-size:10px;padding:4px}.mlConfigurationEditor .mlClassMapping button{justify-self:start;min-height:24px;padding:2px 5px;background:transparent;color:var(--text-muted);font-size:8px}
+.settingsMLModelPicker{display:flex;align-items:flex-end;gap:12px}
+.settingsMLModelPicker>label{display:grid;gap:6px;flex:1;min-width:0;font-size:10px;font-weight:700;color:var(--text-secondary)}
+.settingsMLModelPicker select,.mlConfigurationEditor input:not([type=checkbox]),.mlConfigurationEditor select{width:100%;min-width:0;min-height:34px;padding:6px 9px;border:1px solid var(--border);border-radius:5px;background:var(--surface-elevated);color:var(--text-primary);font-size:11px;color-scheme:inherit}
+.settingsMLModelPicker button,.mlConfigurationEditor button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:7px 12px;border:1px solid color-mix(in srgb,var(--primary) 40%,var(--border));border-radius:6px;background:color-mix(in srgb,var(--primary) 9%,var(--surface-elevated));color:var(--text-primary);font-size:10px;font-weight:700;cursor:pointer}
+.settingsMLModelPicker button svg,.mlConfigurationEditor button svg{width:14px;height:14px}
+.settingsMLModelPicker :focus-visible,.mlConfigurationEditor :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.settingsMLModelPicker button:disabled,.mlConfigurationEditor button:disabled,.settingsManualTabs button:disabled{opacity:.5;cursor:default}
+.mlConfigurationEditor{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;min-height:0;min-width:0;padding:14px}
+.mlEditorHeading{display:flex;align-items:center;gap:12px}.mlEditorHeading>div{flex:1;min-width:0}.mlEditorHeading small{font-size:8px;letter-spacing:.1em;color:var(--primary)}.mlEditorHeading h3{font-size:17px;color:var(--text-primary);margin:4px 0 0}
+.mlEditorBody{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.mlEditorParameters{display:grid;align-content:start;gap:12px;min-width:0}
+.mlConfigurationEditor fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:10px;margin:0;padding:12px;border:1px solid var(--border);border-radius:8px;min-width:0}
+.mlConfigurationEditor legend{padding:0 5px;color:var(--text-primary);font-size:11px;font-weight:700}
+.mlConfigurationEditor label{display:grid;align-content:start;gap:5px;min-width:0;color:var(--text-secondary);font-size:10px}
+.mlConfigurationEditor label>small{font-size:9px;line-height:1.4;color:var(--text-muted)}
+.mlConfigurationEditor .mlWide{grid-column:1/-1}
+.mlChannelOptions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.mlChannelOptions>span{grid-column:1/-1;font-size:10px;color:var(--text-secondary)}
+.mlChannelOptions>label,.mlConfigurationEditor .mlCheck{display:flex;align-items:center;gap:6px;font-size:10px;line-height:1.4}.mlChannelOptions>label small{margin-left:auto;font-size:9px;color:var(--text-muted)}
+.mlConfigurationEditor input[type=checkbox]{accent-color:var(--primary);flex:none;width:14px;height:14px;margin:2px}
+.mlConfigurationEditor .mlClassParameters{display:flex;flex-direction:column;gap:10px;align-self:start}
+.mlClassParameters>p{margin:0;font-size:10px;color:var(--text-muted);line-height:1.4}
+.mlClassNotice{display:flex;align-items:flex-start;gap:6px;padding:8px;border-radius:5px;background:var(--surface-hover);color:var(--text-secondary);font-size:10px;line-height:1.4}.mlClassNotice svg{width:14px;height:14px;flex:none;color:var(--primary)}
+.mlClassTable{display:grid;gap:5px}.mlClassRow{display:grid;grid-template-columns:minmax(0,1fr) 82px 67px;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border)}
+.mlClassRow>span{display:flex;align-items:center;gap:6px;min-width:0;font-size:10px;line-height:1.4;color:var(--text-secondary);overflow-wrap:anywhere}.mlClassRow>span>b{flex:none;min-width:27px;color:var(--primary);font-size:10px}
+.mlClassTableHeading{border:0;padding:0 0 3px}.mlClassTableHeading>span{font-size:8px;font-weight:700;letter-spacing:.05em;color:var(--text-muted)}
+.mlEditorFooter{display:flex;align-items:center;gap:12px;padding-top:8px;border-top:1px solid var(--border)}.mlEditorFooter p{flex:1;margin:0;font-size:10px;line-height:1.4;color:var(--text-secondary)}.mlEditorFooter .is-error{color:var(--error,#ff5252)}.mlEditorFooter button{flex:none}
+.mlEditorEmpty{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--text-secondary);font-size:12px}
+@media(max-height:750px){.settingsInspectionFields{gap:12px;padding:16px}.settingsModelOption{min-height:124px;gap:8px;padding:16px}}
+@media(max-width:800px){.mlEditorBody{grid-template-columns:1fr}.mlClassRow{grid-template-columns:minmax(0,1fr) 90px 80px}.settingsMLModelPicker{gap:8px}}
+.settingsEnableEditing{display:inline-flex;align-items:center;justify-content:center;flex:none;gap:6px;min-height:34px;margin-left:12px;padding:6px 11px;border:1px solid color-mix(in srgb,var(--primary) 55%,var(--border));border-radius:6px;background:color-mix(in srgb,var(--primary) 12%,var(--surface-elevated));color:var(--text-primary);font-size:10px;font-weight:700;cursor:pointer;transition:background .18s,border-color .18s}
+.settingsEnableEditing svg{width:14px;height:14px;color:var(--primary)}
+.settingsEnableEditing:hover{background:color-mix(in srgb,var(--primary) 22%,var(--surface-elevated))}
+.settingsEnableEditing:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+.settingsEnableEditing:disabled{cursor:wait;opacity:.65}
+@media(max-width:800px){.settingsManualWindow .settingsContext>span:not(.settingsContextNote){min-width:80px;margin-right:10px;padding-right:10px}.settingsEnableEditing{margin-left:8px;padding:6px 8px}}
+.settingsInspectionHeading small,.settingsModelOption>svg,.settingsInspectionNote>svg{color:var(--primary)}
+.settingsModelOption.selected{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 10%,var(--surface-elevated));box-shadow:0 5px 20px color-mix(in srgb,var(--primary) 12%,transparent)}
+.settingsModelOption>input{accent-color:var(--primary)}
+.settingsModelOption:focus-within{outline-color:var(--primary)}
+.settingsModelOptions>legend{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .settingsManualWindow .settingsForm{grid-template-rows:40px minmax(0,1fr) 58px}
 .settingsManualWindow .settingsFields[hidden]{display:none}
 .settingsManualWindow .settingsFields{grid-template-rows:minmax(195px,1fr) minmax(195px,1fr)}

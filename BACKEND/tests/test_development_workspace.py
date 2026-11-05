@@ -60,6 +60,19 @@ class DevelopmentWorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Service exited"):
             develop.wait_ready("http://127.0.0.1:1", child, timeout=1)
 
+    @unittest.skipIf(os.name == "nt", "POSIX reusable socket semantics")
+    def test_closed_http_connections_do_not_make_a_released_port_look_busy(self):
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            with socket.create_connection(("127.0.0.1", port)) as client:
+                connection, _ = listener.accept()
+                connection.close()  # Server actively closes, leaving TIME_WAIT.
+                self.assertEqual(client.recv(1), b"")
+        develop.assert_free_port(port)
+
     def test_only_one_development_session_can_own_a_workspace(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "session.lock"
@@ -103,6 +116,21 @@ class DevelopmentWorkspaceTests(unittest.TestCase):
             self.assertIs(develop.start_halcon_backend(lambda: child, prompt, "http://127.0.0.1:8000"), child)
         prompt.assert_not_called()
         stop.assert_not_called()
+
+    def test_ml_only_ready_backend_does_not_request_a_halcon_licence(self):
+        child, prompt = Mock(), Mock()
+        with patch.object(develop, "wait_ready", return_value={"halcon_ready": False, "inspection_model_type": "ml", "inspection_ready": True}), patch.object(develop, "stop_owned") as stop:
+            self.assertIs(develop.start_halcon_backend(lambda: child, prompt, "http://127.0.0.1:8000"), child)
+        prompt.assert_not_called()
+        stop.assert_not_called()
+
+    def test_missing_ml_runtime_is_not_misreported_as_a_halcon_licence_error(self):
+        child, prompt = Mock(), Mock()
+        with patch.object(develop, "wait_ready", return_value={"halcon_ready": False, "inspection_model_type": "ml", "inspection_ready": False, "inspection_error": "ML model missing"}), patch.object(develop, "stop_owned") as stop:
+            with self.assertRaisesRegex(RuntimeError, "ML model missing"):
+                develop.start_halcon_backend(lambda: child, prompt, "http://127.0.0.1:8000")
+        prompt.assert_not_called()
+        stop.assert_called_once_with(child)
 
     def test_ui_only_preview_is_explicit_and_does_not_fake_halcon_readiness(self):
         child, prompt = Mock(), Mock()

@@ -47,6 +47,10 @@ class PortableBuildTests(unittest.TestCase):
         (backend / "packaging" / "config.example.json").write_text('{"app_port":8000}', encoding="utf-8")
         (backend / builder.MANUAL_FILENAME).write_bytes(b"%PDF-fixture")
         (backend / "portable.py").write_text("# entry fixture", encoding="utf-8")
+        for filename in builder.ML_WORKER_FILES:
+            path = backend / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# isolated ML resource fixture", encoding="utf-8")
         (backend / "PORTABLE_DEPLOYMENT.md").write_text("Fixture documentation", encoding="utf-8")
         return backend
 

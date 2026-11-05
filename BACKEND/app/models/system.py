@@ -14,6 +14,8 @@ class ModeRequest(BaseModel):
 
 
 class SystemSettings(BaseModel):
+    inspection_model_type: Literal["rule-based", "ml", "both"] = "rule-based"
+    ml_model_type: Literal["detection", "classification"] = "detection"
     station_name: str = "Station 2"
     line_name: str = "GDL6BV2"
     installation_name: str = "Lens Inspection Lab"

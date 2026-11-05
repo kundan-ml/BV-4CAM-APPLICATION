@@ -1,18 +1,226 @@
-"""Reserved YOLOv8 detection adapter. Deliberately not a simulated detector.
+"""Epoch-26 adapter: original thresholds/prediction flags, no GT folder routing.
 
-Replace this provider when validated weights, illumination selection, class
-mapping and calibrated coordinate mapping are available. No ultralytics import
-or weights download happens during backend startup.
+One lens at a time, batch size one. No placeholder images, model downloads,
+drawing, reports or image writes on the inference critical path.
 """
 
+from __future__ import annotations
+
+import math
+import os
+import threading
+import time
 from collections.abc import Mapping
+
+from app.engines.ml_config import MLConfig, load_ml_config
 
 
 class YoloV8Engine:
-    version = "yolov8-not-configured"
+    version = "yolov8-epoch26"
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._model = None
+        self._key = None
+        self._device = "cpu"
+        self._worker = None
+
+    def _load_model(self, config: MLConfig):
+        path = config.weights_path()
+        if path.suffix.lower() != ".pt" or not path.is_file():
+            raise ValueError(f"ML weights not found: {path}")
+        key = (
+            str(path),
+            path.stat().st_mtime_ns,
+            path.stat().st_size,
+            config.model_dump_json(),
+        )
+        if key == self._key:
+            return self._model
+        os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
+        os.environ["YOLO_OFFLINE"] = "true"
+        os.environ["YOLO_AUTOINSTALL"] = "false"
+        os.environ.setdefault("YOLO_CONFIG_DIR", str(path.parent / ".ultralytics"))
+        try:
+            import torch
+            from ultralytics import YOLO
+        except ImportError as error:
+            raise RuntimeError(
+                "Install BACKEND/requirements-ml.txt before running ML inspection"
+            ) from error
+        device = "0" if torch.cuda.is_available() else "cpu"
+        if config.device != "auto":
+            device = config.device
+        if config.half and device == "cpu":
+            raise ValueError(
+                "Half precision requires an accelerator; use half=false on CPU"
+            )
+        model = YOLO(str(path), task="detect")
+        names = model.names
+        actual = [names[index] for index in sorted(names)]
+        if actual != config.class_order:
+            raise ValueError(
+                f"ML model class order does not match ml-inspection.json: {actual}"
+            )
+        self._model, self._key, self._device = model, key, device
+        return model
 
     def inspect_lens(self, images: Mapping[str, str]) -> dict[str, object]:
-        raise NotImplementedError(
-            "YOLOv8 inspection is reserved, not enabled. Supply a validated model "
-            "adapter returning the existing status/defects/measurements contract."
-        )
+        config = load_ml_config()
+        if config.python_executable:
+            from app.engines.ml_process import MLWorker
+
+            with self._lock:
+                if (
+                    self._worker is None
+                    or self._worker.executable != config.python_executable
+                ):
+                    self.close()
+                    self._worker = MLWorker(config.python_executable)
+                return self._worker.inspect(dict(images), config.worker_timeout_seconds)
+        return self.inspect_local(images, config)
+
+    def close(self):
+        if self._worker is not None:
+            self._worker.close()
+            self._worker = None
+
+    def inspect_local(
+        self, images: Mapping[str, str], config: MLConfig
+    ) -> dict[str, object]:
+        missing = [channel for channel in config.channels if channel not in images]
+        if missing:
+            raise ValueError("ML illumination missing: " + ", ".join(missing))
+        with self._lock:
+            started = time.perf_counter()
+            model = self._load_model(config)
+            model_load_ms = (time.perf_counter() - started) * 1000
+            try:
+                import cv2
+                import numpy as np
+            except ImportError as error:
+                raise RuntimeError(
+                    "ML image dependencies are missing; install requirements-ml.txt"
+                ) from error
+            defects = []
+            channel_statuses = {}
+            empty = []
+            inference_ms = 0.0
+            width = height = 0
+            for channel in config.channels:
+                # IMREAD_COLOR matches the supplied script, including its
+                # conversion of 16-bit TIFF pixels to 8-bit BGR.
+                image = cv2.imread(images[channel], cv2.IMREAD_COLOR)
+                if image is None:
+                    try:
+                        image = cv2.imdecode(
+                            np.fromfile(images[channel], dtype=np.uint8),
+                            cv2.IMREAD_COLOR,
+                        )
+                    except (OSError, ValueError) as error:
+                        raise ValueError(
+                            f"ML could not read {channel} image"
+                        ) from error
+                if image is None:
+                    raise ValueError(
+                        f"ML could not decode {channel} image; no placeholder inference was performed"
+                    )
+                image_height, image_width = image.shape[:2]
+                if not width:
+                    width, height = image_width, image_height
+                tick = time.perf_counter()
+                results = model.predict(
+                    source=image,
+                    conf=config.confidence,
+                    iou=config.iou,
+                    imgsz=config.image_size,
+                    device=self._device,
+                    agnostic_nms=False,
+                    half=config.half,
+                    max_det=config.max_detections,
+                    augment=config.augment,
+                    save=False,
+                    save_txt=False,
+                    verbose=False,
+                )
+                if len(results) != 1:
+                    raise ValueError(
+                        "ML must return exactly one prediction per illumination"
+                    )
+                rows = results[0].boxes.data.cpu().tolist()
+                inference_ms += (time.perf_counter() - tick) * 1000
+                accepted = []
+                for row in rows:
+                    if len(row) != 6 or not all(math.isfinite(value) for value in row):
+                        raise ValueError("ML returned invalid detection geometry")
+                    x1, y1, x2, y2, score, class_id = row
+                    index = int(class_id)
+                    if (
+                        index != class_id
+                        or not 0 <= index < len(config.class_order)
+                        or not 0 <= score <= 1
+                    ):
+                        raise ValueError("ML returned an invalid class/confidence")
+                    code = config.class_order[index]
+                    if np.float32(score) < config.thresholds[code]:
+                        continue
+                    x1, x2 = max(0, min(image_width, x1)), max(0, min(image_width, x2))
+                    y1, y2 = (
+                        max(0, min(image_height, y1)),
+                        max(0, min(image_height, y2)),
+                    )
+                    if x2 <= x1 or y2 <= y1:
+                        raise ValueError("ML returned an empty bounding box")
+                    fail = code in config.fail_classes
+                    accepted.append(code)
+                    defects.append(
+                        {
+                            "name": f"ML:{code}",
+                            "confidence": float(score),
+                            "bbox_xywh_norm": [
+                                x1 / image_width,
+                                y1 / image_height,
+                                (x2 - x1) / image_width,
+                                (y2 - y1) / image_height,
+                            ],
+                            "channel": channel,
+                            "source_engine": "ml",
+                            "severity": "major" if fail else "minor",
+                            "tolerance": "AT" if fail else "IT",
+                            "overlay_color": "#ff5252" if fail else "#35d982",
+                        }
+                    )
+                channel_statuses[channel] = (
+                    "NOK"
+                    if any(code in config.fail_classes for code in accepted)
+                    else "OK"
+                    if accepted
+                    else config.no_detection_status
+                )
+                if not accepted:
+                    empty.append(channel)
+            status = (
+                "NOK"
+                if "NOK" in channel_statuses.values()
+                else "WARN"
+                if "WARN" in channel_statuses.values()
+                else "OK"
+            )
+            return {
+                "status": status,
+                "defects": defects,
+                "engine": self.version,
+                "channel_statuses": channel_statuses,
+                "measurements": {
+                    "width_px": width,
+                    "height_px": height,
+                    "camera_count": len(images),
+                    "ml_model": config.weights_path().name,
+                    "ml_device": self._device,
+                    "ml_images_inspected": len(config.channels),
+                    "ml_detections": len(defects),
+                    "ml_no_detection_channels": ",".join(empty),
+                    "ml_inference_ms": round(inference_ms, 3),
+                    "ml_model_prepare_ms": round(model_load_ms, 3),
+                },
+            }

@@ -7,12 +7,16 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.engines.classification import ClassificationEngine
+from app.engines.combined import CombinedEngine
 from app.engines.halcon import HalconEngine
 from app.engines.native_halcon import NativeDsmHalconBridge, UnavailableHalconBridge
 from app.engines.registry import engines
+from app.engines.selection import selected_ml_engine
 from app.engines.yolov8 import YoloV8Engine
 from app.models.datasets import SampleRecord
 from app.models.inspection import ChannelInspection, DefectPrediction
+from app.services import system_state as state
 
 
 def build_bridge() -> NativeDsmHalconBridge | UnavailableHalconBridge:
@@ -31,6 +35,8 @@ def build_bridge() -> NativeDsmHalconBridge | UnavailableHalconBridge:
 BRIDGE = build_bridge()
 engines.register("halcon", lambda: HalconEngine(lambda: BRIDGE))
 engines.register("yolov8", YoloV8Engine)
+engines.register("classification", ClassificationEngine)
+engines.register("both", CombinedEngine)
 
 
 CHANNELS = ("h", "d", "n", "p")
@@ -48,7 +54,7 @@ class _NativeFrameResult(BaseModel):
 
 
 def inspect_frame_paths(
-    images: dict[str, str], *, engine_name: str = "halcon"
+    images: dict[str, str], *, engine_name: str | None = None
 ) -> dict[str, Any]:
     """One lens, four paths, one real bridge call; never infer an OK fallback."""
     missing = [channel for channel in CHANNELS if channel not in images]
@@ -61,13 +67,19 @@ def inspect_frame_paths(
     for channel, path in paths.items():
         if not Path(path).is_file():
             raise ValueError(f"The {channel} illumination image does not exist: {path}")
-    raw = engines.get(engine_name).inspect_lens(paths)
+    selected = (
+        engine_name
+        or {"rule-based": "halcon", "ml": selected_ml_engine(), "both": "both"}[
+            state.SYSTEM_SETTINGS.inspection_model_type
+        ]
+    )
+    raw = engines.get(selected).inspect_lens(paths)
     if not isinstance(raw, dict):
-        raise ValueError("HALCON returned an invalid frame result")
+        raise ValueError("Inspection engine returned an invalid frame result")
     if raw.get("error"):
         raise RuntimeError(str(raw["error"]))
     if not isinstance(raw.get("defects"), list):
-        raise ValueError("HALCON frame result must include a defects list")
+        raise ValueError("Inspection engine frame result must include a defects list")
     # Validate the native contract without discarding extra native fields or
     # inventing detections. Validation errors fail the inspection, not pass it.
     _NativeFrameResult.model_validate(raw)
@@ -126,6 +138,7 @@ def inspect_sample(
                     size_px=defect.get("size_px"),
                     position_text=defect.get("position_text"),
                     overlay_color=defect.get("overlay_color"),
+                    source_engine=defect.get("source_engine"),
                 )
             )
         return predictions
@@ -137,7 +150,7 @@ def inspect_sample(
             status=status,
             defects=predictions_for(channel),
             measurements=raw.get("measurements", {}),
-            engine=BRIDGE.version,
+            engine=raw.get("engine", BRIDGE.version),
             elapsed_ms=round(elapsed, 3),
         )
         for channel in selected_channels

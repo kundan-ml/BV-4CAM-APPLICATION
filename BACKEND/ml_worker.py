@@ -1,0 +1,41 @@
+"""Private line-oriented worker; run with the chosen Torch/Ultralytics Python."""
+
+from __future__ import annotations
+
+import json
+import sys
+from contextlib import redirect_stdout
+
+
+def main():
+    protocol = sys.stdout
+    with redirect_stdout(sys.stderr):
+        model_type = sys.argv[1] if len(sys.argv) > 1 else "detection"
+        if model_type == "classification":
+            from app.engines.classification import ClassificationEngine
+            from app.engines.classification_config import (
+                load_classification_config as load_config,
+            )
+
+            engine = ClassificationEngine()
+        else:
+            from app.engines.ml_config import load_ml_config as load_config
+            from app.engines.yolov8 import YoloV8Engine
+
+            engine = YoloV8Engine()
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+            with redirect_stdout(sys.stderr):
+                result = engine.inspect_local(request["images"], load_config())
+            response = {"result": result}
+        except Exception as error:
+            response = {"error": f"{type(error).__name__}: {error}"}
+        protocol.write(
+            "BV4CAM_ML_RESULT " + json.dumps(response, allow_nan=False) + "\n"
+        )
+        protocol.flush()
+
+
+if __name__ == "__main__":
+    main()

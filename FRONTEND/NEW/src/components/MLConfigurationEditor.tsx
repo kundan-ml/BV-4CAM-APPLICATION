@@ -1,0 +1,121 @@
+'use client';
+
+import {useEffect,useState} from 'react';
+import {ArrowLeft,Loader2,RefreshCw,Save,ShieldCheck} from 'lucide-react';
+import {api} from '@/lib/api';
+import type {ClassificationConfig,CommonModelConfig,DetectionConfig,Illumination,MLModelType,ModelConfiguration} from '@/lib/ml-model-settings';
+
+const channels:{key:Illumination;label:string}[]=[
+  {key:'h',label:'Telecentric'},{key:'d',label:'Dark Field'},
+  {key:'n',label:'Diffuse Bright Field'},{key:'p',label:'Phase Contrast'},
+];
+
+export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:MLModelType;editable:boolean;onClose:()=>void}){
+  const[value,setValue]=useState<ModelConfiguration|null>(null);
+  const[original,setOriginal]=useState('');
+  const[loading,setLoading]=useState(true);
+  const[saving,setSaving]=useState(false);
+  const[error,setError]=useState('');
+  const[notice,setNotice]=useState('');
+  const[reload,setReload]=useState(0);
+  useEffect(()=>{
+    let active=true;setLoading(true);setError('');setNotice('');
+    api.modelConfiguration(modelType).then(next=>{
+      if(active){setValue(next);setOriginal(JSON.stringify(next))}
+    }).catch(cause=>{if(active)setError(cause instanceof Error?cause.message:'Unable to load model configuration.')})
+      .finally(()=>{if(active)setLoading(false)});
+    return()=>{active=false};
+  },[modelType,reload]);
+  const dirty=!!value&&JSON.stringify(value)!==original;
+  function common(patch:Partial<Omit<CommonModelConfig,'device'>>){
+    setValue(current=>current?{...current,config:{...current.config,...patch}} as ModelConfiguration:null);
+    setError('');setNotice('');
+  }
+  function detection(patch:Partial<DetectionConfig>){
+    setValue(current=>current?.model_type==='detection'?{...current,config:{...current.config,...patch}}:current);
+    setError('');setNotice('');
+  }
+  function classification(patch:Partial<ClassificationConfig>){
+    setValue(current=>current?.model_type==='classification'?{...current,config:{...current.config,...patch}}:current);
+    setError('');setNotice('');
+  }
+  async function save(){
+    if(!value||!editable||saving||!dirty)return;
+    if(!value.config.channels.length){setError('Select at least one illumination.');return}
+    if(!value.config.model_path.trim()){setError('Enter a model path on the backend computer.');return}
+    setSaving(true);setError('');setNotice('');
+    try{
+      const next=await api.saveModelConfiguration(value);
+      setValue(next);setOriginal(JSON.stringify(next));
+      setNotice('Model configuration saved. It applies to the next inspection.');
+      window.dispatchEvent(new Event('lens-status-legend-changed'));
+    }catch(cause){setError(cause instanceof Error?cause.message:'Unable to save model configuration.')}
+    finally{setSaving(false)}
+  }
+  function close(){
+    if(!dirty||window.confirm('Discard unsaved model configuration changes?'))onClose();
+  }
+  const config=value?.config;
+  const disabled=!editable||saving;
+  return <div className="mlConfigurationEditor" aria-label="ML model configuration">
+    <div className="mlEditorHeading">
+      <button type="button" onClick={close} disabled={saving}><ArrowLeft/>Models</button>
+      <div><small>MODEL CONFIGURATION</small><h3>{modelType==='classification'?'TensorFlow classification':'YOLO detection'}</h3></div>
+      <button type="button" onClick={()=>{if(!dirty||window.confirm('Discard changes and reload?'))setReload(v=>v+1)}} disabled={loading||saving} title="Reload saved configuration"><RefreshCw/>Reload</button>
+    </div>
+    {loading?<div className="mlEditorEmpty"><Loader2 className="settingsSpinner"/>Loading model configuration…</div>:!value||!config?<div className="mlEditorEmpty" role="alert">{error}</div>:<div className="mlEditorBody">
+      <div className="mlEditorParameters">
+        <fieldset disabled={disabled}>
+          <legend>Runtime &amp; model</legend>
+          <label className="mlWide">Model file<input value={config.model_path} onChange={e=>common({model_path:e.target.value})} autoComplete="off" spellCheck={false}/><small>Path on the backend computer. Relative paths use the application data folder.</small></label>
+          <label className="mlWide">Python executable<input value={config.python_executable} onChange={e=>common({python_executable:e.target.value})} placeholder="Full path to the model's Python environment" autoComplete="off" spellCheck={false}/><small>Leave empty only if the backend Python has the required ML dependencies.</small></label>
+          <label>Device<select value={config.device} onChange={e=>value.model_type==='classification'?classification({device:e.target.value as ClassificationConfig['device']}):detection({device:e.target.value})}><option value="auto">Auto</option><option value="cpu">CPU</option><option value="0">GPU 0</option></select></label>
+          <label>Timeout · seconds<input type="number" min="5" max="1800" value={config.worker_timeout_seconds} onChange={e=>common({worker_timeout_seconds:Number(e.target.value)})}/></label>
+          <div className="mlWide mlChannelOptions"><span>Illuminations</span>{channels.map(channel=><label key={channel.key}><input type="checkbox" checked={config.channels.includes(channel.key)} onChange={e=>common({channels:e.target.checked?[...config.channels,channel.key]:config.channels.filter(c=>c!==channel.key)})}/>{channel.label}<small>{channel.key.toUpperCase()}</small></label>)}</div>
+        </fieldset>
+        {value.model_type==='classification'?<fieldset disabled={disabled}>
+          <legend>Preprocessing</legend>
+          <label>Input height<input type="number" min="32" max="4096" value={value.config.image_height} onChange={e=>classification({image_height:Number(e.target.value)})}/></label>
+          <label>Input width<input type="number" min="32" max="4096" value={value.config.image_width} onChange={e=>classification({image_width:Number(e.target.value)})}/></label>
+          <label>Pixel mean<input type="number" step="any" value={value.config.image_mean} onChange={e=>classification({image_mean:Number(e.target.value)})}/></label>
+          <label>Pixel standard deviation<input type="number" min="0.000001" step="any" value={value.config.image_std_dev} onChange={e=>classification({image_std_dev:Number(e.target.value)})}/></label>
+          <label>CPU threads<input type="number" min="1" max="32" value={value.config.intra_op_threads} onChange={e=>classification({intra_op_threads:Number(e.target.value)})}/></label>
+          <label>Below all thresholds<select value={value.config.low_confidence_policy} onChange={e=>classification({low_confidence_policy:e.target.value as ClassificationConfig['low_confidence_policy']})}><option value="class">Highest class · script default</option><option value="WARN">Warning · review required</option></select></label>
+          <label>Model output classes<input type="number" min="1" max="100" value={value.config.expected_output_classes} onChange={e=>classification({expected_output_classes:Number(e.target.value),class_mapping_confirmed:false})}/></label>
+          <label className="mlCheck"><input type="checkbox" checked={value.config.class_mapping_confirmed} disabled={disabled||value.config.classes.length!==value.config.expected_output_classes} onChange={e=>classification({class_mapping_confirmed:e.target.checked})}/>I verified the trained output class order</label>
+        </fieldset>:<fieldset disabled={disabled}>
+          <legend>Detection parameters</legend>
+          <label>Image size<input type="number" min="32" max="4096" value={value.config.image_size} onChange={e=>detection({image_size:Number(e.target.value)})}/></label>
+          <label>Global confidence<input type="number" min="0.00001" max="1" step="0.001" value={value.config.confidence} onChange={e=>detection({confidence:Number(e.target.value)})}/></label>
+          <label>IoU threshold<input type="number" min="0.01" max="1" step="0.01" value={value.config.iou} onChange={e=>detection({iou:Number(e.target.value)})}/></label>
+          <label>Maximum detections<input type="number" min="1" max="10000" value={value.config.max_detections} onChange={e=>detection({max_detections:Number(e.target.value)})}/></label>
+          <label>No accepted detections<select value={value.config.no_detection_status} onChange={e=>detection({no_detection_status:e.target.value as DetectionConfig['no_detection_status']})}><option value="WARN">Warning</option><option value="NOK">NOK</option></select></label>
+          <label>Precision<select value={String(value.config.half)} onChange={e=>detection({half:e.target.value==='true'})}><option value="false">FP32</option><option value="true">FP16 · accelerator only</option></select></label>
+          <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.augment} onChange={e=>detection({augment:e.target.checked})}/>Test-time augmentation</label>
+        </fieldset>}
+      </div>
+      <fieldset className="mlClassParameters" disabled={disabled}>
+        <legend>Class thresholds &amp; verdicts</legend>
+        <p>Class indices stay in trained order. Thresholds use 0–1.</p>
+        {value.model_type==='classification'&&<div className="mlClassNotice"><ShieldCheck/>{value.config.class_mapping_confirmed?'Mapping confirmed. Class indices must match training; classification never produces bounding boxes.':`Mapping unconfirmed: ${value.config.classes.length} classes configured / ${value.config.expected_output_classes} model outputs. Inference is blocked until the exact trained class order is confirmed.`}</div>}
+        <div className="mlClassTable" role="table" aria-label="Model class thresholds">
+          <div className="mlClassRow mlClassTableHeading" role="row"><span>CLASS</span><span>THRESHOLD</span><span>VERDICT</span></div>
+          {value.model_type==='classification'?value.config.classes.map((item,index)=><div className="mlClassRow" key={item.code} role="row">
+            <span role="cell" className="mlClassMapping" title={item.label}><small>OUTPUT {index}</small><span><input aria-label={`Output ${index} code`} maxLength={3} value={item.code} onChange={e=>classification({class_mapping_confirmed:false,classes:value.config.classes.map((c,i)=>i===index?{...c,code:e.target.value.toUpperCase()}:c)})}/><input aria-label={`Output ${index} class name`} value={item.label} onChange={e=>classification({class_mapping_confirmed:false,classes:value.config.classes.map((c,i)=>i===index?{...c,label:e.target.value}:c)})}/></span><button type="button" onClick={()=>classification({class_mapping_confirmed:false,classes:value.config.classes.filter((_,i)=>i!==index)})}>Remove class</button></span>
+            <input aria-label={`${item.label} threshold`} type="number" min="0" max="1" step="0.01" value={item.threshold} onChange={e=>classification({classes:value.config.classes.map((c,i)=>i===index?{...c,threshold:Number(e.target.value)}:c)})}/>
+            <select aria-label={`${item.label} verdict`} value={item.outcome} onChange={e=>classification({classes:value.config.classes.map((c,i)=>i===index?{...c,outcome:e.target.value as 'OK'|'NOK'}:c)})}><option value="NOK">NOK</option><option value="OK">OK</option></select>
+          </div>):value.config.class_order.map(code=><div className="mlClassRow" key={code} role="row">
+            <span role="cell"><b>{code}</b>{code}</span>
+            <input aria-label={`${code} threshold`} type="number" min="0.02" max="1" step="0.01" value={value.config.thresholds[code]} onChange={e=>detection({thresholds:{...value.config.thresholds,[code]:Number(e.target.value)}})}/>
+            <select aria-label={`${code} verdict`} value={value.config.pass_classes.includes(code)?'OK':'NOK'} onChange={e=>detection({pass_classes:e.target.value==='OK'?[...value.config.pass_classes.filter(c=>c!==code),code]:value.config.pass_classes.filter(c=>c!==code),fail_classes:e.target.value==='NOK'?[...value.config.fail_classes.filter(c=>c!==code),code]:value.config.fail_classes.filter(c=>c!==code)})}><option value="NOK">NOK</option><option value="OK">OK</option></select>
+          </div>)}
+        </div>
+        {value.model_type==='classification'&&<button type="button" disabled={disabled||value.config.classes.length>=100} onClick={()=>classification({class_mapping_confirmed:false,classes:[...value.config.classes,{code:`C${value.config.classes.length}`,label:`Class ${value.config.classes.length}`,threshold:0.5,outcome:'NOK'}]})}>Add output class</button>}
+      </fieldset>
+    </div>}
+    <div className="mlEditorFooter">
+      <p role="status" className={error?'is-error':''}>{error||notice||(!editable?'Setup mode and Service/Admin access required.':dirty?'Unsaved model configuration':'Only load trusted local models. Stop inspection before saving.')}</p>
+      <button type="button" disabled={!editable||!dirty||loading||saving} onClick={()=>void save()}>{saving?<Loader2 className="settingsSpinner"/>:<Save/>}Save model configuration</button>
+    </div>
+  </div>;
+}

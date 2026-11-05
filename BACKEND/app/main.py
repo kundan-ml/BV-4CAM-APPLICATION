@@ -13,6 +13,7 @@ from app.core.browser_lifecycle import router as browser_router
 from app.core.browser_lifecycle import tabs
 from app.core.config import settings
 from app.core.workers import WorkLane, run_worker, shutdown_workers
+from app.engines.registry import engines
 from app.models.auth import UserSession
 from app.services import statistics_service, storage_service
 from app.services import system_state as state
@@ -69,6 +70,7 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await maintenance
         await stop_jobs()
+        await asyncio.to_thread(engines.close)
         await asyncio.to_thread(storage_service.shutdown_recording)
         await asyncio.to_thread(shutdown_workers)
 

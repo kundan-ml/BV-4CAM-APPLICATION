@@ -18,7 +18,7 @@ from app.models.storage import ImageFilterSettings
 from app.persistence.files import replace_bytes
 from app.recording.export import RecordingRequest
 from app.recording.filters import _matches, _selected_defect_keys
-from app.recording.images import _save_annotated
+from app.recording.images import _save_annotated, defects_for_illumination
 from app.recording.images import _save_image as _save_image
 from app.recording.journal import _flush_pending
 from app.recording.queue import RecordingQueue
@@ -100,13 +100,18 @@ def start_recording_worker() -> RecordingQueue:
                 lambda message: state.add_log("error", message),
             )
             _recording_queue = queue
-            _refresh_recording_counts(_run_key())
-            pending = queue.pending()
-            if pending:
-                state.add_log(
-                    "info", f"Recovering {pending} queued image-storage requests"
-                )
-            queue.start()
+            try:
+                _refresh_recording_counts(_run_key())
+                pending = queue.pending()
+                if pending:
+                    state.add_log(
+                        "info", f"Recovering {pending} queued image-storage requests"
+                    )
+                queue.start()
+            except BaseException:
+                _recording_queue = None
+                queue.close()
+                raise
         return _recording_queue
 
 
@@ -490,9 +495,12 @@ def _maybe_store(
                 {
                     "defects": [item.model_dump(mode="json") for item in defects],
                     "overlay_defects": [
-                        item.model_dump(mode="json") for item in overlay_defects
+                        item.model_dump(mode="json")
+                        for item in defects_for_illumination(overlay_defects, ch)
                     ],
-                    "overlay_scope": "all-illuminations",
+                    "overlay_scope": "channel-aware"
+                    if any(d.source_engine == "ml" for d in overlay_defects)
+                    else "all-illuminations",
                     "inspection": result.model_dump(mode="json"),
                 }
             )
@@ -514,7 +522,9 @@ def _maybe_store(
             saved.append(str(destination))
             annotated = spool / (uuid.uuid4().hex + ".png")
             staged_paths.append(annotated)
-            _save_annotated(src, annotated, overlay_defects)
+            _save_annotated(
+                src, annotated, defects_for_illumination(overlay_defects, ch)
+            )
             journal(annotated, root / "defects" / (filename + ".png"))
             sidecar = spool / (uuid.uuid4().hex + ".json")
             staged_paths.append(sidecar)

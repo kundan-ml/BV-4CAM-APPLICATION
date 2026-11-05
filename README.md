@@ -21,11 +21,15 @@ To see the same running application in Chrome **and** a native desktop window:
 ./Develop-Linux.sh desktop
 ```
 
-Run one launcher at a time. Closing the development desktop or pressing Ctrl+C
+Starting browser/desktop development automatically stops the previous development
+session and orphaned frontend/backend servers belonging to **this checkout**.
+Unrelated applications using the requested ports are left alone and reported.
+Closing the development desktop or pressing Ctrl+C
 stops its owned services; it does not kill unrelated servers. Logs are in
 `data/logs/development-*.log`. Default URL: <http://127.0.0.1:3000>.
-An OS-owned workspace lock rejects a second development/setup session, even on
-different ports. Development uses `.next-development`, separately from normal
+OS-owned workspace/restart locks prevent two development compilers or setup tasks
+from writing the same workspace simultaneously, even on different ports.
+Development uses `.next-development`, separately from normal
 Next and installer output. This prevents missing image routes/chunks caused by
 two compilers overwriting the same build files. After a crash, the OS releases
 the lock automatically; there is no stale PID to delete or unrelated process to kill.
@@ -84,7 +88,9 @@ saving is still catching up. Saved counters reflect completed exports, and
 System Messages reports queue completion and failures.
 
 Queue records live in `recording_queue.sqlite3` inside the configured backend
-storage directory. Normal shutdown drains the writer; interrupted or failed
+storage directory. Older queue schemas upgrade automatically in a transaction;
+a `recording_queue.pre-v2-*.sqlite3` backup is preserved before upgrading.
+Normal shutdown drains the writer; interrupted or failed
 requests are retained and retried on backend restart. Keep their source images
 available until saving finishes. Clearing history is blocked while recordings
 still own those sources. Correct disk/path/source errors shown in System Messages
@@ -97,6 +103,101 @@ memory without limit. Inference no longer waits for image export, but the two
 workers still share physical CPU, memory and disk bandwidth; identical native
 inference timings cannot be guaranteed on a saturated machine. A separate fast
 storage drive is useful for sustained recording.
+
+## ML, rule-based and combined inspection
+
+In **Setup** mode, sign in as Service/Administrator, then open **Settings →
+Inspection model**. Choose **Rule-based**, **ML**, or **Both**, and press Apply.
+If the station is Automatic, use **Switch to Setup** inside Settings to unlock
+editing. The popup refreshes access/mode changes without discarding your draft.
+The choice is saved in backend `storage/system_settings.json` and the Settings
+Outbox; it applies to batch, single-lens and four-camera frame endpoints.
+The default remains Rule-based. Model changes are rejected during active jobs.
+
+- **Rule-based:** existing HALCON algorithm and registered outlines, unchanged.
+- **ML:** the supplied Epoch-26 YOLO detector. No HALCON execution or licence
+  requirement for ML-only operation. Missing ML dependencies/weights are errors,
+  never a fallback to an OK result.
+- **Both:** run both engines on the same lens. NOK from either engine wins;
+  otherwise warnings are preserved, and only two OK results yield OK.
+
+The default model configuration preserves the supplied script's 1536-pixel
+inference, `augment=true`, FP32, IoU 0.40, global confidence 0.005, class-specific
+0.02/0.03 gates, and batch size one. AB, CS, DC and FL are PASS classes; DB, FE,
+LNS, LP, MC, PI, SI and HS are FAIL classes. No accepted detection produces WARN.
+The folder-evaluation script's ground-truth/target-first scoring is intentionally
+not used for production verdicts. TTA and running two engines cost more time;
+the first ML lens also includes model/GPU initialization.
+
+ML boxes retain source illumination and engine provenance in the UI and recorded
+sidecars. They appear only on the corresponding camera; HALCON's common registered
+geometry stays shared. Twelve ML legend entries are added without replacing saved
+colors/icons. Image exporting remains on the separate background recording queue.
+
+Configuration is in `data/config/ml-inspection.json`, seeded from
+`BACKEND/config/ml-inspection.json`. Tune channels, device, thresholds and flags
+there. **All four illuminations are initially enabled; confirm which channels
+were represented in training before using ML for production decisions.**
+Relative model paths resolve under the app's data folder, not Downloads.
+Place the trusted checkpoint at `data/models/ml/epoch26.pt`. Weights and local
+environment paths are private and are not committed or embedded in installers.
+
+`python_executable` optionally selects a separate Python environment containing
+PyTorch, Ultralytics and Pydantic. This is the supported packaged-app ML setup;
+the persistent worker and its small adapters are bundled, but CUDA/weights are
+not. On this workstation, the existing GPU-ready `tomo311` environment is selected
+only in the ignored local config. There are no hardcoded workstation paths in
+the shared source configuration. The worker receives image paths and returns JSON;
+weights remain loaded across lenses, and it closes with the backend. Diagnostics
+are in `data/logs/ml-worker.log`. An empty `python_executable` uses the backend's
+own environment when its optional ML dependencies are installed.
+
+For another Windows/Linux workstation, create a suitable Python environment,
+install the appropriate [PyTorch CPU/CUDA wheels](https://pytorch.org/get-started/previous-versions/),
+then `python -m pip install -r BACKEND/requirements-ml.txt`, and set the absolute
+Python path in its local ML config. [Ultralytics prediction options](https://docs.ultralytics.com/modes/predict/)
+describe the inference flags. Copy the weights separately; replacing them or
+editing ML config reloads the model on the next lens. Only load trusted checkpoints.
+
+### Classification and model management
+
+**Settings → Inspection model → ML model** selects YOLO detection or TensorFlow
+classification. The selected model is used in both ML-only and Both modes.
+Press **Apply** to activate a selection. HALCON-only behavior is unchanged.
+
+**Configure model** manages model/Python paths on the backend computer, device,
+timeout, illuminations, thresholds and class OK/NOK outcomes. It also exposes
+YOLO inference options and classification preprocessing. **Save model
+configuration** saves that model's JSON separately from the active engine choice.
+Setup + Service/Administrator permission is required to save. Changes during an
+inspection and stale edits from another session are rejected. Model workers reload
+after a successful configuration save; the ordered inference lane and background
+recording queue remain separate. Relative model paths use `data/`.
+
+The classifier uses only **Telecentric (h)**, as confirmed for this model. Its
+reference preprocessing is PIL grayscale, TensorFlow area resize to 576×672,
+mean 79.09531123108258 and standard deviation 92.2893560979723. It predicts an
+image class, **not bounding boxes**. Scores, class, channel and timings are kept
+with each inspection. The supplied script's above-threshold selection / argmax
+fallback is preserved; the latter can instead return WARN in model configuration.
+
+**Checkpoint mapping requires confirmation:** `Checkpoint-0055.hdf5` has **10**
+softmax outputs, while `Test_code_Tf2_threshold_2.py` defines **9** classes and
+references another frozen `.pb` checkpoint. Do not assume the missing class or
+its index. Classification activation is intentionally blocked until the exact
+trained output order is entered and confirmed in Configure model. The nine
+provided names remain a provisional, unconfirmed mapping. The editor supports
+adding/removing class rows and setting each output index's name/code/verdict.
+Runtime input/output shape validation remains mandatory after confirmation.
+
+The trusted checkpoint is stored separately at
+`data/models/classification/Checkpoint-0055.hdf5`; mutable settings are in
+`data/config/classification-inspection.json`. Use a separate **Python 3.11**
+environment with `BACKEND/requirements-classification.txt` and select its Python
+executable in Settings. CPU is the portable default; TensorFlow and weights are
+not embedded in installers. [TensorFlow installation guidance](https://www.tensorflow.org/install/pip)
+describes platform/GPU limitations. Existing accounts, history and defaults are
+not overwritten by adding this model.
 
 ## Accounts and HALCON
 

@@ -40,6 +40,59 @@ def get_status_legend() -> dict[str, object]:
         )
         if source and source.get("color"):
             fallback["color"] = source["color"]
+    # New ML classes join the existing editable legend without replacing any
+    # operator-customized HALCON symbols, colors or previously saved ML entries.
+    from app.engines.ml_config import load_ml_config
+
+    try:
+        config = load_ml_config()
+        known = {
+            item.get("key")
+            for item in payload.get("defects", [])
+            if isinstance(item, dict)
+        }
+        for code in config.class_order:
+            key = f"ml-{code.lower()}"
+            if key not in known:
+                fail = code in config.fail_classes
+                payload.setdefault("defects", []).append(
+                    {
+                        "key": key,
+                        "label": f"ML · {code}",
+                        "match_terms": [f"ML:{code}"],
+                        "color": "#ff5252" if fail else "#35d982",
+                        "symbol": code[:3],
+                        "outcome": "NOK" if fail else "OK",
+                    }
+                )
+    except (OSError, ValueError):
+        pass  # Invalid ML config must not remove an otherwise working legend.
+    from app.engines.classification_config import load_classification_config
+
+    try:
+        config = load_classification_config()
+        if not config.class_mapping_confirmed:
+            return payload
+        known = {
+            item.get("key")
+            for item in payload.get("defects", [])
+            if isinstance(item, dict)
+        }
+        for category in config.classes:
+            key = f"classification-{category.code.lower()}"
+            if key not in known:
+                payload.setdefault("defects", []).append(
+                    {
+                        "key": key,
+                        "label": category.label,
+                        "match_terms": [f"Classification:{category.label}"],
+                        "symbol": category.code,
+                        "outcome": category.outcome,
+                        "color": "#35d982" if category.outcome == "OK" else "#ff5252",
+                    }
+                )
+    except (OSError, ValueError):
+        pass
     return payload
 
 

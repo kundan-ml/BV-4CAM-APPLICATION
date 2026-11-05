@@ -1,0 +1,26 @@
+{
+  "python_executable": "",
+  "worker_timeout_seconds": 300,
+  "model_path": "models/classification/Checkpoint-0055.hdf5",
+  "device": "cpu",
+  "channels": ["h"],
+  "image_height": 576,
+  "image_width": 672,
+  "image_mean": 79.09531123108258,
+  "image_std_dev": 92.2893560979723,
+  "intra_op_threads": 2,
+  "low_confidence_policy": "class",
+  "expected_output_classes": 10,
+  "class_mapping_confirmed": false,
+  "classes": [
+    {"code": "DE", "label": "Dark Edge", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "IL", "label": "Illumination", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "LNS", "label": "Lens Not Completely Settled in Cuvette", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "LOC", "label": "Lens Off Center In Cuvette", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "ML", "label": "Multiple Lens", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "NL", "label": "No Lens", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "NC", "label": "Non Circular lens", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "UP", "label": "Underdose PVA", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "WC", "label": "Water On Cuvette", "threshold": 0.5, "outcome": "NOK"}
+  ]
+}

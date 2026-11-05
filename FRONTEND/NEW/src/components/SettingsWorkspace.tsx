@@ -1,16 +1,20 @@
 'use client';
 
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {Clock3,Database,HardDrive,Loader2,Network,Save,Settings2,ShieldCheck,X} from 'lucide-react';
+import {BrainCircuit,Clock3,Database,HardDrive,Layers3,Loader2,Network,Save,ScanLine,Settings2,ShieldCheck,X} from 'lucide-react';
 import {api,type MachineSettings} from '@/lib/api';
 import type {SystemInfo} from '@/types';
 import {hasServiceAccess} from '@/lib/permissions';
+import {MLConfigurationEditor} from './MLConfigurationEditor';
+import type {MLModelType} from '@/lib/ml-model-settings';
 import '@/app/settings-manual.css';
 
 /** Keep the complete backend object when saving: PUT /system/settings replaces it. */
 type SystemSettingsPayload=MachineSettings;
 
 type SettingsDraft={
+  inspection_model_type:'rule-based'|'ml'|'both';
+  ml_model_type:MLModelType;
   plc_ams_net_id:string;
   plc_port:string;
   triggerbox_ip:string;
@@ -26,6 +30,8 @@ type SettingsDraft={
 
 function toDraft(settings:SystemSettingsPayload):SettingsDraft{
   return {
+    inspection_model_type:settings.inspection_model_type||'rule-based',
+    ml_model_type:settings.ml_model_type||'detection',
     plc_ams_net_id:settings.plc_ams_net_id,
     plc_port:String(settings.plc_port),
     triggerbox_ip:settings.triggerbox_ip,
@@ -74,7 +80,8 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   const[saving,setSaving]=useState(false);
   const[error,setError]=useState('');
   const[notice,setNotice]=useState('');
-  const[tab,setTab]=useState<'general'|'timing'>('general');
+  const[tab,setTab]=useState<'general'|'timing'|'inspection'>('general');
+  const[configOpen,setConfigOpen]=useState(false);
   const dialogRef=useRef<HTMLElement>(null);
   const closeRef=useRef<HTMLButtonElement>(null);
   const openerRef=useRef<HTMLElement|null>(null);
@@ -109,6 +116,32 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   },[]);
 
   useEffect(()=>{void load()},[load]);
+  // Access and operation mode can change in the dashboard or another station
+  // session while this dialog stays open. Refresh those without losing edits.
+  useEffect(()=>{
+    let active=true;
+    let pending=false;
+    const refresh=async()=>{
+      if(pending)return;
+      pending=true;
+      try{
+        const next=await api.system();
+        if(active)setSystem(next);
+      }catch{
+        if(active)setSystem(null);
+      }finally{pending=false}
+    };
+    const onRefresh=()=>{void refresh()};
+    const timer=window.setInterval(onRefresh,3000);
+    window.addEventListener('lens-system-changed',onRefresh);
+    window.addEventListener('focus',onRefresh);
+    return()=>{
+      active=false;
+      window.clearInterval(timer);
+      window.removeEventListener('lens-system-changed',onRefresh);
+      window.removeEventListener('focus',onRefresh);
+    };
+  },[]);
   useEffect(()=>{
     if(!openerRef.current&&document.activeElement instanceof HTMLElement&&!dialogRef.current?.contains(document.activeElement))openerRef.current=document.activeElement;
     closeRef.current?.focus({preventScroll:true});
@@ -153,7 +186,8 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   const setup=system?.mode==='SETUP';
   // Machine settings follow the manual's Service/Admin permission. UI appearance
   // customization remains governed independently by UIProvider's Superuser gate.
-  const editable=hasServiceAccess(role)&&setup;
+  const authorized=!!system?.session.logged_in&&hasServiceAccess(role);
+  const editable=authorized&&setup;
   const dirty=!!draft&&!!original&&JSON.stringify(draft)!==JSON.stringify(original);
 
   function patch<K extends keyof SettingsDraft>(key:K,value:SettingsDraft[K]){
@@ -162,9 +196,30 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
     setNotice('');
   }
 
+  async function enableEditing(){
+    if(!authorized||saving)return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try{
+      const latest=await api.system();
+      setSystem(latest);
+      if(!latest.session.logged_in||!hasServiceAccess(latest.session.role)){
+        throw new Error('Sign in as Service or Administrator to edit settings.');
+      }
+      if(latest.mode!=='SETUP')await api.setMode('SETUP');
+      const updated=await api.system();
+      setSystem(updated);
+      if(updated.mode!=='SETUP')throw new Error('Unable to enter Setup mode. Try again.');
+      setNotice('Setup mode enabled. Choose the inspection model, then press Apply.');
+    }catch(cause){
+      setError(cause instanceof Error?cause.message:'Unable to enable editing.');
+    }finally{setSaving(false)}
+  }
+
   async function apply(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
-    if(!draft||!original||!settings||!editable||!dirty||saving)return;
+    if(!draft||!original||!settings||!editable||!dirty||saving||configOpen)return;
     const problem=validate(draft,original);
     if(problem){setError(problem);return}
     setSaving(true);
@@ -178,7 +233,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         api.getSettings(),
       ]);
       setSystem(latestSystem);
-      if(latestSystem.mode!=='SETUP'||!hasServiceAccess(latestSystem.session.role)){
+      if(latestSystem.mode!=='SETUP'||!latestSystem.session.logged_in||!hasServiceAccess(latestSystem.session.role)){
         setError('Switch to Setup mode and sign in as Service or Administrator to apply machine settings.');
         return;
       }
@@ -191,6 +246,8 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
       }
       const payload:SystemSettingsPayload={
         ...latestSettings,
+        ...(changedKeys.includes('inspection_model_type')?{inspection_model_type:draft.inspection_model_type}:{}),
+        ...(changedKeys.includes('ml_model_type')?{ml_model_type:draft.ml_model_type}:{}),
         ...(changedKeys.includes('plc_ams_net_id')?{plc_ams_net_id:draft.plc_ams_net_id.trim()}:{}),
         ...(changedKeys.includes('plc_port')?{plc_port:Number(draft.plc_port)}:{}),
         ...(changedKeys.includes('triggerbox_ip')?{triggerbox_ip:draft.triggerbox_ip.trim()}:{}),
@@ -215,7 +272,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
     }finally{setSaving(false)}
   }
 
-  const readOnlyMessage=!system?'Connection status unavailable. Changes are disabled.':!setup?'Switch to Setup mode to edit system settings.':!editable?'Service or Administrator access is required.':'';
+  const readOnlyMessage=!system?'Connection status unavailable. Changes are disabled.':!authorized?'Sign in as Service or Administrator to edit settings.':!setup?'Switch to Setup to enable editing.':'';
 
   return <div className="settingsModal" role="presentation" onPointerDown={event=>{if(event.target===event.currentTarget)onClose()}}>
     <section ref={dialogRef} className="settingsWindow settingsManualWindow" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-subtitle" tabIndex={-1}>
@@ -231,12 +288,14 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         <span><small>STATION</small><b>{system?.settings.station_name||'—'}</b></span>
         <span><small>ACCESS</small><b>{role||'Unavailable'}</b></span>
         <span className="settingsContextNote"><ShieldCheck aria-hidden="true"/>{editable?'Editing enabled':readOnlyMessage}</span>
+        {authorized&&!setup&&<button type="button" className="settingsEnableEditing" onClick={()=>void enableEditing()} disabled={saving||loading}>{saving?<Loader2 className="settingsSpinner"/>:<Settings2/>}Switch to Setup</button>}
       </div>
 
       {loading?<div className="settingsLoading"><Loader2 className="settingsSpinner"/><span>Loading system settings…</span></div>:!draft?<div className="settingsLoading settingsLoadError"><span>{error||'System settings are unavailable.'}</span><button type="button" onClick={()=>void load()}>Retry</button></div>:<form className="settingsForm" onSubmit={event=>void apply(event)}>
         <nav className="settingsManualTabs" aria-label="Machine settings sections">
-          <button type="button" aria-pressed={tab==='general'} className={tab==='general'?'active':''} onClick={()=>setTab('general')}><Settings2/>General &amp; storage</button>
-          <button type="button" aria-pressed={tab==='timing'} className={tab==='timing'?'active':''} onClick={()=>setTab('timing')}><Clock3/>Trigger timing</button>
+          <button type="button" disabled={configOpen} aria-pressed={tab==='general'} className={tab==='general'?'active':''} onClick={()=>setTab('general')}><Settings2/>General &amp; storage</button>
+          <button type="button" disabled={configOpen} aria-pressed={tab==='timing'} className={tab==='timing'?'active':''} onClick={()=>setTab('timing')}><Clock3/>Trigger timing</button>
+          <button type="button" aria-pressed={tab==='inspection'} className={tab==='inspection'?'active':''} onClick={()=>setTab('inspection')}><BrainCircuit/>Inspection model</button>
           <span>{system?.settings.wt_capacity||16} positions / tray</span>
         </nav>
         <div className="settingsFields" hidden={tab!=='general'}>
@@ -278,12 +337,33 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
           </section>
         </div>
         {tab==='timing'&&<TimingPanel draft={draft} capacity={system?.settings.wt_capacity||16} disabled={!editable||saving} patch={patch}/>}
+        {tab==='inspection'&&configOpen&&<MLConfigurationEditor modelType={draft.ml_model_type} editable={editable&&!saving} onClose={()=>setConfigOpen(false)}/>}
+        {tab==='inspection'&&!configOpen&&<div className="settingsInspectionFields">
+          <div className="settingsInspectionHeading"><small>INSPECTION ENGINE</small><h3>Choose how each lens is inspected</h3><p>Applies to folder inspections, individual lenses and camera frame requests.</p></div>
+          <fieldset className="settingsModelOptions" disabled={!editable||saving}>
+            <legend className="sr-only">Inspection model type</legend>
+            {([
+              {value:'rule-based',label:'Rule-based',detail:'HALCON rules and measurements',Icon:ScanLine},
+              {value:'ml',label:'ML',detail:draft.ml_model_type==='classification'?'TensorFlow · Image classification':'Epoch-26 · YOLO detection',Icon:BrainCircuit},
+              {value:'both',label:'Both',detail:'HALCON + ML on the same lens',Icon:Layers3},
+            ] as const).map(({value,label,detail,Icon})=><label key={value} className={`settingsModelOption ${draft.inspection_model_type===value?'selected':''}`}>
+              <input type="radio" name="inspection-model-type" value={value} checked={draft.inspection_model_type===value} onChange={()=>patch('inspection_model_type',value)}/>
+              <Icon aria-hidden="true"/><b>{label}</b><span>{detail}</span><i aria-hidden="true"/>
+            </label>)}
+          </fieldset>
+          <div className="settingsMLModelPicker">
+            <label>ML model<select aria-label="ML model" value={draft.ml_model_type} onChange={event=>patch('ml_model_type',event.target.value as MLModelType)} disabled={!editable||saving}><option value="detection">YOLO detection · Epoch 26</option><option value="classification">TensorFlow classification · Checkpoint 0055</option></select></label>
+            <button type="button" onClick={()=>setConfigOpen(true)} disabled={!authorized||saving}><Settings2/>Configure model</button>
+          </div>
+          <div className="settingsInspectionNote"><ShieldCheck/><p>{draft.inspection_model_type==='both'?'HALCON and the selected ML model inspect the same lens. Any NOK makes the lens NOK; warnings are retained.':draft.inspection_model_type==='ml'?(draft.ml_model_type==='classification'?'Telecentric (h) image classification; no bounding boxes. Confirm trained class order and manage thresholds/verdicts in Configure model.':'Uses per-class thresholds and PASS/FAIL categories. No detections produce a warning, never an automatic pass.'):'Uses your existing HALCON algorithm without changing its inspection rules.'}</p></div>
+          <small className="settingsInspectionConfig">Select a model and press Apply to activate. Configure model manages paths, runtime, illuminations, thresholds and verdicts.</small>
+        </div>}
 
         <footer className="settingsFooter">
           <p className={error?'is-error':notice?'is-success':''} role="status" aria-live="polite">{error||notice||(dirty?'Unsaved changes':editable?'Ready to edit':readOnlyMessage||'Read-only')}</p>
           <span className="settingsOutboxNote" title="Apply preserves active settings and writes a complete Settings.json with the saving user and timestamp to Outbox/Machine.">JSON + audited Outbox</span>
           <button type="button" className="settingsCancel" onClick={onClose}>Cancel</button>
-          <button type="submit" className="settingsApply" disabled={!editable||!dirty||saving}>{saving?<Loader2 className="settingsSpinner"/>:<Save/>}Apply</button>
+          <button type="submit" className="settingsApply" disabled={!editable||!dirty||saving||configOpen}>{saving?<Loader2 className="settingsSpinner"/>:<Save/>}Apply</button>
         </footer>
       </form>}
     </section>

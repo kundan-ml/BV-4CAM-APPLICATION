@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.recording.export import RecordingRequest, export_lens
+from app.recording.schema import initialize_queue_database
 
 logger = logging.getLogger(__name__)
 MAX_PENDING_LENSES = 2048
@@ -81,25 +82,13 @@ class RecordingQueue:
         # closing the last connection checkpoints/deletes WAL on every frame.
         path.parent.mkdir(parents=True, exist_ok=True)
         self._anchor = sqlite3.connect(path, check_same_thread=False)
-        self._anchor.execute("PRAGMA journal_mode=WAL")
-        with self._database() as db:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS recording_runs "
-                "(key TEXT PRIMARY KEY, counts TEXT NOT NULL, sequence INTEGER NOT NULL, "
-                "baseline TEXT NOT NULL, capture_key TEXT NOT NULL)"
-            )
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS recording_tasks "
-                "(id INTEGER PRIMARY KEY AUTOINCREMENT, run_key TEXT NOT NULL, "
-                "payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT, "
-                "position TEXT NOT NULL, defect_keys TEXT NOT NULL, images INTEGER NOT NULL)"
-            )
-            db.execute(
-                "CREATE INDEX IF NOT EXISTS recording_tasks_run ON recording_tasks(run_key)"
-            )
-            # Only a new backend instance retries failures. No tight disk-error
-            # loop or unbounded automatic retry work while inspection is live.
-            db.execute("UPDATE recording_tasks SET status='pending', error=NULL")
+        try:
+            self._anchor.execute("PRAGMA journal_mode=WAL")
+            with self._database() as db:
+                initialize_queue_database(db, path)
+        except BaseException:
+            self._anchor.close()
+            raise
 
     @contextmanager
     def _database(self) -> Iterator[sqlite3.Connection]:
@@ -139,7 +128,7 @@ class RecordingQueue:
                         "Check storage speed/free space and System Messages."
                     )
                 db.execute(
-                    "INSERT OR IGNORE INTO recording_runs VALUES (?, ?, ?, ?, ?)",
+                    "INSERT OR IGNORE INTO recording_runs(key,counts,sequence,baseline,capture_key) VALUES (?, ?, ?, ?, ?)",
                     (
                         request.run_key,
                         json.dumps(baseline),

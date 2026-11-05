@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from app.models.datasets import SampleRecord
 from app.models.inspection import SampleInspection
-from app.recording.images import _save_annotated
+from app.recording.images import _save_annotated, defects_for_illumination
 
 
 class RecordingRequest(BaseModel):
@@ -55,7 +55,8 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
         shutil.copy2(source, raw)
         transfers.append((raw, root / "raw" / raw.name))
         annotated = defect_staging / (name + ".png")
-        _save_annotated(source, annotated, list(overlays.values()))
+        channel_overlays = defects_for_illumination(list(overlays.values()), channel)
+        _save_annotated(source, annotated, channel_overlays)
         transfers.append((annotated, root / "defects" / annotated.name))
         channel_result = next(
             (r for r in request.result.channels if r.channel == channel), None
@@ -78,9 +79,11 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
                     "inspected_at": request.result.created_at.isoformat(),
                     "defects": [d.model_dump(mode="json") for d in defects],
                     "overlay_defects": [
-                        d.model_dump(mode="json") for d in overlays.values()
+                        d.model_dump(mode="json") for d in channel_overlays
                     ],
-                    "overlay_scope": "all-illuminations",
+                    "overlay_scope": "channel-aware"
+                    if any(d.source_engine == "ml" for d in overlays.values())
+                    else "all-illuminations",
                     "inspection": request.result.model_dump(mode="json"),
                 },
                 ensure_ascii=False,

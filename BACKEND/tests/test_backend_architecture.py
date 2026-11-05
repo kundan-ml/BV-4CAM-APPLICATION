@@ -262,7 +262,7 @@ class EngineTests(unittest.TestCase):
             registry.register("future-ml", factory)
         with self.assertRaises(ValueError):
             registry.get("unknown")
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaisesRegex(ValueError, "illumination missing"):
             registry.get("future-ml").inspect_lens({})
 
     def test_legacy_model_imports_refer_to_capability_models(self):
@@ -286,7 +286,20 @@ class ApiContractTests(unittest.TestCase):
                 ):
                     environment.pop(key)
             environment["LENS_DATA_DIR"] = directory
-            script = "import hashlib,json; from app.main import app; print(hashlib.sha256(json.dumps(app.openapi(),sort_keys=True,separators=(',',':')).encode()).hexdigest())"
+            # Strip only the explicitly added model configuration API/fields.
+            # All pre-existing routes and contracts must keep the original hash.
+            script = """
+import hashlib,json
+from app.main import app
+s=app.openapi()
+for field in ('inspection_model_type','ml_model_type'):
+    s['components']['schemas']['SystemSettings']['properties'].pop(field)
+s['components']['schemas']['DefectPrediction']['properties'].pop('source_engine')
+s['paths'].pop('/api/v1/config/ml-models/{model_type}')
+for name in ('ClassificationClass','ClassificationConfig','MLConfig','ModelConfiguration-Input','ModelConfiguration-Output'):
+    s['components']['schemas'].pop(name)
+print(hashlib.sha256(json.dumps(s,sort_keys=True,separators=(',',':')).encode()).hexdigest())
+"""
             result = subprocess.run(
                 [sys.executable, "-c", script],
                 cwd=backend,

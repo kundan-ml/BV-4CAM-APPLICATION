@@ -21,6 +21,7 @@ from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
 import webbrowser
 from app.core.launcher_control import LauncherControl, stop_previous_instances
+from app.core.inspection_mode import ml_only
 
 from app.core.runtime_paths import (
     application_root, data_directory, ensure_config_file,
@@ -133,6 +134,14 @@ def check_configuration(config: Settings, *, backend_only: bool = False) -> list
             errors.append(f"Standalone frontend is missing: {server}. Run build_portable.py first.")
         if config.app_port == config.frontend_port:
             errors.append("APP_PORT and FRONTEND_PORT must be different")
+    if ml_only(config):
+        from app.engines.selection import validate_selected_ml
+        from app.core.inspection_mode import saved_inspection_settings
+        try:
+            validate_selected_ml(saved_inspection_settings(config).get("ml_model_type", "detection"))
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
+        return errors
     library = config.halcon_bridge_path
     requires_halcon = library is not None or getattr(sys, "frozen", False)
     if library is not None or requires_halcon:
@@ -389,7 +398,7 @@ def launch_services(config: Settings, no_browser: bool) -> int:
         health = f"http://{url_host(browser_host(config.app_host))}:{config.app_port}/api/v1/health"
         LOG.info("Starting API: %s", health)
         wait_ready(health, processes, config.launcher_startup_timeout_s,
-                   require_halcon=config.halcon_bridge_path is not None,
+                   require_halcon=config.halcon_bridge_path is not None and not ml_only(config),
                    stopping=control.stopping)
         address = health.replace("/api/v1/health", "/docs")
         if config.frontend_enabled:

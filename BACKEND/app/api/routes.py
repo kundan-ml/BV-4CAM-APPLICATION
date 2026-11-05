@@ -13,6 +13,7 @@ from app.api.endpoints import datasets as _datasets
 from app.api.endpoints import focus as _focus
 from app.api.endpoints import history as _history
 from app.api.endpoints import inspection as _inspection
+from app.api.endpoints import ml_settings as _ml_settings
 from app.api.endpoints import registration as _registration
 from app.api.endpoints import reports as _reports
 from app.api.endpoints import streams as _streams
@@ -23,6 +24,7 @@ _MODULES = (
     _system,
     _camera,
     _configuration,
+    _ml_settings,
     _datasets,
     _inspection,
     _history,

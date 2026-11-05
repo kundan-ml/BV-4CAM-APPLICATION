@@ -26,5 +26,14 @@ class EngineRegistry:
                 self._instances[name] = self._factories[name]()
             return self._instances[name]
 
+    def close(self) -> None:
+        with self._lock:
+            instances = list(self._instances.values())
+            self._instances.clear()
+        for engine in instances:
+            close = getattr(engine, "close", None)
+            if close is not None:
+                close()
+
 
 engines = EngineRegistry()

@@ -1,0 +1,7 @@
+# Separate Python 3.11 environment; avoids Torch/HALCON dependency conflicts.
+# CPU works on Windows/Linux. Configure its Python path in Settings.
+tensorflow-cpu==2.15.1
+numpy==1.26.4
+pillow==11.3.0
+pydantic==2.11.7
+h5py==3.11.0

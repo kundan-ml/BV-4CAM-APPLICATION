@@ -13,6 +13,16 @@ from app.models.inspection import DefectPrediction
 from app.services import system_state as state
 
 
+def defects_for_illumination(
+    defects: list[DefectPrediction], channel: str
+) -> list[DefectPrediction]:
+    return [
+        d
+        for d in defects
+        if d.source_engine != "ml" or not d.channel or d.channel == channel
+    ]
+
+
 def _encode_image(src: Path, dst: Path, metadata: dict):
     fmt = state.SYSTEM_SETTINGS.image_format
     if fmt == "BMP":

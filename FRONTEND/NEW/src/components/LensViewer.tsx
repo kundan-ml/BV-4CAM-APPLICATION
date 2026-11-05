@@ -14,7 +14,7 @@ export function LensViewer({ datasetId, sample, channel, defects, onChannel, lab
   const channels = useMemo(() => sample ? Object.keys(sample.images).sort((a, b) => a === 'h' ? -1 : b === 'h' ? 1 : a === 'd' ? -1 : b === 'd' ? 1 : a.localeCompare(b)) : [], [sample]);
   const img = sample && channels.includes(channel) ? samplePreviewUrl(datasetId, sample, channel) : '';
   // DSM's regions use common registered lens geometry, not a camera-specific mask.
-  const canvasDefects = sharedDefectGeometry ? defects : defects.filter(d => !d.channel || d.channel === channel);
+  const canvasDefects = defects.filter(d => !d.channel || d.channel === channel || (sharedDefectGeometry && d.source_engine !== 'ml'));
   const canvasSelectedDefect = selectedDefect < 0 ? -1 : canvasDefects.indexOf(defects[selectedDefect]);
   useEffect(() => { function key(e: KeyboardEvent) { if (e.key === 'F3') { e.preventDefault(); const i = Math.max(0, channels.indexOf(channel)); if (channels.length) onChannel(channels[(i + 1) % channels.length]) } if (e.key === 'F4') { e.preventDefault(); const i = Math.max(0, channels.indexOf(channel)); if (channels.length) onChannel(channels[(i - 1 + channels.length) % channels.length]) } if (e.key === 'F5') { e.preventDefault(); setShowDefects(v => !v) } } window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key) }, [channel, channels, onChannel]);
   return <section className={`glassPanel viewerPanel productionPanel premiumViewer ${workstation ? 'oakViewer' : ''} ${processing ? 'processing' : ''}`}>

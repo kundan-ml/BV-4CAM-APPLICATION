@@ -1,0 +1,18 @@
+{
+  "python_executable": "",
+  "worker_timeout_seconds": 300,
+  "model_path": "models/ml/epoch26.pt",
+  "device": "auto",
+  "channels": ["h", "d", "n", "p"],
+  "image_size": 1536,
+  "confidence": 0.005,
+  "iou": 0.4,
+  "augment": true,
+  "half": false,
+  "max_detections": 1000,
+  "no_detection_status": "WARN",
+  "class_order": ["AB", "CS", "DC", "DB", "FL", "FE", "LNS", "LP", "MC", "PI", "SI", "HS"],
+  "pass_classes": ["AB", "CS", "DC", "FL"],
+  "fail_classes": ["DB", "FE", "LNS", "LP", "MC", "PI", "SI", "HS"],
+  "thresholds": {"AB": 0.02, "CS": 0.03, "DC": 0.02, "DB": 0.03, "FL": 0.03, "FE": 0.03, "LNS": 0.03, "LP": 0.02, "MC": 0.03, "PI": 0.03, "SI": 0.03, "HS": 0.03}
+}

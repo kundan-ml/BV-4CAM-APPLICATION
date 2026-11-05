@@ -20,6 +20,11 @@ def main(argv: list[str] | None = None) -> int:
         from app.core.config import Settings
 
         config = Settings()
+        from app.core.inspection_mode import ml_only
+
+        if ml_only(config):
+            print(json.dumps({"inspection_model_type": "ml"}))
+            return 0
         errors = configuration_errors(config)
         if errors or args.reason:
             if not request_setup(config, args.reason or "\n".join(errors)):

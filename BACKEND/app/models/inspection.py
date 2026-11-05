@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class DefectPrediction(BaseModel):
+    source_engine: Literal["rule-based", "ml"] | None = None
     name: str
     confidence: float
     bbox_xywh_norm: list[float] | None = None

@@ -30,7 +30,7 @@ class WorkspaceSession:
     """An OS-owned lock prevents two compilers corrupting one Next workspace.
 
     The OS releases the lock after a crash; the persistent file is not a PID
-    or stale marker, and no existing process needs to be killed or guessed.
+    or stale marker. Verified old servers stop before a replacement takes it.
     """
 
     def __init__(self, path: Path):
@@ -58,8 +58,8 @@ class WorkspaceSession:
             stream.close()
             raise RuntimeError(
                 "This workspace already has a running development/setup session. "
-                "Use its existing Chrome/desktop window, or stop it with Ctrl+C "
-                "before starting another. Different ports do not isolate its build files. "
+                "Wait for setup/cleanup to finish, or stop it with Ctrl+C. "
+                "Different ports do not isolate its build files. "
                 "No existing service was stopped."
             ) from error
         self.stream = stream
@@ -167,7 +167,7 @@ def initialize_data(directory: Path) -> None:
     seed_file(
         FRONTEND / "config/ui-preferences.json", directory / "ui-preferences.json"
     )
-    for name in ("tray-layout.json", "status-symbol-legend.json"):
+    for name in ("tray-layout.json", "status-symbol-legend.json", "ml-inspection.json", "classification-inspection.json"):
         seed_file(BACKEND / "config" / name, directory / "config" / name)
 
 
@@ -273,6 +273,11 @@ def development_environment(
 
 def assert_free_port(port: int) -> None:
     with socket.socket() as listener:
+        if os.name != "nt":
+            # Closed HTTP connections may remain in TIME_WAIT after Ctrl+C.
+            # Match Node/Uvicorn's reusable bind without allowing an active
+            # listener to be displaced (SO_REUSEPORT is deliberately not set).
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             listener.bind(("127.0.0.1", port))
         except OSError as error:
@@ -350,6 +355,8 @@ def configure_halcon(
             or "HALCON setup could not open. For UI-only development use --ui-only."
         )
     selection = json.loads(result.stdout)
+    if isinstance(selection, dict) and selection.get("inspection_model_type") == "ml":
+        return selection
     if not isinstance(selection, dict) or not all(
         isinstance(selection.get(key), str) and selection[key]
         for key in ("halcon_root", "halcon_license_file")
@@ -369,6 +376,11 @@ def start_halcon_backend(
     while True:
         backend = start()
         health = wait_ready(health_url, backend)
+        if health.get("inspection_model_type") == "ml":
+            if health.get("inspection_ready"):
+                return backend
+            stop_owned(backend)
+            raise RuntimeError(str(health.get("inspection_error") or "ML runtime is not configured"))
         if health.get("halcon_ready") is True:
             return backend
         reason = str(health.get("halcon_error") or "HALCON runtime is not ready.")
@@ -437,8 +449,21 @@ def main() -> int:
         ):
             raise ValueError("Choose two different ports between 1 and 65535.")
         if args.mode != "check":
-            session = WorkspaceSession(CACHE / "session.lock")
-            session.acquire()
+            restart_guard = None
+            try:
+                if args.mode in {"browser", "desktop"}:
+                    # Two simultaneous clicks must not stop each other's new
+                    # launchers before either owns the workspace compiler lock.
+                    restart_guard = WorkspaceSession(CACHE / "restart.lock")
+                    restart_guard.acquire()
+                    from development_processes import stop_previous_development
+
+                    stop_previous_development(ROOT)
+                session = WorkspaceSession(CACHE / "session.lock")
+                session.acquire()
+            finally:
+                if restart_guard:
+                    restart_guard.close()
         directory = args.data_dir.expanduser().resolve()
         node = choose_node(args.node)
         npm = npm_command(node)

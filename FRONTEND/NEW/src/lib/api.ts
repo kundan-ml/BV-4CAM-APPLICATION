@@ -1,11 +1,14 @@
 import type {DatasetSummary,InspectionResult,InspectionHeartbeat,InspectionStreamCursor,LiveInspectionSnapshot,Job,LogRow,RegistrationResult,Sample,StatusSymbolLegend,SystemInfo,StorageRuntime} from '@/types';
 import {resolvedPreviewUrl} from './preview-cache';
 import {needsChunkUpload, uploadFolderInChunks, type UploadProgress} from './folder-upload';
+import type {ModelConfiguration,MLModelType} from './ml-model-settings';
 declare global{
   interface Window{__LENS_RUNTIME_CONFIG__?:{backendWsUrl?:string;browserLifecycle?:boolean}}
 }
 /** Complete machine settings are preserved when PUT replaces the backend object. */
 export interface MachineSettings extends Record<string,unknown>{
+ inspection_model_type?:'rule-based'|'ml'|'both';
+ ml_model_type?:MLModelType;
  plc_ams_net_id:string;plc_port:number;triggerbox_ip:string;autologoff_minutes:number;
  spc_image_path:string;csv_memory_interval_minutes:number;csv_memory_enabled:boolean;
  csv_retention_minutes:number;image_format:'BMP'|'TIF';camera_trigger_pulse_distance_ms:number;
@@ -52,6 +55,8 @@ async function request<T>(path:string,init?:RequestInit,timeoutMs?:number):Promi
   finally{window.clearTimeout(timeout)}
 }
 export const api={
+ modelConfiguration:(modelType:MLModelType)=>request<ModelConfiguration>(`/config/ml-models/${modelType}`),
+ saveModelConfiguration:(value:ModelConfiguration)=>request<ModelConfiguration>(`/config/ml-models/${value.model_type}`,{method:'PUT',body:JSON.stringify(value)}),
  uploadSetupPreview:(file:File,signal:AbortSignal)=>{
    const form=new FormData();const extension=file.name.split('.').pop()?.toLowerCase() || 'tif';
    const name=`SetupPreview#1.${extension}`;

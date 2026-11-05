@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -24,7 +25,7 @@ from app.models.datasets import (
 )
 from app.models.inspection import ChannelInspection, DefectPrediction, SampleInspection
 from app.models.storage import ImageFilterSettings, StorageRuntime
-from app.recording.export import export_lens
+from app.recording.export import RecordingRequest, export_lens
 from app.recording.queue import RecordingQueue, empty_counts
 from PIL import Image
 
@@ -430,6 +431,145 @@ class RecordingQueueTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "shutting down"):
             queue.start()
         self.assertEqual(queue.counts("missing", empty_counts())[0]["lenses"], 0)
+
+    def legacy_database(self, path, *, payload=None):
+        counts = empty_counts()
+        counts.pop("total_lenses")  # Earliest counters predated this field.
+        counts.update(lenses=2, images=8, positions={"1": 2}, errors={"Surface": 2})
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "CREATE TABLE recording_runs(key TEXT PRIMARY KEY, counts TEXT NOT NULL, sequence INTEGER NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE recording_tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, run_key TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT)"
+            )
+            if payload is not None:
+                db.execute(
+                    "INSERT INTO recording_runs VALUES (?,?,?)",
+                    ("old-capture:window", json.dumps(counts), 3),
+                )
+                db.execute(
+                    "INSERT INTO recording_tasks VALUES (9,?,?,?,?)",
+                    ("old-capture:window", payload, "failed", "original disk error"),
+                )
+
+    def test_empty_legacy_database_upgrades_once_and_preserves_backup(self):
+        path = self.root / "legacy.sqlite3"
+        self.legacy_database(path)
+        for _ in range(2):
+            queue = RecordingQueue(path, lambda _: None, lambda _: None)
+            try:
+                self.assertEqual(queue.pending(), 0)
+                self.assertEqual(queue.counts("unused", empty_counts())[0]["lenses"], 0)
+            finally:
+                queue.close()
+        backups = list(self.root.glob("legacy.pre-v2-*.sqlite3"))
+        self.assertEqual(
+            len(backups), 1, "Repeated startup must not re-run the migration"
+        )
+        with closing(sqlite3.connect(backups[0])) as backup:
+            self.assertEqual(
+                {r[1] for r in backup.execute("PRAGMA table_info(recording_runs)")},
+                {"key", "counts", "sequence"},
+            )
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertTrue(
+                {"baseline", "capture_key"}
+                <= {r[1] for r in db.execute("PRAGMA table_info(recording_runs)")}
+            )
+            self.assertTrue(
+                {"position", "defect_keys", "images"}
+                <= {r[1] for r in db.execute("PRAGMA table_info(recording_tasks)")}
+            )
+
+    def test_legacy_pending_frame_recovers_and_sequence_continues_after_upgrade(self):
+        path = self.root / "legacy-populated.sqlite3"
+        request = RecordingRequest(
+            run_key="old-capture:window",
+            root=str(self.root / "legacy-output"),
+            dataset=self.manifest.name,
+            sample=self.sample,
+            result=self.result,
+            metadata={"storage_information": "Keep original"},
+            defect_keys=["Surface"],
+            sequence=3,
+        )
+        payload = request.model_dump_json()
+        self.legacy_database(path, payload=payload)
+        errors = []
+        queue = RecordingQueue(path, lambda _: None, errors.append)
+        try:
+            saved, reserved = queue.counts(request.run_key, empty_counts())
+            self.assertEqual(
+                (saved["lenses"], saved["total_lenses"], reserved["lenses"]), (2, 2, 3)
+            )
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT id,payload,status,position,defect_keys,images FROM recording_tasks"
+                    ).fetchone(),
+                    (9, payload, "pending", "1", '["Surface"]', 4),
+                )
+            queue.enqueue(request, saved)
+        finally:
+            queue.close()
+        self.assertEqual(errors, [])
+        self.assertEqual(queue.pending(), 0)
+        saved, reserved = queue.counts(request.run_key, empty_counts())
+        self.assertEqual(saved, reserved)
+        self.assertEqual(
+            (saved["lenses"], saved["total_lenses"], saved["images"]), (4, 4, 16)
+        )
+        files = list((self.root / "legacy-output").rglob("*.json"))
+        self.assertEqual(len(files), 8)
+        self.assertEqual({p.name.split("_", 1)[0] for p in files}, {"000003", "000004"})
+        self.assertTrue(
+            all(
+                json.loads(p.read_text())["storage_information"] == "Keep original"
+                for p in files
+            )
+        )
+        backup_path = next(self.root.glob("legacy-populated.pre-v2-*.sqlite3"))
+        with closing(sqlite3.connect(backup_path)) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT id,payload,status,error FROM recording_tasks"
+                ).fetchone(),
+                (9, payload, "failed", "original disk error"),
+            )
+
+    def test_invalid_legacy_payload_rolls_back_schema_without_deleting_request(self):
+        path = self.root / "legacy-invalid.sqlite3"
+        self.legacy_database(path, payload="{invalid-json")
+        with self.assertRaises(ValueError):
+            RecordingQueue(path, lambda _: None, lambda _: None)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(
+                {r[1] for r in db.execute("PRAGMA table_info(recording_runs)")},
+                {"key", "counts", "sequence"},
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT payload,status,error FROM recording_tasks WHERE id=9"
+                ).fetchone(),
+                ("{invalid-json", "failed", "original disk error"),
+            )
+        self.assertEqual(
+            len(list(self.root.glob("legacy-invalid.pre-v2-*.sqlite3"))), 1
+        )
+
+    def test_failed_worker_initialization_does_not_cache_a_broken_singleton(self):
+        with patch.object(
+            self.storage,
+            "_refresh_recording_counts",
+            side_effect=OSError("fixture refresh failed"),
+        ):
+            with self.assertRaisesRegex(OSError, "fixture refresh failed"):
+                self.storage.start_recording_worker()
+        self.assertIsNone(self.storage._recording_queue)
+        queue = self.storage.start_recording_worker()
+        self.assertEqual(queue.pending(), 0)
 
 
 if __name__ == "__main__":
