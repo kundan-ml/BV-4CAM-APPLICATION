@@ -10,32 +10,21 @@ import json
 import logging
 import multiprocessing
 import os
+import sys
 import threading
 import time
 from logging.handlers import RotatingFileHandler
-from multiprocessing.connection import Connection, wait
+from multiprocessing.connection import wait
 from typing import Callable
 
 from app.core.config import settings
 from app.core.runtime_paths import data_directory
-from app.engines.native_halcon import NativeDsmHalconBridge
+from app.engines.halcon_protocol import MAX_MESSAGE as _MAX_MESSAGE
+from app.engines.halcon_protocol import MAX_REQUEST as _MAX_REQUEST
+from app.engines.halcon_protocol import STARTUP_STAGES as _STARTUP_STAGES
+from app.engines.halcon_worker import _worker as _worker
 
-_MAX_MESSAGE = 8 * 1024 * 1024
-_MAX_REQUEST = 32768
 _LOG_LOCK = threading.Lock()
-_STARTUP_STAGES = {
-    "worker-started",
-    "configuring-runtime",
-    "initializing-native-bridge",
-    "loading-halcon-core",
-    "loading-halcon-cpp",
-    "loading-hdevengine-cpp",
-    "loading-native-library",
-    "checking-native-exports",
-    "checking-halcon-runtime",
-    "native-health-ready",
-    "reading-native-version",
-}
 
 
 def _diagnostic(message: str, level: int = logging.INFO) -> None:
@@ -75,78 +64,8 @@ def _diagnostic(message: str, level: int = logging.INFO) -> None:
         logging.getLogger(__name__).warning("Unable to write HALCON worker diagnostics")
 
 
-def _watch_parent() -> None:
-    parent = multiprocessing.parent_process()
-    if parent is not None:
-        wait([parent.sentinel])
-        # A process-level exit is intentional: this also releases a stuck DLL.
-        os._exit(70)
-
-
-def _worker(
-    connection: Connection,
-    library: str,
-    configuration: dict[str, str],
-    factory: Callable = NativeDsmHalconBridge,
-) -> None:
-    try:
-
-        def progress(stage: str) -> None:
-            if stage not in _STARTUP_STAGES:
-                raise ValueError("Unknown native startup stage")
-            connection.send_bytes(json.dumps({"stage": stage}).encode("utf-8"))
-
-        def diagnostic(message: str) -> None:
-            connection.send_bytes(
-                json.dumps({"diagnostic": message[:4096]}).encode("utf-8")
-            )
-
-        progress("worker-started")
-        threading.Thread(
-            target=_watch_parent, name="halcon-parent-watch", daemon=True
-        ).start()
-        progress("configuring-runtime")
-        for key, value in configuration.items():
-            setattr(settings, key, value)
-        if configuration.get("halcon_root"):
-            os.environ["HALCON_ROOT"] = configuration["halcon_root"]
-            os.environ["HALCONROOT"] = configuration["halcon_root"]
-        progress("initializing-native-bridge")
-        bridge = (
-            factory(library, progress=progress, diagnostic=diagnostic)
-            if factory is NativeDsmHalconBridge
-            else factory(library)
-        )
-        progress("reading-native-version")
-        connection.send_bytes(
-            json.dumps({"ready": True, "version": bridge.version}).encode()
-        )
-        while True:
-            message = json.loads(connection.recv_bytes(_MAX_REQUEST))
-            try:
-                result = bridge.inspect_lens(message["images"])
-                response = {"result": result}
-            except Exception as error:
-                response = {"error": f"{type(error).__name__}: {error}"}
-            encoded = json.dumps(response, ensure_ascii=False).encode("utf-8")
-            if len(encoded) > _MAX_MESSAGE:
-                raise ValueError("HALCON result exceeded IPC limit")
-            connection.send_bytes(encoded)
-    except (EOFError, BrokenPipeError):
-        pass
-    except Exception as error:
-        try:
-            connection.send_bytes(
-                json.dumps({"error": f"{type(error).__name__}: {error}"}).encode()
-            )
-        except (OSError, ValueError):
-            pass
-    finally:
-        connection.close()
-
-
 class HalconWorkerBridge:
-    def __init__(self, library_path: str, *, factory: Callable = NativeDsmHalconBridge):
+    def __init__(self, library_path: str, *, factory: Callable | None = None):
         self.library_path = library_path
         self._factory = factory
         self._lock = threading.RLock()
@@ -184,6 +103,13 @@ class HalconWorkerBridge:
                 f"runtime={configuration['halcon_root']}; arch={configuration['halcon_arch']}; "
                 f"licence_path={configuration['halcon_license_file']}; "
                 f"startup_timeout_s={settings.halcon_startup_timeout_s}"
+            )
+            _diagnostic(
+                f"Worker bootstrap; executable={sys.executable}; "
+                f"frozen={bool(getattr(sys, 'frozen', False))}; "
+                f"bundle={getattr(sys, '_MEIPASS', '')}; "
+                f"archive={os.environ.get('_PYI_ARCHIVE_FILE', '')}; "
+                f"process_level={os.environ.get('_PYI_PARENT_PROCESS_LEVEL', '')}"
             )
             process.start()
             child.close()
@@ -224,9 +150,14 @@ class HalconWorkerBridge:
             )
             if not ready:
                 if startup:
+                    hint = (
+                        " Check logs/process-bootstrap.log for frozen Python entry."
+                        if self._startup_stage == "starting-native-worker"
+                        else ""
+                    )
                     raise TimeoutError(
                         f"HALCON startup timed out after {timeout:g}s during {self._startup_stage}; "
-                        "see data/logs/halcon-worker.log. No image was inspected."
+                        f"see data/logs/halcon-worker.log.{hint} No image was inspected."
                     )
                 raise TimeoutError(
                     "HALCON worker timed out; this frame was not completed"

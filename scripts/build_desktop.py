@@ -41,6 +41,37 @@ def digest(path: Path) -> str:
     return value.hexdigest()
 
 
+def check_packaged_worker(executable: Path, env: dict[str, str]) -> None:
+    """Test the actual frozen child on each native CI host, without a licence.
+
+    Source-only tests cannot detect Windows bootloader/unpickling failures.
+    A missing bridge must be rejected by the real worker, never reported ready.
+    """
+    print("Checking packaged HALCON worker bootstrap (no inference)...", flush=True)
+    try:
+        result = subprocess.run(
+            [str(executable), "--check-worker-bootstrap"],
+            cwd=ROOT, env=env, check=True, capture_output=True, text=True, timeout=90,
+        )
+    except subprocess.CalledProcessError as error:
+        details = ((error.stderr or "") + "\n" + (error.stdout or ""))[-4096:]
+        raise ValueError(f"Packaged worker bootstrap failed: {details}") from error
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("Packaged worker bootstrap did not finish within 90 seconds") from error
+    expected = {"worker_bootstrap": "ready", "halcon_ready": False, "inspection_executed": False}
+    try:
+        payload = json.loads(result.stdout)
+    except (ValueError, TypeError) as error:
+        raise ValueError("Packaged worker bootstrap returned invalid diagnostics") from error
+    if (
+        not isinstance(payload, dict) or payload != expected
+        or payload.get("halcon_ready") is not False
+        or payload.get("inspection_executed") is not False
+    ):
+        raise ValueError("Packaged worker bootstrap did not prove isolated startup without inference")
+    print("PASS: packaged worker reached native adapter and rejected the absent bridge", flush=True)
+
+
 def find_npm(node: Path) -> Path:
     candidates = [node.parent / "node_modules/npm/bin/npm-cli.js", node.parent.parent / "lib/node_modules/npm/bin/npm-cli.js"]
     command = shutil.which("npm.cmd" if os.name == "nt" else "npm")
@@ -174,6 +205,7 @@ def build(args: argparse.Namespace) -> None:
         shutil.copy2(executable, sidecar)
         if os.name != "nt":
             sidecar.chmod(0o755)
+        check_packaged_worker(sidecar, env)
 
     config = json.loads((BACKEND / "packaging/config.example.json").read_text(encoding="utf-8"))
     config.update({"app_host": "127.0.0.1", "frontend_host": "127.0.0.1", "frontend_enabled": True,

@@ -389,6 +389,21 @@ HALCON health. A startup timeout means no image was inspected; an inspection
 timeout fails that frame and reaps the worker rather than inventing an OK result.
 When sharing support logs, keep them out of Git and do not attach the licence.
 
+The native spawn target imports only standard-library code and IPC definitions
+until it acknowledges `worker-started`. Application settings and the native
+adapter are then imported lazily with distinct progress stages. If the worker
+never acknowledges, `logs/process-bootstrap.log` records frozen Python entry and
+entry into `freeze_support`, separate from HALCON/licence validation. No entry
+there suggests the child did not reach this Python entrypoint; it does not prove
+which OS/bootloader/security component prevented it.
+
+Desktop builds run `lens-service --check-worker-bootstrap` on the actual frozen
+Windows/Linux sidecar before packaging. This isolated check uses a temporary data
+directory and an intentionally absent bridge: it must reach the native adapter's
+missing-file error and reap the child. It requires no SDK/licence, never performs
+inspection and never reports HALCON ready. Source unit tests alone are not a
+substitute for this packaged check or licensed hardware acceptance on the PC.
+
 For deliberate UI-only development without a ready licence, use
 `./Develop-Linux.sh desktop --ui-only` (or `browser --ui-only`); on Windows add
 `-UiOnly` to `Develop-Windows.ps1`. This explicit developer option does not fake
