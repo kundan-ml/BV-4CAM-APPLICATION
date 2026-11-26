@@ -13,6 +13,8 @@ function load(relative) {
   const filename = path.resolve(__dirname, '..', relative);
   const compiled = new Module(filename, module);
   compiled.paths = Module._nodeModulePaths(path.dirname(filename));
+  const originalRequire = compiled.require.bind(compiled);
+  compiled.require = name => name === '@/lib/request-origin' ? load('src/lib/request-origin.ts') : originalRequire(name);
   compiled._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2017,
   } }).outputText, filename);

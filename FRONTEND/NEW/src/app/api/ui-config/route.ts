@@ -5,6 +5,7 @@ import {NextResponse} from 'next/server';
 import {getDefaultUiPreferences} from '@/lib/default-ui-config';
 import {getBackendApiUrl,getUiConfigPath} from '@/lib/server-config';
 import {canCustomizeInterface} from '@/lib/permissions';
+import {isSameOriginMutation} from '@/lib/request-origin';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -20,8 +21,7 @@ export async function GET(){
 }
 
 export async function PUT(request:Request){
-  const origin=request.headers.get('origin');
-  if(request.headers.get('sec-fetch-site')==='cross-site'||(origin!==null&&origin!==new URL(request.url).origin))return NextResponse.json({error:'Cross-origin UI changes are not allowed.'},{status:403});
+  if(!isSameOriginMutation(request))return NextResponse.json({error:'Cross-origin UI changes are not allowed.'},{status:403});
   try{
     const backend=getBackendApiUrl();
     const sessionResponse=await fetch(`${backend}/auth/current`,{cache:'no-store',headers:{cookie:request.headers.get('cookie')||'',authorization:request.headers.get('authorization')||''}});

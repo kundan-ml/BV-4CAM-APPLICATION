@@ -63,6 +63,12 @@ jobs:
       - name: Install frontend dependencies
         working-directory: FRONTEND/NEW
         run: npm ci
+      - name: Test frontend origins, API transport and appearance permissions
+        working-directory: FRONTEND/NEW
+        run: |
+          node scripts/check-request-origin.cjs
+          node scripts/check-backend-transport.cjs
+          node scripts/check-portable-config.cjs
       - name: Install desktop tooling
         working-directory: DESKTOP
         run: npm ci

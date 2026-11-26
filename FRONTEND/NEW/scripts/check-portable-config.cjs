@@ -5,6 +5,7 @@ const path = require('node:path');
 const Module = require('node:module');
 const vm = require('node:vm');
 const ts = require('typescript');
+const { NextRequest } = require('next/server');
 
 function load(relative, stubs = {}) {
   const filename = path.resolve(__dirname, '..', relative);
@@ -59,6 +60,7 @@ async function main() {
     '@/lib/server-config': config,
     '@/lib/default-ui-config': { getDefaultUiPreferences: () => defaults },
     '@/lib/permissions': load('src/lib/permissions.ts'),
+    '@/lib/request-origin': load('src/lib/request-origin.ts'),
   };
   const route = load('src/app/api/ui-config/route.ts', stubs);
   const access = load('src/app/api/ui-config/access/route.ts', stubs);
@@ -74,18 +76,26 @@ async function main() {
   const preferences = { theme: 'dark', density: 'compact' };
   const request = value => new Request('http://localhost/api/ui-config', { method: 'PUT', body: JSON.stringify(value), headers: { 'Content-Type': 'application/json' } });
   assert.equal((await route.PUT(request(preferences))).status, 200);
+  for (const host of ['127.0.0.1:3000', '[::1]:3000', 'localhost:3000']) {
+    const loopback = new NextRequest(`http://${host}/api/ui-config`, { method: 'PUT', body: JSON.stringify(preferences), headers: { Host: host, Origin: `http://${host}`, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' } });
+    assert.equal((await route.PUT(loopback)).status, 200, `UI settings work on ${host}`);
+  }
+  const authCalls = urls.length;
+  const foreign = new NextRequest('http://127.0.0.1:3000/api/ui-config', { method: 'PUT', body: JSON.stringify({ theme: 'unauthorized' }), headers: { Host: '127.0.0.1:3000', Origin: 'https://foreign.example', 'X-Forwarded-Host': 'foreign.example', 'Content-Type': 'application/json' } });
+  assert.equal((await route.PUT(foreign)).status, 403);
+  assert.equal(urls.length, authCalls, 'Cross-origin UI writes are rejected before authorization or disk access');
   assert.deepEqual(JSON.parse(fs.readFileSync(uiPath, 'utf8')), preferences);
   assert.deepEqual(await (await route.GET()).json(), preferences);
   assert.deepEqual(fs.readdirSync(path.dirname(uiPath)), ['ui-preferences.json'], 'Atomic saves must leave no temporary file after success.');
-  assert.equal((await (await access.GET()).json()).canCustomize, true);
+  assert.equal((await (await access.GET(request(preferences))).json()).canCustomize, true);
   for (role of ['Administrator', 'Service', 'Tester', 'Operator', 'NoUser']) {
     assert.equal((await route.PUT(request({ theme: 'unauthorized' }))).status, 403, `${role} cannot change shared UI preferences`);
     assert.deepEqual(JSON.parse(fs.readFileSync(uiPath, 'utf8')), preferences, 'Rejected writes must preserve shared preferences.');
-    assert.equal((await (await access.GET()).json()).canCustomize, false, `${role} has no UI adjustment access`);
+    assert.equal((await (await access.GET(request(preferences))).json()).canCustomize, false, `${role} has no UI adjustment access`);
   }
   role = 'Superuser'; loggedIn = false;
   assert.equal((await route.PUT(request(preferences))).status, 403, 'Signed-out Superuser cannot write');
-  assert.equal((await (await access.GET()).json()).canCustomize, false);
+  assert.equal((await (await access.GET(request(preferences))).json()).canCustomize, false);
   const permissions = stubs['@/lib/permissions'];
   assert(permissions.hasAdministratorAccess('Superuser'));
   assert(permissions.hasServiceAccess('Superuser'));

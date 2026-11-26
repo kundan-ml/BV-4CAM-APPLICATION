@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {isSameOriginMutation,requestOrigin} from '@/lib/request-origin';
 
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
@@ -24,8 +25,7 @@ async function proxy(req:NextRequest,context:RouteContext):Promise<Response>{
   if(!Array.isArray(path)||!validPath(path))return NextResponse.json({detail:'Invalid backend API path'},{status:400});
   // Browser uploads are multipart forms, so also protect this same-origin
   // mutation endpoint from cross-site form submissions without changing auth.
-  const requestOrigin=req.headers.get('origin');
-  if(!['GET','HEAD','OPTIONS'].includes(req.method)&&(req.headers.get('sec-fetch-site')==='cross-site'||(requestOrigin!==null&&requestOrigin!==req.nextUrl.origin))){
+  if(!['GET','HEAD','OPTIONS'].includes(req.method)&&!isSameOriginMutation(req)){
     return NextResponse.json({detail:'Cross-site backend requests are not allowed'},{status:403});
   }
   try{
@@ -48,7 +48,7 @@ async function proxy(req:NextRequest,context:RouteContext):Promise<Response>{
       if(!HOP_BY_HOP.has(name)&&!['content-length','content-encoding','set-cookie','location'].includes(name))responseHeaders.set(name,value);
     });
     for(const cookie of upstream.headers.getSetCookie()){
-      const secured=req.nextUrl.protocol==='https:'&&!/;\s*secure(?:;|$)/i.test(cookie)?`${cookie}; Secure`:cookie;
+      const secured=requestOrigin(req)?.startsWith('https:')&&!/;\s*secure(?:;|$)/i.test(cookie)?`${cookie}; Secure`:cookie;
       responseHeaders.append('set-cookie',secured);
     }
     const location=upstream.headers.get('location');

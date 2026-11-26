@@ -25,7 +25,9 @@ const originals = {
   publicApi: process.env.NEXT_PUBLIC_API_URL,
   publicWs: process.env.NEXT_PUBLIC_WS_URL,
 };
-const route = loadTypeScript('src/app/api/backend/[...path]/route.ts');
+const route = loadTypeScript('src/app/api/backend/[...path]/route.ts', {
+  '@/lib/request-origin': loadTypeScript('src/lib/request-origin.ts'),
+});
 const context = segments => ({ params: Promise.resolve({ path: segments }) });
 const request = (segments, init, query = '') => new NextRequest(`http://inspection-server:3000/api/backend/${segments.join('/')}${query}`, init);
 const restoreEnv = (name, value) => value === undefined ? delete process.env[name] : process.env[name] = value;
@@ -102,6 +104,28 @@ async function main() {
   assert.equal(calls, beforeInvalid, 'Untrusted path segments must never reach fetch.');
   assert.equal((await route.POST(request(['history', 'clear'], { method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site' } }), context(['history', 'clear']))).status, 403);
   assert.equal(calls, beforeInvalid);
+
+  handler = () => new Response('{"logged_in":true}', { headers: { 'Set-Cookie': 'session=updated; HttpOnly' } });
+  for (const host of ['127.0.0.1:3000', '[::1]:3000', 'localhost:3000', '192.168.1.50:3000']) {
+    const login = new NextRequest(`http://${host}/api/backend/auth/login`, {
+      method: 'POST', headers: { Host: host, Origin: `http://${host}`, 'Sec-Fetch-Site': 'same-origin' },
+    });
+    assert.equal((await route.POST(login, context(['auth', 'login']))).status, 200, `${host} can log in despite NextURL loopback normalization`);
+  }
+  const rejectedBefore = calls;
+  for (const origin of ['http://localhost:3000', 'http://127.0.0.1:3001', 'https://foreign.example', 'null']) {
+    const login = new NextRequest('http://127.0.0.1:3000/api/backend/auth/login', {
+      method: 'POST', headers: { Host: '127.0.0.1:3000', Origin: origin, 'X-Forwarded-Host': new URL(origin === 'null' ? 'https://foreign.example' : origin).host },
+    });
+    assert.equal((await route.POST(login, context(['auth', 'login']))).status, 403);
+  }
+  assert.equal(calls, rejectedBefore, 'Foreign origins must be rejected before reaching the backend');
+  const tlsLogin = new NextRequest('http://localhost:3000/api/backend/auth/login', {
+    method: 'POST', headers: { Host: 'inspection.example', Origin: 'https://inspection.example', 'X-Forwarded-Proto': 'https', 'Sec-Fetch-Site': 'same-origin' },
+  });
+  const tlsResponse = await route.POST(tlsLogin, context(['auth', 'login']));
+  assert.equal(tlsResponse.status, 200);
+  assert.deepEqual(tlsResponse.headers.getSetCookie(), ['session=updated; HttpOnly; Secure']);
 
   handler = () => new Response(null, { status: 307, headers: { Location: '/api/v1/system/manual/' } });
   const redirect = await route.GET(request(['system', 'manual']), context(['system', 'manual']));
