@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 from app.core.config import settings
 from app.core.workers import shutdown_workers
 from app.models.auth import UserSession
@@ -27,7 +29,6 @@ from app.models.inspection import ChannelInspection, DefectPrediction, SampleIns
 from app.models.storage import ImageFilterSettings, StorageRuntime
 from app.recording.export import RecordingRequest, export_lens
 from app.recording.queue import RecordingQueue, empty_counts
-from PIL import Image
 
 
 class RecordingQueueTests(unittest.TestCase):
@@ -55,7 +56,11 @@ class RecordingQueueTests(unittest.TestCase):
                 self.state,
                 "IMAGE_FILTERS",
                 ImageFilterSettings(
-                    storage_path=str(self.root / "output"),
+                    # Use the supported storage-root-relative destination.
+                    # Windows CI's disposable directory is normally on C:;
+                    # an explicit absolute C: recording target is intentionally
+                    # rejected by production validation, even in unit tests.
+                    storage_path="output",
                     image_count=100,
                     storage_information="Original recording description",
                 ),
@@ -138,6 +143,25 @@ class RecordingQueueTests(unittest.TestCase):
             if time.monotonic() >= deadline:
                 self.fail("Background recording condition timed out")
             time.sleep(0.005)
+
+    def test_relative_fixture_destination_stays_inside_disposable_storage(self):
+        self.assertEqual(self.state.IMAGE_FILTERS.storage_path, "output")
+        self.assertFalse(Path(self.state.IMAGE_FILTERS.storage_path).is_absolute())
+        self.assertEqual(
+            self.storage._target_root(create=False).resolve(),
+            (self.root / "output").resolve(),
+        )
+        self.storage.validate_start()
+
+    def test_explicit_c_drive_destinations_remain_rejected_before_recording(self):
+        for destination in ("C:/Production", "c:/recordings", r"C:\Production"):
+            with self.subTest(destination=destination):
+                self.state.IMAGE_FILTERS.storage_path = destination
+                with self.assertRaisesRegex(ValueError, "outside the C:"):
+                    self.storage.start()
+                self.assertFalse(self.state.STORAGE_RUNTIME.active)
+                self.assertIsNone(self.storage._recording_queue)
+        self.assertFalse((self.root / "output").exists())
 
     def test_slow_writer_does_not_block_next_inference_or_live_publication(self):
         from app.services import jobs
@@ -389,8 +413,9 @@ class RecordingQueueTests(unittest.TestCase):
         self.assertEqual(self.state.STORAGE_RUNTIME.saved_lenses, 1)
 
     def test_history_clear_rejects_queued_source_ownership(self):
-        from app.api.endpoints import history
         from fastapi import HTTPException
+
+        from app.api.endpoints import history
 
         self.storage.start()
         _, entered, _ = self.blocked_queue()

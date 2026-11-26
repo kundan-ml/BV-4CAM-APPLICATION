@@ -11,6 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+
 from app.core.config import settings
 from app.core.request_budget import RequestBudgetMiddleware
 from app.models.auth import UserSession
@@ -18,8 +21,6 @@ from app.models.datasets import DatasetManifest
 from app.models.inspection import JobState, SampleInspection
 from app.persistence.results import append_result, read_results, result_path
 from app.services import auth_sessions, system_state, user_store
-from fastapi import FastAPI, Request
-from fastapi.testclient import TestClient
 
 
 class SessionSecurityTests(unittest.TestCase):
@@ -251,7 +252,12 @@ class SessionSecurityTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
         archives = list((self.root / "archives").glob("*.zip"))
         self.assertEqual(len(archives), 1)
-        self.assertTrue(archives[0].resolve().is_relative_to(self.root / "archives"))
+        # Resolve both sides: Windows may expand a temporary directory's 8.3
+        # alias (RUNNER~1) to its long name (runneradmin). Resolving only the
+        # archive makes a safe destination appear lexically unrelated.
+        self.assertTrue(
+            archives[0].resolve().is_relative_to((self.root / "archives").resolve())
+        )
         for invalid in ("../outside", "..\\outside", "C:\\outside", "/absolute", ""):
             with self.assertRaises(ValueError):
                 result_path(invalid)
@@ -350,8 +356,9 @@ class RecoveryTests(unittest.TestCase):
         import io
         from collections import namedtuple
 
-        from app.services.dataset_uploads import import_folder
         from fastapi import HTTPException
+
+        from app.services.dataset_uploads import import_folder
 
         sentinel = self.root / "existing-source.bmp"
         sentinel.write_bytes(b"preserve")
