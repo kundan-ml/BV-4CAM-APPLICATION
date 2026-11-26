@@ -292,6 +292,12 @@ class ApiContractTests(unittest.TestCase):
 import hashlib,json
 from app.main import app
 s=app.openapi()
+hardware_schemas={name for name in s['components']['schemas'] if name in ('CameraAssignment','PeripheralAssignment','HardwareConfig','CameraParameters','CaptureRequest','CameraInspectionRequest','HeadInspectionRequest')}
+for path in list(s['paths']):
+    if path.startswith('/api/v1/hardware'):
+        s['paths'].pop(path)
+for name in hardware_schemas:
+    s['components']['schemas'].pop(name)
 for field in ('inspection_model_type','ml_model_type'):
     s['components']['schemas']['SystemSettings']['properties'].pop(field)
 s['components']['schemas']['DefectPrediction']['properties'].pop('source_engine')

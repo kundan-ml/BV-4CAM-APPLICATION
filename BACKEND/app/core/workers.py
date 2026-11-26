@@ -28,6 +28,7 @@ class WorkLane(str, Enum):
     UPLOAD = "upload"
     AUTH = "auth"
     MAINTENANCE = "maintenance"
+    CAMERA = "camera"
 
 
 # One native engine and one ordered recording writer; bounded image/IO work.
@@ -39,6 +40,7 @@ _SIZES = {
     WorkLane.UPLOAD: 2,
     WorkLane.AUTH: 2,
     WorkLane.MAINTENANCE: 1,
+    WorkLane.CAMERA: 1,
 }
 _executors: dict[WorkLane, ThreadPoolExecutor] = {}
 _guard = Lock()

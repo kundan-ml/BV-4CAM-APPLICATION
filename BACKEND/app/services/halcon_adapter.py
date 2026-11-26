@@ -63,33 +63,47 @@ class _NativeFrameResult(BaseModel):
 
 
 def inspect_frame_paths(
-    images: dict[str, str], *, engine_name: str | None = None
+    images: dict[str, str],
+    *,
+    engine_name: str | None = None,
+    allow_partial: bool = False,
 ) -> dict[str, Any]:
-    """One lens, four paths, one real bridge call; never infer an OK fallback."""
-    missing = [channel for channel in CHANNELS if channel not in images]
-    if missing:
-        raise ValueError(
-            "DSM inspection requires all four illuminations; missing: "
-            + ", ".join(missing)
-        )
-    paths = {channel: images[channel] for channel in CHANNELS}
-    for channel, path in paths.items():
-        if not Path(path).is_file():
-            raise ValueError(f"The {channel} illumination image does not exist: {path}")
+    """One lens, actual paths, one engine transaction; never substitute cameras."""
     selected = (
         engine_name
         or {"rule-based": "halcon", "ml": selected_ml_engine(), "both": "both"}[
             state.SYSTEM_SETTINGS.inspection_model_type
         ]
     )
+    unknown = set(images).difference(CHANNELS)
+    if not images or unknown:
+        raise ValueError("Provide at least one recognized illumination (h, d, n or p)")
+    missing = [channel for channel in CHANNELS if channel not in images]
+    partial_ml = allow_partial and selected in {"yolov8", "classification"}
+    if missing and selected not in {"yolov8", "classification"}:
+        raise ValueError(
+            "DSM inspection requires all four illuminations; missing: "
+            + ", ".join(missing)
+        )
+    paths = {channel: images[channel] for channel in CHANNELS if channel in images}
+    for channel, path in paths.items():
+        if not Path(path).is_file():
+            raise ValueError(f"The {channel} illumination image does not exist: {path}")
     if selected == "both":
         # CombinedEngine coordinates the two dedicated engine lanes itself.
         raw = engines.get(selected).inspect_lens(paths)
     else:
         lane = EngineLane.RULE_BASED if selected == "halcon" else EngineLane.ML
-        raw = engine_workers.run(
-            lane, lambda: engines.get(selected).inspect_lens(paths)
-        ).value
+
+        def execute():
+            engine = engines.get(selected)
+            return (
+                engine.inspect_available(paths)
+                if partial_ml
+                else engine.inspect_lens(paths)
+            )
+
+        raw = engine_workers.run(lane, execute).value
     if not isinstance(raw, dict):
         raise ValueError("Inspection engine returned an invalid frame result")
     if raw.get("error"):
@@ -99,11 +113,27 @@ def inspect_frame_paths(
     # Validate the native contract without discarding extra native fields or
     # inventing detections. Validation errors fail the inspection, not pass it.
     _NativeFrameResult.model_validate(raw)
+    if allow_partial or missing:
+        raw = {
+            **raw,
+            "measurements": {
+                **raw.get("measurements", {}),
+                "inspection_scope": "available-illumination-test"
+                if missing
+                else "four-illumination-test",
+                "inspected_channels": ",".join(paths),
+                "unavailable_channels": ",".join(missing),
+            },
+        }
     return raw
 
 
 def inspect_sample(
-    sample: SampleRecord, channels: list[str] | None = None
+    sample: SampleRecord,
+    channels: list[str] | None = None,
+    *,
+    engine_name: str | None = None,
+    allow_partial: bool = False,
 ) -> list[ChannelInspection]:
     requested = {item.lower() for item in channels} if channels else None
     if requested is not None and requested.difference(CHANNELS):
@@ -120,7 +150,12 @@ def inspect_sample(
         channel: record.absolute_path for channel, record in sample.images.items()
     }
     started = time.perf_counter()
-    raw = inspect_frame_paths(image_paths)
+    if engine_name is None and not allow_partial:
+        raw = inspect_frame_paths(image_paths)
+    else:
+        raw = inspect_frame_paths(
+            image_paths, engine_name=engine_name, allow_partial=allow_partial
+        )
     elapsed = (time.perf_counter() - started) * 1000
     status = raw["status"]
     raw_defects = raw["defects"]

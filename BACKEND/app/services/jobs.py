@@ -78,6 +78,12 @@ def _overflow_jobs() -> list[str]:
 
 
 def check_job_admission() -> None:
+    from app.core.camera_operations import camera_inspection_active
+
+    if camera_inspection_active():
+        raise HTTPException(
+            409, "Wait for the current camera test inspection to finish"
+        )
     if _CACHE_ERROR and _overflow_jobs():
         raise HTTPException(
             503,

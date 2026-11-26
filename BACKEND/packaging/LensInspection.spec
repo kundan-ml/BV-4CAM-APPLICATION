@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 backend = Path(SPECPATH).parent
 stage = Path(os.environ["LENS_BUILD_STAGE"])
@@ -16,18 +16,21 @@ datas = [
 if (stage / "node" / "LICENSE").is_file():
     datas.append((str(stage / "node" / "LICENSE"), "node"))
 datas += collect_data_files("reportlab")
-hiddenimports = collect_submodules("app") + collect_submodules("uvicorn") + ["tkinter", "tkinter.filedialog", "tkinter.messagebox", "tkinter.ttk"]
+datas += collect_data_files("pypylon")
+datas += copy_metadata("pypylon")
+camera_binaries = collect_dynamic_libs("pypylon")
+hiddenimports = collect_submodules("app") + collect_submodules("uvicorn") + ["pypylon.pylon", "pypylon.genicam", "tkinter", "tkinter.filedialog", "tkinter.messagebox", "tkinter.ttk"]
 
 a = Analysis(
     [str(backend / "portable.py")],
     pathex=[str(backend)],
-    binaries=[(str(stage / "node" / node_name), "node")],
+    binaries=[(str(stage / "node" / node_name), "node")] + camera_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "IPython", "matplotlib", "numpy", "pandas"],
+    excludes=["pytest", "IPython", "matplotlib", "pandas"],
     noarchive=False,
     optimize=1,
 )

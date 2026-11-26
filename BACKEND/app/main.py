@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.request_budget import RequestBudgetMiddleware
 from app.core.workers import WorkLane, run_worker, shutdown_workers
 from app.engines.registry import engines
+from app.hardware.station import close_hardware
 from app.models.auth import UserSession
 from app.services import statistics_service, storage_service
 from app.services import system_state as state
@@ -50,6 +51,7 @@ async def shutdown_inspection_runtime():
     failures = []
     for callback in (
         stop_jobs,
+        lambda: run_worker(WorkLane.CAMERA, close_hardware),
         lambda: asyncio.to_thread(engines.close),
         lambda: asyncio.to_thread(close_native_bridge),
         lambda: asyncio.to_thread(storage_service.shutdown_recording),

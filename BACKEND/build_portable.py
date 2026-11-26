@@ -31,6 +31,7 @@ ML_WORKER_FILES = (
     "app/core/runtime_paths.py", "app/engines/__init__.py",
     "app/engines/ml_config.py", "app/engines/yolov8.py", "app/engines/ml_process.py",
     "app/engines/classification_config.py", "app/engines/classification.py",
+    "app/engines/available_channels.py",
 )
 MANUAL_FILENAME = "Oklin3-Handbuch_V8.0_en.pdf"
 ALGORITHM_EXTENSIONS = frozenset({".hdev", ".hdvp", ".hdpl"})

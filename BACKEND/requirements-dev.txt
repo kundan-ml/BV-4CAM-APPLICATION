@@ -1,2 +1,3 @@
 -r requirements-test.txt
+-r requirements-hardware.txt
 ruff==0.17.1

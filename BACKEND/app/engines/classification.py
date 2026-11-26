@@ -70,7 +70,19 @@ class ClassificationEngine:
         return model
 
     def inspect_lens(self, images: Mapping[str, str]) -> dict[str, object]:
+        return self._inspect(images, False)
+
+    def inspect_available(self, images: Mapping[str, str]) -> dict[str, object]:
+        return self._inspect(images, True)
+
+    def _inspect(
+        self, images: Mapping[str, str], available_only: bool
+    ) -> dict[str, object]:
         config = load_classification_config()
+        if available_only:
+            from app.engines.available_channels import available_configuration
+
+            config = available_configuration(config, images)
         if config.python_executable:
             from app.engines.ml_process import MLWorker
 
@@ -82,6 +94,10 @@ class ClassificationEngine:
                 ):
                     self.close()
                     self._worker = MLWorker(config.python_executable, "classification")
+                if available_only:
+                    return self._worker.inspect_available(
+                        dict(images), config.worker_timeout_seconds
+                    )
                 return self._worker.inspect(dict(images), config.worker_timeout_seconds)
         return self.inspect_local(images, config)
 

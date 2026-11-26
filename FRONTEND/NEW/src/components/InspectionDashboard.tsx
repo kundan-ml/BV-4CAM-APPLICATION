@@ -2292,7 +2292,7 @@ export function InspectionDashboard({
                       <span><small>Mode</small><b>{operationMode}</b></span>
                     </div>
                     <div className="inspectionConnections" aria-label="Inspection system connections">
-                      <span className="offline" title="Camera connectivity is not reported by the current backend"><i/><b>Camera</b><small>Not reported</small></span>
+                      <span className={info?.hardware?.camera_connections?'online':'offline'} title="Last verified pylon test connections. PLC-synchronized production capture is not enabled."><i/><b>Camera</b><small>{info?.hardware?info.hardware.camera_connections?`${info.hardware.camera_connections} test connected`:'Not connected':'Not reported'}</small></span>
                       <span className="offline" title="PLC connectivity is not reported by the current backend"><i/><b>PLC</b><small>Not reported</small></span>
                       <span className={info ? "online" : "offline"}><i/><b>Database</b><small>{info ? "Active" : "Offline"}</small></span>
                       <span className={halconOnline ? "online" : "offline"}><i/><b>HALCON</b><small>{halconOnline ? "Ready" : "Offline"}</small></span>

@@ -1,0 +1,4 @@
+# Install on the build/development PC; no downloads occur at application runtime.
+# pylon transport/device drivers must also be installed on the target camera PC.
+pypylon==26.10
+numpy==2.2.6

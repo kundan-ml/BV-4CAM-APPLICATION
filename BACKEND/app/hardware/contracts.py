@@ -1,0 +1,29 @@
+"""Replace one device adapter without changing HTTP/inference coordination."""
+
+from dataclasses import dataclass
+from typing import Protocol
+
+
+class CameraError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class CapturedImage:
+    png: bytes
+    width: int
+    height: int
+    pixel_format: str
+    captured_at: str
+
+
+class CameraDriver(Protocol):
+    def discover(self) -> list[dict]: ...
+    def connect(self, serial: str) -> dict: ...
+    def status(self, serial: str) -> dict: ...
+    def configure(
+        self, serial: str, exposure_us: float | None, gain: float | None
+    ) -> dict: ...
+    def capture(self, serial: str, timeout_ms: int = 3000) -> CapturedImage: ...
+    def disconnect(self, serial: str) -> None: ...
+    def close(self) -> None: ...

@@ -1,0 +1,1056 @@
+"""Disposable station/SDK fixtures. No physical devices or production data."""
+
+import asyncio
+import importlib.util
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image
+from pydantic import ValidationError
+
+from app.core.config import settings
+from app.core.workers import WorkLane, run_worker, shutdown_workers
+from app.hardware.profiles import commissioning_profiles
+from app.hardware.pylon_camera import CameraError, CapturedImage, PylonCameraDriver
+from app.hardware.station import HardwareStation
+from app.models.auth import UserSession
+from app.models.hardware import CameraParameters, HardwareConfig
+
+
+def config(serial="25510735", channel="n"):
+    return HardwareConfig(
+        cameras=[
+            {"id": "camera-1", "name": "Camera 1", "serial": serial, "channel": channel}
+        ]
+    )
+
+
+def four_camera_config():
+    return HardwareConfig(cameras=commissioning_profiles()[0]["cameras"])
+
+
+def png_frame():
+    output = io.BytesIO()
+    Image.new("L", (20, 12), 120).save(output, format="PNG")
+    return CapturedImage(
+        output.getvalue(), 20, 12, "Mono8", "2026-11-26T10:00:00+00:00"
+    )
+
+
+class FakeDriver:
+    def __init__(self):
+        self.opened = set()
+        self.capture_count = 0
+
+    def discover(self):
+        return [
+            {
+                "serial": "25510735",
+                "model": "fixture",
+                "name": "Camera 1",
+                "transport": "fixture",
+                "ip": "",
+                "mac": "",
+            }
+        ]
+
+    def connect(self, serial):
+        self.opened.add(serial)
+        return self.status(serial)
+
+    def status(self, serial):
+        if serial not in self.opened:
+            raise CameraError("Not connected")
+        return {
+            "serial": serial,
+            "connected": True,
+            "width": 20,
+            "height": 12,
+            "exposure_us": {"value": 100, "min": 1, "max": 10000, "writable": True},
+            "gain": None,
+        }
+
+    def configure(self, serial, exposure_us, gain):
+        return self.status(serial)
+
+    def capture(self, serial, timeout_ms):
+        self.status(serial)
+        self.capture_count += 1
+        return png_frame()
+
+    def disconnect(self, serial):
+        self.opened.discard(serial)
+
+    def close(self):
+        self.opened.clear()
+
+
+class HardwareConfigTests(unittest.TestCase):
+    def test_explicit_profile_has_correct_serial_wiring_and_does_not_apply_itself(self):
+        expected = {"25510735": "n", "25502117": "h", "25634402": "p", "25502118": "d"}
+        self.assertEqual(
+            {item.serial: item.channel for item in four_camera_config().cameras},
+            expected,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hardware.json"
+            station = HardwareStation(path, FakeDriver())
+            self.assertEqual(station.snapshot()["config"]["cameras"], [])
+            self.assertFalse(path.exists())
+            profile = commissioning_profiles()[0]
+            profile["cameras"][0]["serial"] = "changed-draft"
+            self.assertEqual(
+                commissioning_profiles()[0]["cameras"][0]["serial"], "25510735"
+            )
+
+    def make_head(self, directory):
+        station = HardwareStation(Path(directory) / "hardware.json", FakeDriver())
+        station.save(four_camera_config())
+        return station
+
+    def test_head_capture_publishes_four_real_frames_as_one_complete_set(self):
+        with tempfile.TemporaryDirectory() as directory:
+            station = self.make_head(directory)
+            station.connect_head(1)
+            group, images = station.capture_head(1)
+            self.assertEqual(
+                [item.channel for item in group.frames], ["h", "d", "n", "p"]
+            )
+            self.assertEqual(len(images), 4)
+            self.assertEqual(station.driver.capture_count, 4)
+            self.assertEqual(group.acquisition_mode, "sequential-test-snapshot")
+            self.assertGreaterEqual(group.capture_span_ms, 0)
+            for frame, image in zip(group.frames, images, strict=True):
+                self.assertEqual(
+                    station.preview(frame.camera_id, frame.sequence), image
+                )
+
+    def test_head_connect_rollback_preserves_preexisting_connection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            station = self.make_head(directory)
+            station.connect("camera-2")  # h is first; keep this pre-existing handle.
+            original = station.driver.connect
+
+            def connect(serial):
+                if serial == "25510735":
+                    raise CameraError("fixture busy in pylon Viewer")
+                return original(serial)
+
+            with patch.object(station.driver, "connect", side_effect=connect):
+                with self.assertRaisesRegex(CameraError, "pylon Viewer"):
+                    station.connect_head(1)
+            self.assertEqual(station.driver.opened, {"25502117"})
+            self.assertEqual(set(station.connected), {"camera-2"})
+
+    def test_failed_head_disconnect_attempts_every_camera_and_preserves_failed_handle(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            station = self.make_head(directory)
+            station.connect_head(1)
+            original = station.driver.disconnect
+
+            def disconnect(serial):
+                if serial == "25502117":
+                    raise CameraError("fixture close failed")
+                original(serial)
+
+            with patch.object(station.driver, "disconnect", side_effect=disconnect):
+                with self.assertRaisesRegex(CameraError, "close failed"):
+                    station.disconnect_head(1)
+            self.assertEqual(station.driver.opened, {"25502117"})
+            self.assertEqual(set(station.connected), {"camera-2"})
+
+    def test_failed_head_capture_cannot_mix_new_and_previous_previews(self):
+        with tempfile.TemporaryDirectory() as directory:
+            station = self.make_head(directory)
+            station.connect_head(1)
+            previous, _ = station.capture_head(1)
+            original = station.driver.capture
+
+            def capture(serial, timeout_ms):
+                if serial == "25510735":
+                    raise CameraError("fixture timeout on third camera")
+                return original(serial, timeout_ms)
+
+            with patch.object(station.driver, "capture", side_effect=capture):
+                with self.assertRaisesRegex(CameraError, "timeout"):
+                    station.capture_head(1)
+            self.assertEqual(station.previews, {})
+            for frame in previous.frames:
+                with self.assertRaisesRegex(CameraError, "expired"):
+                    station.preview(frame.camera_id, frame.sequence)
+
+    def test_head_requires_complete_connected_mapping_before_first_exposure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            station = self.make_head(directory)
+            station.connect("camera-1")
+            with self.assertRaisesRegex(CameraError, "Connect all"):
+                station.capture_head(1)
+            self.assertEqual(station.driver.capture_count, 0)
+            station.disconnect("camera-1")
+            station.save(config())
+            with self.assertRaisesRegex(CameraError, "four enabled"):
+                station.capture_head(1)
+
+    def test_complete_head_preview_must_fit_cache_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            station = self.make_head(directory)
+            station.connect_head(1)
+            with patch(
+                "app.hardware.station.MAX_PREVIEW_BYTES", len(png_frame().png) * 2
+            ):
+                with self.assertRaisesRegex(CameraError, "memory limit"):
+                    station.capture_head(1)
+            self.assertEqual(station.previews, {})
+
+    def test_duplicate_serial_or_slot_is_rejected(self):
+        first = config().model_dump()["cameras"][0]
+        for second in (
+            {**first, "id": "camera-2", "channel": "h"},
+            {**first, "id": "camera-2", "serial": "other"},
+        ):
+            with self.assertRaises(ValidationError):
+                HardwareConfig(cameras=[first, second])
+
+    def test_invalid_channel_ids_and_nonfinite_parameters_fail(self):
+        for field, value in (
+            ("channel", "f"),
+            ("serial", "../unsafe"),
+            ("id", "../unsafe"),
+        ):
+            camera = config().cameras[0].model_dump()
+            camera[field] = value
+            with self.assertRaises(ValidationError):
+                HardwareConfig(cameras=[camera])
+        with self.assertRaises(ValidationError):
+            CameraParameters(exposure_us=float("nan"))
+
+    def test_station_preview_sequence_and_assignments_survive_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hardware.json"
+            station = HardwareStation(path, FakeDriver())
+            station.save(config())
+            station.connect("camera-1")
+            first, _ = station.capture("camera-1")
+            second, _ = station.capture("camera-1")
+            with self.assertRaisesRegex(CameraError, "expired"):
+                station.preview("camera-1", first.sequence)
+            self.assertEqual(station.preview("camera-1", second.sequence).width, 20)
+            with self.assertRaisesRegex(CameraError, "Disconnect"):
+                station.save(config())
+            station.close()
+            restored = HardwareStation(path, FakeDriver())
+            self.assertEqual(restored.config(), config())
+            self.assertEqual(restored.connected, {})
+
+    def test_corrupt_configuration_is_not_silently_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hardware.json"
+            path.write_bytes(b"broken existing config")
+            station = HardwareStation(path, FakeDriver())
+            with self.assertRaises(ValueError):
+                station.snapshot()
+            self.assertEqual(path.read_bytes(), b"broken existing config")
+
+    def test_failed_capture_clears_stale_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            station = HardwareStation(Path(directory) / "hardware.json", FakeDriver())
+            station.save(config())
+            station.connect("camera-1")
+            first, _ = station.capture("camera-1")
+            with patch.object(
+                station.driver, "capture", side_effect=CameraError("timeout")
+            ):
+                with self.assertRaises(CameraError):
+                    station.capture("camera-1")
+            with self.assertRaises(CameraError):
+                station.preview("camera-1", first.sequence)
+
+    def test_preview_memory_is_bounded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            station = HardwareStation(Path(directory) / "hardware.json", FakeDriver())
+            station.save(
+                HardwareConfig(
+                    cameras=[
+                        config().cameras[0],
+                        {
+                            "id": "camera-2",
+                            "name": "Two",
+                            "serial": "other",
+                            "channel": "h",
+                        },
+                    ]
+                )
+            )
+            station.connect("camera-1")
+            station.connect("camera-2")
+            with patch(
+                "app.hardware.station.MAX_PREVIEW_BYTES", len(png_frame().png) + 1
+            ):
+                first, _ = station.capture("camera-1")
+                second, _ = station.capture("camera-2")
+            with self.assertRaises(CameraError):
+                station.preview("camera-1", first.sequence)
+            self.assertTrue(station.preview("camera-2", second.sequence))
+
+
+class DriverTests(unittest.TestCase):
+    def test_failed_startup_retains_failed_handle_until_cleanup_can_retry(self):
+        driver = PylonCameraDriver()
+        info, factory, camera = Mock(), Mock(), Mock()
+        info.GetSerialNumber.return_value = "selected"
+        factory.EnumerateDevices.return_value = [info]
+        camera.Close.side_effect = OSError("fixture close failure")
+        driver._pylon = SimpleNamespace(
+            TlFactory=SimpleNamespace(GetInstance=lambda: factory),
+            InstantCamera=Mock(return_value=camera),
+        )
+        with (
+            patch.object(driver, "_node", return_value=None),
+            patch.object(
+                driver, "status", side_effect=ValueError("fixture read failure")
+            ),
+        ):
+            with self.assertRaisesRegex(CameraError, "cleanup failed"):
+                driver.connect("selected")
+        self.assertIn("selected", driver._cameras)
+        with self.assertRaisesRegex(CameraError, "cleanup failed"):
+            driver._camera("selected")
+        camera.Close.side_effect = None
+        driver.close()
+        self.assertEqual(driver._cameras, {})
+
+    def test_connect_uses_serial_not_discovery_order_and_keeps_roi(self):
+        driver = PylonCameraDriver()
+        wrong, right = Mock(), Mock()
+        wrong.GetSerialNumber.return_value = "wrong"
+        right.GetSerialNumber.return_value = "selected"
+        factory = Mock()
+        factory.EnumerateDevices.return_value = [wrong, right]
+        camera = Mock()
+        driver._pylon = SimpleNamespace(
+            TlFactory=SimpleNamespace(GetInstance=lambda: factory),
+            InstantCamera=Mock(return_value=camera),
+        )
+        with (
+            patch.object(driver, "_node", return_value=None),
+            patch.object(
+                driver, "status", return_value={"serial": "selected", "connected": True}
+            ),
+        ):
+            driver.connect("selected")
+        factory.CreateDevice.assert_called_once_with(right)
+        camera.Width.SetValue.assert_not_called()
+        camera.Height.SetValue.assert_not_called()
+        camera.MaxNumBuffer.SetValue.assert_called_once_with(2)
+        driver.close()
+
+    def test_disconnect_restores_test_trigger_mode_before_releasing_device(self):
+        driver, camera, _ = self.make_driver()
+        trigger = Mock()
+        driver._trigger_values["serial"] = (trigger, "On")
+        driver.disconnect("serial")
+        trigger.SetValue.assert_called_once_with("On")
+        camera.Close.assert_called_once()
+        self.assertNotIn("serial", driver._cameras)
+
+    def test_missing_sdk_is_a_clear_error_not_a_dummy_camera(self):
+        driver = PylonCameraDriver()
+        real_import = __import__
+
+        def missing(name, *args, **kwargs):
+            if name == "pypylon":
+                raise ImportError("fixture")
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=missing):
+            with self.assertRaisesRegex(CameraError, "SDK unavailable"):
+                driver.discover()
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pypylon"), "Optional Basler SDK not installed"
+    )
+    def test_real_sdk_emulator_connect_capture_parameters_and_cleanup(self):
+        # A separate process opts into emulator discovery. It never opens any
+        # physical camera that might also be connected to a CI/developer PC.
+        script = """
+from app.hardware.pylon_camera import PylonCameraDriver
+from io import BytesIO
+from PIL import Image
+driver=PylonCameraDriver()
+try:
+    emulated=[item for item in driver.discover() if item['transport']=='BaslerCamEmu']
+    assert emulated, 'No explicit emulator device; no physical camera will be opened'
+    serial=emulated[0]['serial']
+    state=driver.connect(serial)
+    updated=driver.configure(serial, 500.0, None)
+    assert updated['exposure_us']['value']==500.0
+    frame=driver.capture(serial)
+    assert Image.open(BytesIO(frame.png)).size==(frame.width,frame.height)
+    driver.disconnect(serial)
+    assert serial not in driver._cameras
+finally:
+    driver.close()
+"""
+        process = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).parents[1],
+            env={**os.environ, "PYLON_CAMEMU": "1"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+    def make_driver(self, successful=True):
+        driver = PylonCameraDriver()
+        result = Mock()
+        result.GrabSucceeded.return_value = successful
+        result.GetWidth.return_value = 20
+        result.GetHeight.return_value = 12
+        result.Array.copy.return_value = object()
+        camera = Mock()
+        camera.IsOpen.return_value = True
+        camera.PixelFormat.GetValue.return_value = "Mono8"
+        camera.GrabOne.return_value = result
+        driver._cameras["serial"] = camera
+        driver._pylon = SimpleNamespace(TimeoutHandling_ThrowException=1)
+        return driver, camera, result
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pypylon"), "Optional Basler SDK not installed"
+    )
+    def test_real_sdk_four_camera_emulator_head_group(self):
+        script = """
+from app.hardware.pylon_camera import PylonCameraDriver
+from app.hardware.station import HardwareStation
+from app.models.hardware import HardwareConfig
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from io import BytesIO
+from PIL import Image
+driver=PylonCameraDriver()
+try:
+    devices=[item for item in driver.discover() if item['transport']=='BaslerCamEmu']
+    assert len(devices)>=4, 'Only explicit emulators may be opened'
+    with TemporaryDirectory() as directory:
+        station=HardwareStation(Path(directory)/'hardware.json', driver)
+        station.save(HardwareConfig(cameras=[dict(id=f'cam-{i}',name=f'Emulator {i}',serial=device['serial'],channel=channel) for i,(device,channel) in enumerate(zip(devices[:4],('h','d','n','p'),strict=True))]))
+        station.connect_head(1)
+        group,images=station.capture_head(1)
+        assert len(group.frames)==len(images)==4
+        assert len({item.serial for item in group.frames})==4
+        for frame,image in zip(group.frames,images,strict=True):
+            with Image.open(BytesIO(image.png)) as decoded:
+                assert decoded.size==(frame.width,frame.height)
+            assert station.preview(frame.camera_id,frame.sequence).png==image.png
+        station.disconnect_head(1)
+        assert not station.connected
+finally:
+    driver.close()
+"""
+        process = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).parents[1],
+            env={**os.environ, "PYLON_CAMEMU": "4"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_releases_buffer_on_success_and_encode_failure(self):
+        driver, camera, result = self.make_driver()
+        with patch(
+            "app.hardware.pylon_camera.Image.fromarray",
+            return_value=Image.new("L", (20, 12)),
+        ):
+            captured = driver.capture("serial")
+        self.assertEqual(Image.open(io.BytesIO(captured.png)).size, (20, 12))
+        result.Release.assert_called_once()
+        result.Release.reset_mock()
+        with patch(
+            "app.hardware.pylon_camera.Image.fromarray",
+            side_effect=ValueError("encode failed"),
+        ):
+            with self.assertRaisesRegex(ValueError, "encode"):
+                driver.capture("serial")
+        result.Release.assert_called_once()
+
+    def test_failed_result_and_timeout_never_yield_an_image(self):
+        driver, camera, result = self.make_driver(False)
+        with self.assertRaises(CameraError):
+            driver.capture("serial")
+        result.Release.assert_called_once()
+        camera.GrabOne.side_effect = TimeoutError("fixture timeout")
+        result.Release.reset_mock()
+        with self.assertRaises(TimeoutError):
+            driver.capture("serial")
+        result.Release.assert_not_called()
+
+    def test_parameter_range_validated_before_any_write(self):
+        driver, camera, result = self.make_driver()
+        driver._genicam = SimpleNamespace(IsWritable=lambda _: True)
+        exposure, gain = Mock(), Mock()
+        for node in (exposure, gain):
+            node.GetValue.return_value = 10.0
+            node.GetMin.return_value = 1.0
+            node.GetMax.return_value = 100.0
+        with patch.object(driver, "_node", side_effect=[exposure, gain]):
+            with self.assertRaisesRegex(CameraError, "between"):
+                driver.configure("serial", 20, 1000)
+        exposure.SetValue.assert_not_called()
+
+    def test_cleanup_attempts_every_camera_even_when_one_close_fails(self):
+        driver, camera, _ = self.make_driver()
+        camera.Close.side_effect = RuntimeError("failed")
+        second = Mock()
+        driver._cameras["second"] = second
+        with self.assertRaises(ExceptionGroup):
+            driver.close()
+        second.Close.assert_called_once()
+
+
+class CameraApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.stack = ExitStack()
+        self.addCleanup(self.temporary.cleanup)
+        self.addCleanup(self.stack.close)
+        self.stack.enter_context(
+            patch.object(settings, "storage_root", self.temporary.name)
+        )
+        from app.api.endpoints import hardware
+        from app.services import jobs, system_state
+
+        self.routes = hardware
+        self.state = system_state
+        self.identity = UserSession(
+            username="fixture", role="Administrator", logged_in=True
+        )
+        self.stack.enter_context(
+            patch.object(system_state, "current_session", lambda: self.identity)
+        )
+        self.stack.enter_context(patch.object(system_state, "MODE", "SETUP"))
+        self.stack.enter_context(patch.object(system_state, "add_log"))
+        self.stack.enter_context(patch.object(jobs, "JOBS", {}))
+        self.stack.enter_context(patch.object(hardware, "JOBS", jobs.JOBS))
+        self.stack.enter_context(patch.object(jobs, "TASKS", {}))
+        self.stack.enter_context(patch.object(hardware, "TASKS", jobs.TASKS))
+        self.stack.enter_context(patch.object(jobs, "JOB_RESULTS", {}))
+        self.stack.enter_context(patch.object(jobs, "_INSPECTION_DATASETS", {}))
+        self.stack.enter_context(patch.object(jobs, "_CACHE_ERROR", None))
+        self.station = HardwareStation(
+            Path(self.temporary.name) / "hardware.json", FakeDriver()
+        )
+        self.station.save(config())
+        self.stack.enter_context(
+            patch.object(hardware, "station", lambda: self.station)
+        )
+        app = FastAPI()
+        app.include_router(hardware.router)
+        self.client = self.stack.enter_context(TestClient(app))
+        self.addCleanup(shutdown_workers)
+
+    def test_auth_setup_gates_and_no_fake_peripheral_connections(self):
+        self.identity = UserSession()
+        self.assertEqual(self.client.get("/hardware").status_code, 403)
+        self.identity = UserSession(
+            username="operator", role="Operator", logged_in=True
+        )
+        self.assertEqual(self.client.post("/hardware/discover").status_code, 403)
+        self.identity = UserSession(
+            username="admin", role="Administrator", logged_in=True
+        )
+        with patch.object(self.state, "MODE", "AUTO"):
+            self.assertEqual(self.client.post("/hardware/discover").status_code, 409)
+        response = self.client.get("/hardware")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["connected"], {})
+
+    def test_capture_and_preview_do_not_create_history(self):
+        self.assertEqual(
+            self.client.post("/hardware/cameras/camera-1/connect").status_code, 200
+        )
+        response = self.client.post("/hardware/cameras/camera-1/capture", json={})
+        self.assertEqual(response.status_code, 200, response.text)
+        sequence = response.json()["sequence"]
+        preview = self.client.get(
+            f"/hardware/cameras/camera-1/preview?sequence={sequence}"
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(Image.open(io.BytesIO(preview.content)).size, (20, 12))
+        self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
+
+    def test_head_profile_and_snap_keep_history_unchanged(self):
+        response = self.client.get("/hardware/profiles")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.station.config(), config())
+        self.station.save(four_camera_config())
+        response = self.client.post("/hardware/heads/1/connect")
+        self.assertEqual(response.status_code, 200, response.text)
+        response = self.client.post("/hardware/heads/1/capture", json={})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["frames"]), 4)
+        self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
+        self.assertEqual(self.client.post("/hardware/heads/0/connect").status_code, 422)
+        self.identity = UserSession(
+            username="operator", role="Operator", logged_in=True
+        )
+        self.assertEqual(self.client.post("/hardware/heads/1/connect").status_code, 403)
+        self.assertEqual(
+            self.client.post("/hardware/heads/1/capture", json={}).status_code, 200
+        )
+
+    def test_head_inspection_calls_engine_once_with_four_sources_and_advances_one_position(
+        self,
+    ):
+        from app.engines.registry import engines
+        from app.services import camera_inspection, catalog, jobs
+
+        self.station.save(four_camera_config())
+        self.station.connect_head(1)
+        model = Mock()
+        model.inspect_lens.return_value = {
+            "status": "NOK",
+            "defects": [
+                {"name": "Surface Imperfection", "channel": "n", "confidence": 0.9}
+            ],
+            "measurements": {},
+        }
+        with (
+            patch.object(engines, "get", return_value=model) as get,
+            patch.object(self.routes.storage_service, "enqueue_store"),
+            patch.object(
+                camera_inspection,
+                "get_tray_layout",
+                return_value={"images_per_tray": 2},
+            ),
+            patch.object(
+                self.state,
+                "SYSTEM_SETTINGS",
+                self.state.SYSTEM_SETTINGS.model_copy(
+                    update={"inspection_model_type": "rule-based"}
+                ),
+            ),
+        ):
+            first = self.client.post("/hardware/heads/1/inspect", json={})
+            self.assertEqual(first.status_code, 200, first.text)
+            # Restore station object to verify cursor continuity without any in-memory cursor.
+            self.station.close()
+            self.station = HardwareStation(self.station.path, FakeDriver())
+            self.station.connect_head(1)
+            second = self.client.post("/hardware/heads/1/inspect", json={})
+            third = self.client.post("/hardware/heads/1/inspect", json={})
+        for response in (second, third):
+            self.assertEqual(response.status_code, 200, response.text)
+        rows = [response.json() for response in (first, second, third)]
+        self.assertEqual([item["position"] for item in rows], [1, 2, 1])
+        self.assertEqual(rows[0]["dataset_id"], rows[1]["dataset_id"])
+        self.assertNotEqual(rows[1]["dataset_id"], rows[2]["dataset_id"])
+        self.assertEqual(model.inspect_lens.call_count, 3)
+        model.inspect_available.assert_not_called()
+        self.assertTrue(all(call.args == ("halcon",) for call in get.call_args_list))
+        for call in model.inspect_lens.call_args_list:
+            sources = call.args[0]
+            self.assertEqual(set(sources), {"h", "d", "n", "p"})
+            self.assertEqual(len(set(sources.values())), 4)
+            for channel, path in sources.items():
+                serial = next(
+                    item.serial
+                    for item in four_camera_config().cameras
+                    if item.channel == channel
+                )
+                self.assertIn(serial, Path(path).name)
+                with Image.open(path) as image:
+                    self.assertEqual(image.size, (20, 12))
+        saved = catalog.load_manifest(rows[0]["dataset_id"])
+        self.assertEqual((saved.sample_count, saved.image_count), (2, 8))
+        self.assertEqual(len(jobs.get_results(saved.id)), 2)
+        self.assertEqual(
+            jobs.live_snapshot()["results"][-1]["sample_id"], rows[-1]["sample_id"]
+        )
+        self.assertEqual(
+            len(
+                {item["measurements"]["capture_group"] for item in rows[0]["channels"]}
+            ),
+            1,
+        )
+        for row in rows[0]["channels"]:
+            self.assertEqual(
+                row["measurements"]["camera_serial"],
+                next(
+                    item.serial
+                    for item in four_camera_config().cameras
+                    if item.channel == row["channel"]
+                ),
+            )
+
+    def test_failed_head_capture_never_calls_engine_or_creates_history(self):
+        self.station.save(four_camera_config())
+        self.station.connect_head(1)
+        original = self.station.driver.capture
+
+        def capture(serial, timeout_ms):
+            if serial == "25634402":
+                raise CameraError("fixture final camera failure")
+            return original(serial, timeout_ms)
+
+        with (
+            patch.object(self.station.driver, "capture", side_effect=capture),
+            patch.object(self.routes, "inspect_sample") as inspect,
+        ):
+            response = self.client.post("/hardware/heads/1/inspect", json={})
+        self.assertEqual(response.status_code, 422, response.text)
+        inspect.assert_not_called()
+        self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
+        self.assertEqual(list(Path(self.temporary.name).glob("uploads/*/*.png")), [])
+
+    def test_group_staging_failure_cleans_every_preallocated_source(self):
+        from app.services import camera_inspection
+
+        self.station.save(four_camera_config())
+        self.station.connect_head(1)
+        real_write = camera_inspection.replace_bytes
+        writes = 0
+
+        def write(*args):
+            nonlocal writes
+            writes += 1
+            if writes == 3:
+                raise OSError("fixture disk failure")
+            real_write(*args)
+
+        with patch.object(camera_inspection, "replace_bytes", side_effect=write):
+            response = self.client.post("/hardware/heads/1/inspect", json={})
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(list(Path(self.temporary.name).glob("uploads/*/*.png")), [])
+        self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
+
+    def test_group_cancellation_drains_inference_and_cleans_all_four_sources(self):
+        from app.core.camera_operations import camera_inspection_active
+        from app.engines.registry import engines
+        from app.models.hardware import HeadInspectionRequest
+
+        self.station.save(four_camera_config())
+        self.station.connect_head(1)
+        entered, release = threading.Event(), threading.Event()
+        paths = []
+
+        def infer(images):
+            paths.extend(Path(path) for path in images.values())
+            self.assertEqual(len(paths), 4)
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("fixture release")
+            self.assertTrue(all(path.is_file() for path in paths))
+            return {"status": "NOK", "defects": [], "measurements": {}}
+
+        model = Mock()
+        model.inspect_lens.side_effect = infer
+
+        async def exercise():
+            task = asyncio.create_task(
+                self.routes.inspect_head(HeadInspectionRequest(), 1)
+            )
+            try:
+                for _ in range(300):
+                    if entered.is_set():
+                        break
+                    await asyncio.sleep(0.005)
+                self.assertTrue(entered.is_set())
+                task.cancel()
+                await asyncio.sleep(0.02)
+                self.assertTrue(camera_inspection_active())
+                self.assertFalse(task.done())
+            finally:
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        with patch.object(engines, "get", return_value=model):
+            asyncio.run(exercise())
+        self.assertFalse(camera_inspection_active())
+        self.assertTrue(paths)
+        self.assertTrue(all(not path.exists() for path in paths))
+        self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
+
+    def test_group_cancellation_during_commit_keeps_every_referenced_source(self):
+        from app.engines.registry import engines
+        from app.models.hardware import HeadInspectionRequest
+        from app.services import camera_inspection, catalog
+
+        self.station.save(four_camera_config())
+        self.station.connect_head(1)
+        entered, release = threading.Event(), threading.Event()
+        real_commit = camera_inspection.commit_capture
+
+        def commit(*args):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("fixture release")
+            real_commit(*args)
+
+        model = Mock()
+        model.inspect_lens.return_value = {
+            "status": "NOK",
+            "defects": [],
+            "measurements": {},
+        }
+
+        async def exercise():
+            task = asyncio.create_task(
+                self.routes.inspect_head(HeadInspectionRequest(), 1)
+            )
+            try:
+                for _ in range(300):
+                    if entered.is_set():
+                        break
+                    await asyncio.sleep(0.005)
+                self.assertTrue(entered.is_set())
+                task.cancel()
+            finally:
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        with (
+            patch.object(engines, "get", return_value=model),
+            patch.object(camera_inspection, "commit_capture", side_effect=commit),
+        ):
+            asyncio.run(exercise())
+        manifests = list(Path(self.temporary.name).glob("catalogs/*.json"))
+        self.assertEqual(len(manifests), 1)
+        manifest = catalog.load_manifest(manifests[0].stem)
+        self.assertEqual((manifest.sample_count, manifest.image_count), (1, 4))
+        self.assertEqual(camera_inspection.saved_trays(), {"1": manifest.id})
+        self.assertTrue(
+            all(
+                Path(image.absolute_path).is_file()
+                for image in manifest.samples[0].images.values()
+            )
+        )
+
+    def test_inspection_commits_available_channel_and_advances_same_tray(self):
+        from app.engines.registry import engines
+        from app.services import camera_inspection, jobs
+
+        fake = Mock()
+        fake.inspect_available.return_value = {
+            "status": "NOK",
+            "engine": "fixture-ml",
+            "defects": [
+                {"name": "Surface Imperfection", "confidence": 0.9, "channel": "n"}
+            ],
+            "measurements": {},
+        }
+        self.client.post("/hardware/cameras/camera-1/connect")
+        with (
+            patch.object(engines, "get", return_value=fake),
+            patch.object(self.routes.storage_service, "enqueue_store"),
+            patch.object(self.routes, "selected_ml_engine", return_value="yolov8"),
+            patch.object(
+                camera_inspection,
+                "get_tray_layout",
+                return_value={"images_per_tray": 2},
+            ),
+        ):
+            outputs = [
+                self.client.post("/hardware/cameras/camera-1/inspect", json={})
+                for _ in range(3)
+            ]
+        for response in outputs:
+            self.assertEqual(response.status_code, 200, response.text)
+        rows = [item.json() for item in outputs]
+        self.assertEqual([item["position"] for item in rows], [1, 2, 1])
+        self.assertEqual(rows[0]["dataset_id"], rows[1]["dataset_id"])
+        self.assertNotEqual(rows[1]["dataset_id"], rows[2]["dataset_id"])
+        self.assertEqual(rows[0]["channels"][0]["channel"], "n")
+        self.assertEqual(
+            rows[0]["channels"][0]["measurements"]["inspection_scope"],
+            "available-illumination-test",
+        )
+        self.assertEqual(rows[0]["channels"][0]["measurements"]["width_px"], 20)
+        for call in fake.inspect_available.call_args_list:
+            self.assertEqual(set(call.args[0]), {"n"})
+        self.assertEqual(jobs.live_snapshot()["results"][-1]["status"], "NOK")
+        self.assertEqual(len(jobs.get_results(rows[0]["dataset_id"])), 2)
+
+    def test_failed_inference_publishes_no_ok_and_no_manifest(self):
+        from app.engines.registry import engines
+
+        self.client.post("/hardware/cameras/camera-1/connect")
+        with patch.object(engines, "get", side_effect=ValueError("model unavailable")):
+            response = self.client.post("/hardware/cameras/camera-1/inspect", json={})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(list(Path(self.temporary.name).glob("catalogs/*.json")), [])
+        self.assertEqual(list(Path(self.temporary.name).glob("uploads/*/*.png")), [])
+
+    def test_station_halcon_with_one_camera_is_explicitly_rejected(self):
+        from app.services import halcon_adapter
+
+        self.client.post("/hardware/cameras/camera-1/connect")
+        machine = self.state.SYSTEM_SETTINGS.model_copy(
+            update={"inspection_model_type": "rule-based"}
+        )
+        with (
+            patch.object(self.state, "SYSTEM_SETTINGS", machine),
+            patch.object(halcon_adapter.engines, "get") as get,
+        ):
+            response = self.client.post(
+                "/hardware/cameras/camera-1/inspect", json={"engine": "station"}
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("four illuminations", response.text)
+        get.assert_not_called()
+
+    def test_cancelled_inference_drains_before_private_source_is_removed(self):
+        from app.core.camera_operations import camera_inspection_active
+        from app.engines.registry import engines
+        from app.models.hardware import CameraInspectionRequest
+
+        entered, release = threading.Event(), threading.Event()
+
+        def infer(images):
+            self.assertTrue(Path(images["n"]).is_file())
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("fixture release")
+            self.assertTrue(Path(images["n"]).is_file())
+            return {"status": "NOK", "defects": [], "measurements": {}}
+
+        model = Mock()
+        model.inspect_available.side_effect = infer
+        self.station.connect("camera-1")
+
+        async def exercise():
+            task = asyncio.create_task(
+                self.routes.inspect_camera("camera-1", CameraInspectionRequest())
+            )
+            try:
+                for _ in range(300):
+                    if entered.is_set():
+                        break
+                    await asyncio.sleep(0.005)
+                self.assertTrue(entered.is_set())
+                task.cancel()
+                await asyncio.sleep(0.02)
+                self.assertTrue(camera_inspection_active())
+                self.assertFalse(task.done())
+            finally:
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        with patch.object(engines, "get", return_value=model):
+            asyncio.run(exercise())
+        self.assertFalse(camera_inspection_active())
+        self.assertEqual(list(Path(self.temporary.name).glob("uploads/*/*.png")), [])
+
+    def test_cancellation_during_accepted_commit_keeps_referenced_source(self):
+        from app.engines.registry import engines
+        from app.models.hardware import CameraInspectionRequest
+        from app.services import camera_inspection
+
+        entered, release = threading.Event(), threading.Event()
+        real_commit = camera_inspection.commit_capture
+
+        def commit(*args):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("fixture release")
+            real_commit(*args)
+
+        model = Mock()
+        model.inspect_available.return_value = {
+            "status": "NOK",
+            "defects": [],
+            "measurements": {},
+        }
+        self.station.connect("camera-1")
+
+        async def exercise():
+            task = asyncio.create_task(
+                self.routes.inspect_camera("camera-1", CameraInspectionRequest())
+            )
+            try:
+                for _ in range(300):
+                    if entered.is_set():
+                        break
+                    await asyncio.sleep(0.005)
+                self.assertTrue(entered.is_set())
+                task.cancel()
+            finally:
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        with (
+            patch.object(engines, "get", return_value=model),
+            patch.object(camera_inspection, "commit_capture", side_effect=commit),
+        ):
+            asyncio.run(exercise())
+        self.assertEqual(
+            len(list(Path(self.temporary.name).glob("catalogs/*.json"))), 1
+        )
+        self.assertEqual(
+            len(list(Path(self.temporary.name).glob("uploads/*/*.png"))), 1
+        )
+
+
+class HardwareWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncTearDown(self):
+        await asyncio.to_thread(shutdown_workers)
+
+    async def test_camera_io_never_occupies_inference_lane(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def capture():
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("fixture release")
+
+        task = asyncio.create_task(run_worker(WorkLane.CAMERA, capture))
+        try:
+            for _ in range(200):
+                if entered.is_set():
+                    break
+                await asyncio.sleep(0.005)
+            name = await asyncio.wait_for(
+                run_worker(WorkLane.INFERENCE, lambda: threading.current_thread().name),
+                2,
+            )
+            self.assertIn("inference", name)
+            self.assertFalse(task.done())
+        finally:
+            release.set()
+            await task
+
+    async def test_camera_test_blocks_batch_admission_and_releases_on_failure(self):
+        from fastapi import HTTPException
+
+        from app.core.camera_operations import (
+            camera_inspection,
+            camera_inspection_active,
+        )
+        from app.services.jobs import check_job_admission
+
+        with self.assertRaisesRegex(ValueError, "fixture"):
+            with camera_inspection():
+                self.assertTrue(camera_inspection_active())
+                with self.assertRaises(HTTPException):
+                    check_job_admission()
+                raise ValueError("fixture")
+        self.assertFalse(camera_inspection_active())

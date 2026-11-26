@@ -29,10 +29,13 @@ def model_configuration(model_type: ModelType):
 def save_model_configuration(request: ModelConfiguration):
     _require_setup()
     _require("Service")
+    from app.core.camera_operations import camera_inspection_active
     from app.services.jobs import JOBS, TASKS
 
-    if any(job.status in {"running", "queued"} for job in JOBS.values()) or any(
-        not task.done() for task in TASKS.values()
+    if (
+        camera_inspection_active()
+        or any(job.status in {"running", "queued"} for job in JOBS.values())
+        or any(not task.done() for task in TASKS.values())
     ):
         raise HTTPException(
             409, "Finish or stop inspection before changing model configuration"

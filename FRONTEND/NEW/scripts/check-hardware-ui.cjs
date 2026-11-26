@@ -1,0 +1,118 @@
+// Browser-only fixtures: intercept every HTTP API request; never control real hardware.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {spawn}=require('node:child_process');
+const WebSocket=require('next/dist/compiled/ws');
+const sharp=require('sharp');
+const base=process.argv[2]||'http://127.0.0.1:3000';
+const output=path.resolve(process.argv[3]||'../../build-cache/development/hardware-qa');
+const profile=fs.mkdtempSync(path.join(os.tmpdir(),'hardware-ui-qa-'));
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const errors=[],mutations=[];
+let chrome,browser,tab,image,sequence=0,role='Service';
+const camera={id:'camera-1',name:'Camera 1',serial:'25510735',channel:'n',head:1,enabled:true};
+const headCameras=[camera,{...camera,id:'camera-2',name:'Camera 2',serial:'25502117',channel:'h'},{...camera,id:'camera-3',name:'Camera 3',serial:'25634402',channel:'p'},{...camera,id:'camera-4',name:'Camera 4',serial:'25502118',channel:'d'}];
+const cameraState=item=>({serial:item.serial,connected:true,width:640,height:480,exposure_us:{value:100,min:1,max:10000,writable:true},gain:{value:0,min:0,max:48,writable:true}});
+const capturedFrame=item=>({camera_id:item.id,serial:item.serial,channel:item.channel,width:640,height:480,pixel_format:'Mono8',captured_at:new Date().toISOString(),sequence:++sequence});
+const inspectedFrame=item=>({channel:item.channel,image_path:'fixture',status:'NOK',defects:[],measurements:{width_px:640,height_px:480,inspection_scope:'four-illumination-test'},engine:'fixture',elapsed_ms:12.4});
+let inventory={config:{cameras:[camera],peripherals:[]},connected:{},provider:'fixture',location:'local',acquisition_mode:'test-snapshot',peripheral_states:[]};
+const config={inspection_model_type:'ml',ml_model_type:'detection',station_name:'Fixture',line_name:'Fixture',installation_name:'Fixture',station_index:1,wt_capacity:16,role:'Service',plc_ams_net_id:'5.1.204.160.1.1',plc_port:801,triggerbox_ip:'192.168.10.40',autologoff_minutes:30,spc_image_path:'./storage/spc',csv_memory_interval_minutes:10,csv_memory_enabled:true,csv_retention_minutes:10080,camera_trigger_pulse_distance_ms:150,image_processing_timeout_ms:2500,channel_labels:{h:'Telecentric',d:'Dark Field',n:'Diffuse',p:'Phase'},image_format:'BMP'};
+function connect(url){
+  const ws=new WebSocket(url),pending=new Map(),events=new Map();let id=0;
+  const ready=new Promise((resolve,reject)=>{ws.once('open',resolve);ws.once('error',reject)});
+  ws.on('message',raw=>{const value=JSON.parse(String(raw));if(value.id){const call=pending.get(value.id);if(!call)return;pending.delete(value.id);value.error?call.reject(Error(value.error.message)):call.resolve(value.result)}else for(const callback of events.get(value.method)||[])callback(value.params)});
+  return {ready,on(name,fn){events.set(name,[...(events.get(name)||[]),fn])},send(method,params={}){return new Promise((resolve,reject)=>{const serial=++id;pending.set(serial,{resolve,reject});ws.send(JSON.stringify({id:serial,method,params}))})},close(){ws.close()}};
+}
+async function evaluate(expression){const value=await tab.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(value.exceptionDetails)throw Error(value.exceptionDetails.exception?.description||value.exceptionDetails.text);return value.result.value}
+async function waitFor(expression,label){for(let i=0;i<250;i++){if(await evaluate(`Boolean(${expression})`))return;await delay(100)}throw Error(`Timed out: ${label}`)}
+async function click(text,scope='.hardwarePanel'){await evaluate(`(()=>{const button=[...document.querySelectorAll(${JSON.stringify(scope+' button')})].find(item=>item.textContent.trim()===${JSON.stringify(text)});if(!button||button.disabled)throw Error('Missing/disabled button: '+${JSON.stringify(text)});button.click()})()`)}
+async function fixture(event){
+  const route=new URL(event.request.url).pathname,method=event.request.method;
+  let body={};
+  let binary=false;
+  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware'),'Only hardware fixture mutations are expected')}
+  if(route.endsWith('/hardware')){if(method==='PUT')inventory.config=JSON.parse(event.request.postData);body=inventory}
+  else if(route.endsWith('/hardware/profiles'))body={profiles:[{id:'fixture-head',name:'4-camera setup · Head 1',cameras:headCameras,network_reference:[]}]};
+  else if(route.endsWith('/heads/1/connect')){inventory.connected=Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]));body=inventory}
+  else if(route.endsWith('/heads/1/disconnect')){inventory.connected={};body=inventory}
+  else if(route.endsWith('/heads/1/capture'))body={head:1,capture_id:'fixture-group',acquisition_mode:'sequential-test-snapshot',capture_span_ms:45,frames:headCameras.map(capturedFrame)};
+  else if(route.endsWith('/heads/1/inspect')){assert.equal(JSON.parse(event.request.postData).engine,'station');body={dataset_id:'fixture',sample_id:'fixture-head',position:2,wt_index:1,category:'Hardware test',status:'NOK',defects:[],created_at:new Date().toISOString(),channels:headCameras.map(inspectedFrame)}}
+  else if(route.endsWith('/hardware/discover'))body={devices:[{serial:camera.serial,model:'Fixture camera',name:camera.name,transport:'GigE',ip:'',mac:''}]};
+  else if(route.endsWith('/camera-1/connect')){inventory.connected[camera.id]={serial:camera.serial,connected:true,width:640,height:480,exposure_us:{value:100,min:1,max:10000,writable:true},gain:{value:0,min:0,max:48,writable:true}};body=inventory.connected[camera.id]}
+  else if(route.endsWith('/camera-1/disconnect')){inventory.connected={};body={connected:false}}
+  else if(route.endsWith('/camera-1/parameters')){body=inventory.connected[camera.id];const value=JSON.parse(event.request.postData);if(value.exposure_us!==undefined)body.exposure_us.value=value.exposure_us;if(value.gain!==undefined)body.gain.value=value.gain}
+  else if(route.endsWith('/camera-1/capture'))body={camera_id:camera.id,serial:camera.serial,channel:'n',width:640,height:480,pixel_format:'Mono8',captured_at:new Date().toISOString(),sequence:++sequence};
+  else if(route.endsWith('/preview')||route==='/api/image')binary=true;
+  else if(route.endsWith('/camera-1/inspect')){assert.equal(JSON.parse(event.request.postData).engine,'ml');body={dataset_id:'fixture',sample_id:'fixture',position:1,wt_index:1,category:'Hardware test',status:'NOK',defects:[],created_at:new Date().toISOString(),channels:[{channel:'n',image_path:'fixture',status:'NOK',defects:[],measurements:{width_px:640,height_px:480,inspection_scope:'available-illumination-test'},engine:'fixture-ml',elapsed_ms:12.4}]}}
+  else if(route.endsWith('/system/info'))body={app:'Fixture',version:'3',mode:'SETUP',bridge:'fixture-offline',settings:config,session:{username:'fixture',role,logged_in:true}};
+  else if(route.endsWith('/system/settings'))body=config;
+  else if(route==='/api/ui-config/access')body={canCustomize:false,loggedIn:true,role};
+  else if(route==='/api/ui-config')body={manualSkeleton:true,theme:'graphite'};
+  else if(route.endsWith('/inspection/live'))body={type:'snapshot',stream_id:'fixture',sequence:0,current_job_id:null,job:null,results:[]};
+  else if(route.endsWith('/datasets')||route.endsWith('/system/capabilities'))body=[];
+  else if(route.endsWith('/logs'))body={items:[]};
+  else if(route.endsWith('/config/image-filters'))body={error_classes:[]};
+  else if(route.endsWith('/config/status-symbol-legend'))body={statuses:[],defects:[]};
+  else if(route.endsWith('/storage/state'))body={active:false,saved_lenses:0,saved_images:0,event_count:0,position_counts:{},error_counts:{}};
+  else if(route.endsWith('/auth/current'))body={username:'fixture',role,logged_in:true};
+  await tab.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:binary?'image/png':'application/json'}],body:binary?image:Buffer.from(JSON.stringify(body)).toString('base64')});
+}
+async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.parse(localStorage.getItem('lens-ui-prefs-v13')||'{}');prefs.theme=${JSON.stringify(theme)};prefs.manualSkeleton=${classic};for(const key of ['customBg','customPanel','customHeader','customButton','customBorder','customText','customAccent'])prefs[key]='';prefs.componentStyles={};prefs.layerGradients={};prefs.themeProfiles={};window.dispatchEvent(new StorageEvent('storage',{key:'lens-ui-prefs-v13',newValue:JSON.stringify(prefs)}));})()`);await delay(200)}
+(async()=>{
+  fs.mkdirSync(output,{recursive:true});
+  image=(await sharp({create:{width:640,height:480,channels:3,background:'#808080'}}).png().toBuffer()).toString('base64');
+  chrome=spawn(process.env.CHROME_BINARY||'/usr/bin/google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:'ignore'});
+  let port;for(let i=0;i<100;i++){try{port=Number(fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split('\n')[0]);break}catch{await delay(100)}}
+  assert(port,'Owned Chrome fixture started');const version=await fetch(`http://127.0.0.1:${port}/json/version`).then(r=>r.json());browser=connect(version.webSocketDebuggerUrl);await browser.ready;
+  const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});const targets=await fetch(`http://127.0.0.1:${port}/json`).then(r=>r.json());tab=connect(targets.find(item=>item.id===targetId).webSocketDebuggerUrl);await tab.ready;
+  tab.on('Runtime.exceptionThrown',value=>errors.push(value.exceptionDetails.exception?.description||value.exceptionDetails.text));
+  tab.on('Fetch.requestPaused',event=>fixture(event).catch(error=>errors.push(String(error))));
+  await tab.send('Runtime.enable');await tab.send('Page.enable');await tab.send('Fetch.enable',{patterns:[{urlPattern:'*/api/*'}]});
+  await tab.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.WebSocket=class extends EventTarget{static OPEN=1;static CLOSED=3;constructor(){super();this.readyState=3}close(){}send(){}}`});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1366,height:768,deviceScaleFactor:1,mobile:false});
+  await tab.send('Page.navigate',{url:`${base}/?settings=1`});
+  await waitFor(`document.querySelector('.settingsManualTabs')`,'settings dialog');await click('Hardware','.settingsManualTabs');
+  await waitFor(`document.querySelector('.hardwareControlHeading')`,'assigned camera');
+  await click('Discover');await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('discovered')`,'discovery');
+  await click('Connect');await waitFor(`document.querySelector('.hardwareControlHeading').textContent.includes('Connected')`,'connected state');
+  await click('Snap');await waitFor(`document.querySelector('.hardwarePreview img')?.naturalWidth===640`,'full image preview');
+  assert(!mutations.some(item=>item.route.endsWith('/inspect')),'Preview does not run inference');
+  await click('Snap & inspect');await waitFor(`document.querySelector('.hardwareVerdict')?.textContent==='NOK'`,'single illumination inspection');
+  await waitFor(`document.querySelector('.hardwarePreview img')?.complete&&document.querySelector('.hardwarePreview img')?.naturalWidth===640`,'inspected source image decoded');
+  for(const classic of [true,false])for(const theme of ['graphite','premium-white']){
+    await appearance(theme,classic);
+    for(const [width,height] of [[1920,1080],[1366,768],[1280,720]]){
+      await tab.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await delay(200);
+      const metrics=await evaluate(`(()=>{const p=document.querySelector('.hardwarePanel'),window=document.querySelector('.settingsManualWindow'),preview=document.querySelector('.hardwarePreview'),controls=document.querySelector('.hardwareControls'),img=preview.querySelector('img');return {horizontal:document.documentElement.scrollWidth>innerWidth||p.scrollWidth>p.clientWidth+1,preview:preview.getBoundingClientRect().height,footerInside:window.querySelector('footer').getBoundingClientRect().bottom<=window.getBoundingClientRect().bottom+1,fit:getComputedStyle(img).objectFit,imageWidth:img.getBoundingClientRect().width,imageHeight:img.getBoundingClientRect().height,naturalWidth:img.naturalWidth,controlsScroll:controls.scrollHeight-controls.clientHeight}})()`);
+      assert(!metrics.horizontal,`${theme}/${classic}/${width}: no horizontal overflow`);assert(metrics.footerInside,'Footer remains inside popup');assert(metrics.preview>=120,'Preview retains useful height');assert.equal(metrics.fit,'contain');assert.equal(metrics.naturalWidth,640);assert(metrics.imageWidth>100&&metrics.imageHeight>100,'Decoded image has visible geometry');
+      if(width===1366){const shot=await tab.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(output,`hardware-${classic?'classic':'modern'}-${theme}.png`),Buffer.from(shot.data,'base64'));console.log(theme,classic?'Classic':'Modern',metrics)}
+    }
+  }
+  await click('Disconnect');await waitFor(`document.querySelector('.hardwareControlHeading').textContent.includes('Not connected')`,'disconnected');
+  await click('Load 4-camera setup');await waitFor(`document.querySelectorAll('.hardwareCameraStrip button').length===4`,'four-camera draft');
+  assert.equal(inventory.config.cameras.length,1,'Preset changes draft only');
+  await click('Save assignments');await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('saved')`,'four-camera mapping saved');
+  assert.deepEqual(Object.fromEntries(inventory.config.cameras.map(item=>[item.serial,item.channel])),{'25510735':'n','25502117':'h','25634402':'p','25502118':'d'});
+  await click('Connect head');await waitFor(`document.querySelector('.hardwareCaptureMode').textContent.includes('4/4 connected')`,'head connected');
+  await click('Snap head');await waitFor(`document.querySelectorAll('.hardwarePreviewGroup img').length===4&&[...document.querySelectorAll('.hardwarePreviewGroup img')].every(img=>img.complete&&img.naturalWidth===640)`,'four actual previews');
+  assert(!mutations.some(item=>item.route.endsWith('/heads/1/inspect')),'Head preview does not inspect');
+  await click('Inspect head');await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('one lens')`,'one-lens inspection');
+  await waitFor(`document.querySelectorAll('.hardwarePreviewGroup img').length===4&&[...document.querySelectorAll('.hardwarePreviewGroup img')].every(img=>img.complete&&img.naturalWidth===640)`,'inspected group decoded');
+  assert.equal(mutations.filter(item=>item.route.endsWith('/heads/1/inspect')).length,1);
+  for(const classic of [true,false])for(const theme of ['graphite','premium-white']){
+    await appearance(theme,classic);
+    for(const [width,height] of [[1920,1080],[1366,768],[1280,720]]){
+      await tab.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await delay(200);
+      const metrics=await evaluate(`(()=>{const panel=document.querySelector('.hardwarePanel'),controls=document.querySelector('.hardwareControls'),dialog=document.querySelector('.settingsManualWindow');return {overflow:panel.scrollWidth>panel.clientWidth+1||document.documentElement.scrollWidth>innerWidth,controlsScroll:controls.scrollHeight-controls.clientHeight,footerInside:dialog.querySelector('footer').getBoundingClientRect().bottom<=dialog.getBoundingClientRect().bottom+1,images:[...document.querySelectorAll('.hardwarePreviewGroup img')].map(img=>({fit:getComputedStyle(img).objectFit,width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,natural:img.naturalWidth}))}})()`);
+      assert(!metrics.overflow,`${theme}/${classic}/${width}: group has no horizontal overflow`);assert(metrics.footerInside,'Group footer remains inside popup');assert.equal(metrics.images.length,4);assert(metrics.controlsScroll<=1,'Group controls fit without a scrollbar');
+      for(const img of metrics.images){assert.equal(img.fit,'contain');assert.equal(img.natural,640);assert(img.width>100&&img.height>=50,'All four previews remain visible')}
+      if(width===1366){const shot=await tab.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(output,`hardware-head-${classic?'classic':'modern'}-${theme}.png`),Buffer.from(shot.data,'base64'));console.log('Head preview',theme,classic?'Classic':'Modern',metrics)}
+    }
+  }
+  await click('Disconnect head');await waitFor(`document.querySelector('.hardwareCaptureMode').textContent.includes('0/4 connected')`,'head disconnected');
+  await click('Controllers');await click('Add device');await click('Save assignments');await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('saved')`,'controller inventory persistence');assert.equal(inventory.config.peripherals.length,1);assert(!inventory.config.peripherals[0].enabled);
+  assert.deepEqual(errors,[],'No browser runtime or fixture interception errors');
+  console.log('Hardware UI passed: single-camera and four-camera commissioning, explicit draft profile, grouped Snap/inspection, four appearance variants, 3 desktop sizes, disconnect, controller inventory; every HTTP API request intercepted.');
+})().catch(async error=>{console.error(error.stack||error);console.error('Browser errors:',errors.map(item=>item.slice(0,500)));if(tab){try{console.error(await evaluate(`({url:location.href,text:document.body.innerText.slice(0,1200)})`))}catch{}}process.exitCode=1}).finally(async()=>{if(tab)tab.close();if(browser){try{await browser.send('Browser.close')}catch{}browser.close()}if(chrome&&chrome.exitCode===null){const ended=new Promise(resolve=>chrome.once('exit',resolve));chrome.kill('SIGTERM');await ended}try{fs.rmSync(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100})}catch{console.warn('Owned temporary Chrome profile retained while renderer exits:',profile)}});

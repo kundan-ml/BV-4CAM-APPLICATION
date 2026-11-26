@@ -249,6 +249,112 @@ not embedded in installers. [TensorFlow installation guidance](https://www.tenso
 describes platform/GPU limitations. Existing accounts, history and defaults are
 not overwritten by adding this model.
 
+## Offline hardware commissioning
+
+The camera and backend run on the **same Windows/Linux PC**. Open **Settings →
+Hardware**, sign in as Service/Administrator and switch to **Setup**. Nothing
+connects or triggers automatically on startup.
+
+1. Install Basler pylon and the transport/device drivers on the camera PC.
+   Source development uses `BACKEND/requirements-hardware.txt`; the development
+   setup and new installer builds include the pinned pypylon/NumPy dependencies.
+   Application operation does not download software or require internet access.
+2. Close the camera connection in pylon Viewer. Press **Discover**, choose the
+   discovered serial and save its assignment. For the supplied Camera 1 use
+   serial **25510735**, Head 1, **Diffuse Bright Field (n)**. Discovery order is
+   never used as camera identity.
+3. Press **Connect**. This explicitly opens a free-running **test** acquisition
+   session, not a PLC-triggered production session. Existing ROI and pixel format
+   are retained; the complete acquired image is displayed without CSS cropping.
+   Exposure/gain use the camera's actual limits; unsupported/read-only features
+   are disabled. **Apply to camera** changes the current device, not its persistent
+   power-on user set or a PFS backup. Disconnect before editing assignments.
+   Mono8/Mono16 keep their samples; other monochrome formats are encoded as
+   16-bit PNG, while color/Bayer previews are converted to RGB8. Validate pixel
+   format/preprocessing against the trained model before accepting decisions.
+4. **Snap** shows a bounded-memory PNG preview without adding a dataset/tray.
+   **Snap & inspect** acquires a fresh frame and performs an explicit ML test on
+   its true illumination. It saves the source, result and scope metadata, uses
+   the existing inference/recording lanes, and publishes through the same live
+   dashboard stream. Positions fill the configured tray capacity before the next
+   camera test tray starts; its cursor is saved across service restarts.
+5. **Disconnect** releases the SDK handle and restores the prior trigger-mode
+   value recorded by this test session. Shutdown also closes owned cameras.
+
+### Four-camera head test
+
+The supplied station wiring is available through **Load 4-camera setup**. This
+loads an editable **draft**, not a connection or automatic configuration change.
+Review it, then press **Save assignments**. Existing saved settings are untouched
+until you save; controller assignments and other heads are retained. No camera/NIC
+IP is changed.
+
+| Camera | Serial | Illumination | Channel | Reference camera IP |
+| --- | --- | --- | --- | --- |
+| 1 | 25510735 | Diffuse Bright Field | n | 192.168.11.2 |
+| 2 | 25502117 | Telecentric | h | 192.168.12.2 |
+| 3 | 25634402 | Phase Contrast | p | 192.168.13.2 |
+| 4 | 25502118 | Dark Field | d | 192.168.14.2 |
+
+1. Select **4-camera head**, then **Connect head**. All four enabled illumination
+   assignments must exist for the selected head. A connection failure releases
+   only connections opened by that action, preserving pre-existing connections.
+   Close pylon Viewer's camera connection first (Camera 1 was shown as “In use”).
+2. **Snap head** captures four actual images and displays the complete set without
+   adding history. Any capture failure invalidates the entire head preview; old
+   and new frames are never combined as a successful set.
+3. **Inspect head** takes a fresh set and invokes the configured **Station engine**
+   (HALCON, ML or Both), or the explicitly selected ML model. Four source images
+   form **one lens and one WT position**. The configured tray capacity, durable
+   history, background recording queue and existing live dashboard stream apply.
+   Individual camera controls remain available through **Single camera**; select
+   a camera chip to edit its exposure/gain.
+
+These are **sequential software snapshots, not synchronized production capture**.
+Keep the lens stationary during this test. Results include a group ID, per-camera
+software timestamps, serials and total acquisition/encoding span; these are not
+hardware exposure timestamps. PLC/trigger integration and timing validation are
+still required for a moving production line. A four-image preview set must fit
+the shared 96 MiB cache, otherwise capture fails explicitly without partial output.
+HALCON remains subject to a valid installation, bridge and licence on the camera PC.
+Rebuild the Windows application to include these source changes; no existing
+installer is modified by editing this checkout.
+
+The selected ML model must be trained/configured for the acquired modality. The
+**single-camera** test action restricts its configured channels to those actually
+available; no image is duplicated, relabelled, or substituted. Normal uploaded
+ML datasets can also contain a single illumination when the model configuration
+requires only that illumination. The existing classifier is configured for **h**,
+not **n**, and still requires a confirmed class mapping. A mismatched/absent model
+fails explicitly. Model thresholds, class verdicts and input preprocessing are
+unchanged. Partial-test metadata must not be mistaken for four-camera coverage.
+
+**HALCON and Both still require h/d/n/p.** The exported native DSM algorithm has
+a four-image ABI; single-illumination rule inspection needs an actual supported
+algorithm/export, not placeholder copies of one frame. A single-camera station
+test reports missing inputs rather than manufacturing an OK result; the complete
+head test supplies all four real images.
+
+**Controllers** records PLC, lighting and trigger-box assignments, but reports
+`adapter-required`. No PLC writes, LED currents, trigger pulses, emergency-stop
+logic or synchronized production acquisition are implemented by this first camera
+commissioning step. These require the real device protocols, PLC symbol/register
+map and machine safety interlocks before connection/control can be enabled.
+Registration, Focus and BV Test retain their existing uploaded-image workflows;
+their old setup JSON is not silently treated as physical camera configuration.
+
+Assignments live in private backend `storage/hardware.json`; captured inspection
+frames use the existing `storage/uploads`, catalogs and results. Previews are
+bounded to 96 MiB total; individual captures are capped at 32 megapixels/64 MiB.
+Camera SDK work runs on its own bounded worker, separate from inference and
+recording. Basler's official documentation is at
+<https://docs.baslerweb.com/python-prog-guide> and the pinned binding distribution
+at <https://pypi.org/project/pypylon/26.10/>. Retain vendor notices and validate
+the new Windows/Linux packages on the target workstation before deployment.
+
+Regression coverage uses disposable data, fake model outputs and the Basler
+SDK emulator, not a claim of physical camera or licensed HALCON acceptance.
+
 ## Accounts and HALCON
 
 An empty local development account store receives `admin` / `admin123`

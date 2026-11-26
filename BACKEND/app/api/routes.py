@@ -11,6 +11,7 @@ from app.api.endpoints import camera as _camera
 from app.api.endpoints import configuration as _configuration
 from app.api.endpoints import datasets as _datasets
 from app.api.endpoints import focus as _focus
+from app.api.endpoints import hardware as _hardware
 from app.api.endpoints import history as _history
 from app.api.endpoints import inspection as _inspection
 from app.api.endpoints import ml_settings as _ml_settings
@@ -24,6 +25,7 @@ _MODULES = (
     _auth,
     _system,
     _camera,
+    _hardware,
     _configuration,
     _ml_settings,
     _datasets,

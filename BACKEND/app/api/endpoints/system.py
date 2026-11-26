@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.engine_workers import engine_workers
 from app.core.upload_workers import active_upload_operations
 from app.engines.selection import validate_selected_ml as validate_ml_available
+from app.hardware.station import hardware_summary
 from app.models.system import (
     FeatureCapability,
     ModeRequest,
@@ -65,6 +66,7 @@ def system_info():
         "mode": state.MODE,
         "bridge": getattr(BRIDGE, "version", "unknown"),
         "settings": settings_payload,
+        "hardware": hardware_summary(),
         "session": state.current_session().model_dump(),
     }
 
@@ -118,10 +120,10 @@ def capabilities():
             ),
             FeatureCapability(
                 id="camera",
-                title="Camera system / triggerbox",
-                implemented=False,
-                mode="hardware-ready",
-                notes="Validated JSON configuration and Outbox only; physical capture/write/discovery and native PFS require vendor SDK",
+                title="Basler camera commissioning",
+                implemented=True,
+                mode="local-pylon",
+                notes="Local SDK discovery, serial/illumination assignment, connection, exposure/gain, full-frame snapshots and available-illumination ML tests. Requires installed SDK/drivers. PLC triggering and PFS backup are not implemented.",
             ),
             FeatureCapability(
                 id="statistics",
@@ -143,6 +145,12 @@ def capabilities():
 
 @router.post("/system/mode")
 def set_mode(req: ModeRequest):
+    from app.core.camera_operations import camera_inspection_active
+
+    if camera_inspection_active():
+        raise HTTPException(
+            409, "Wait for the camera inspection to finish before changing mode"
+        )
     if req.mode == "SETUP":
         _require("Operator")
     state.MODE = req.mode
@@ -159,6 +167,12 @@ def get_settings():
 def put_settings(req: SystemSettings):
     _require_setup()
     _require("Service")
+    from app.core.camera_operations import camera_inspection_active
+
+    if camera_inspection_active():
+        raise HTTPException(
+            409, "Wait for the camera inspection to finish before changing settings"
+        )
     if (req.inspection_model_type, req.ml_model_type) != (
         state.SYSTEM_SETTINGS.inspection_model_type,
         state.SYSTEM_SETTINGS.ml_model_type,

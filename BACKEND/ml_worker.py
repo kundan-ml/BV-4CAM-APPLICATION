@@ -27,7 +27,12 @@ def main():
         try:
             request = json.loads(line)
             with redirect_stdout(sys.stderr):
-                result = engine.inspect_local(request["images"], load_config())
+                config = load_config()
+                if request.get("available_only") is True:
+                    from app.engines.available_channels import available_configuration
+
+                    config = available_configuration(config, request["images"])
+                result = engine.inspect_local(request["images"], config)
             response = {"result": result}
         except Exception as error:
             response = {"error": f"{type(error).__name__}: {error}"}

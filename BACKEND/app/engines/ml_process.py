@@ -123,13 +123,22 @@ class MLWorker:
         with self._request_lock:
             return self._inspect(images, timeout)
 
-    def _inspect(self, images: dict[str, str], timeout: int) -> dict:
+    def inspect_available(self, images: dict[str, str], timeout: int) -> dict:
+        with self._request_lock:
+            return self._inspect(images, timeout, available_only=True)
+
+    def _inspect(
+        self, images: dict[str, str], timeout: int, *, available_only: bool = False
+    ) -> dict:
         if not self.is_alive:
             raise RuntimeError(
                 f"ML worker stopped; check data/logs/{self.log_name} and restart the backend"
             )
         try:
-            self.process.stdin.write(json.dumps({"images": images}) + "\n")
+            payload = {"images": images}
+            if available_only:
+                payload["available_only"] = True
+            self.process.stdin.write(json.dumps(payload) + "\n")
             self.process.stdin.flush()
             response = self.replies.get(timeout=timeout)
         except (OSError, queue.Empty) as error:

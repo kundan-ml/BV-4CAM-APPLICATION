@@ -42,7 +42,7 @@ export const WS_API=socketUrl?socketUrl.replace(/\/ws\/inspection$/,''):'';
 class ApiRequestError extends Error{
   constructor(message:string,readonly status:number){super(message);this.name='ApiRequestError'}
 }
-async function request<T>(path:string,init?:RequestInit,timeoutMs?:number):Promise<T>{
+export async function request<T>(path:string,init?:RequestInit,timeoutMs?:number):Promise<T>{
   if(path==='/datasets/upload-folder'&&init?.body instanceof FormData&&needsChunkUpload(init.body))return uploadFolderInChunks<T>(init.body,(chunkPath,chunkInit,chunkTimeout)=>request(chunkPath,{...chunkInit,signal:chunkInit?.method==='DELETE'?undefined:init.signal || chunkInit?.signal},chunkTimeout));
   const controller=new AbortController();
   const isUpload=typeof FormData!=='undefined'&&init?.body instanceof FormData;
