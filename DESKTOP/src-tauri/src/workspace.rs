@@ -75,19 +75,118 @@ pub fn frontend_socket(root: &Path) -> io::Result<TcpListener> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::{
+        collections::HashSet,
+        ops::Deref,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
-    fn temporary() -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "bv4cam-network-{}-{}",
-            std::process::id(),
+    static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDirectory(PathBuf);
+
+    impl Deref for TestDirectory {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            // All callers own a newly created directory, never an existing one.
+            if let Err(error) = fs::remove_dir_all(&self.0) {
+                eprintln!(
+                    "Could not remove test directory {}: {error}",
+                    self.0.display()
+                );
+            }
+        }
+    }
+
+    fn reserve_directory(mut candidate: impl FnMut() -> PathBuf) -> io::Result<TestDirectory> {
+        for _ in 0..128 {
+            let root = candidate();
+            // create_dir_all accepts an existing directory. That let parallel
+            // tests share state when Windows returned the same clock tick.
+            match fs::create_dir(&root) {
+                Ok(()) => return Ok(TestDirectory(root)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "Could not allocate a unique test directory",
+        ))
+    }
+
+    fn temporary_at(timestamp: u128) -> TestDirectory {
+        reserve_directory(|| {
+            std::env::temp_dir().join(format!(
+                "bv4cam-network-{}-{timestamp}-{}",
+                std::process::id(),
+                NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
+            ))
+        })
+        .expect("Create an exclusively owned temporary test directory")
+    }
+
+    fn temporary() -> TestDirectory {
+        temporary_at(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&root).unwrap();
-        root
+                .as_nanos(),
+        )
+    }
+
+    #[test]
+    fn parallel_test_directories_are_unique_even_with_the_same_clock_tick() {
+        let directories: Vec<_> = (0..32)
+            .map(|_| std::thread::spawn(|| temporary_at(0)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect();
+        // Keep every directory alive until after the uniqueness assertion.
+        let paths: HashSet<_> = directories.iter().map(|root| root.to_path_buf()).collect();
+        assert_eq!(paths.len(), directories.len());
+        for (index, root) in directories.iter().enumerate() {
+            fs::write(root.join("desktop-network.json"), index.to_string()).unwrap();
+        }
+        for (index, root) in directories.iter().enumerate() {
+            assert_eq!(
+                fs::read_to_string(root.join("desktop-network.json")).unwrap(),
+                index.to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn existing_temporary_candidates_are_never_reused_or_modified() {
+        let parent = temporary();
+        let occupied = parent.join("occupied");
+        fs::create_dir(&occupied).unwrap();
+        let state = occupied.join("desktop-network.json");
+        fs::write(&state, b"preserve existing state").unwrap();
+        let fresh = parent.join("fresh");
+        let mut attempts = 0;
+        let reserved = reserve_directory(|| {
+            attempts += 1;
+            if attempts == 1 {
+                occupied.clone()
+            } else {
+                fresh.clone()
+            }
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(reserved.to_path_buf(), fresh);
+        assert_eq!(fs::read(state).unwrap(), b"preserve existing state");
+        assert!(!reserved.join("desktop-network.json").exists());
     }
 
     #[test]
@@ -117,7 +216,6 @@ mod tests {
         let second = frontend_socket(&root).unwrap();
         assert_eq!(second.local_addr().unwrap().port(), port);
         drop(second);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -129,6 +227,5 @@ mod tests {
             fs::read(root.join("desktop-network.json")).unwrap(),
             b"{\"frontend_port\":0}"
         );
-        fs::remove_dir_all(root).unwrap();
     }
 }
