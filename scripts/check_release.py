@@ -21,7 +21,8 @@ PLATFORMS = {
 }
 DEFAULTS = {
     "config.json", "ui-preferences.json", "config/tray-layout.json",
-    "config/status-symbol-legend.json", "halcon/algorithms/DSM_BV.hdev",
+    "config/status-symbol-legend.json", "config/ml-inspection.json",
+    "config/classification-inspection.json", "halcon/algorithms/DSM_BV.hdev",
     "halcon/algorithms/DSM_BV.hdpl",
 }
 PRIVATE_PARTS = {"licenses", "licences", "evaluation", "uploads", "previews", "catalogs", "results"}
@@ -85,7 +86,8 @@ def check_inventory() -> dict:
         "FRONTEND/NEW/config/ui-preferences.json", "BACKEND/build_portable.py",
         "BACKEND/portable.py", "BACKEND/launcher.py", "BACKEND/requirements-build.txt",
         "BACKEND/packaging/config.example.json", "BACKEND/config/tray-layout.json",
-        "BACKEND/config/status-symbol-legend.json", "DESKTOP/package.json",
+        "BACKEND/config/status-symbol-legend.json", "BACKEND/config/ml-inspection.json",
+        "BACKEND/config/classification-inspection.json", "DESKTOP/package.json",
         "DESKTOP/src-tauri/tauri.conf.json", "DESKTOP/src-tauri/Cargo.toml",
         "NATIVE_MANIFEST.json",
     )
@@ -137,7 +139,12 @@ def check_prepared(operating_system: str, manifest: dict) -> None:
     resources = ROOT / "DESKTOP" / "src-tauri" / "resources"
     defaults = regular_files(resources / "defaults")
     if set(defaults) != DEFAULTS:
-        raise ValueError(f"Prepared defaults must use the exact public allowlist; found {sorted(defaults)}")
+        missing = sorted(DEFAULTS - set(defaults))
+        unexpected = sorted(set(defaults) - DEFAULTS)
+        raise ValueError(
+            "Prepared defaults must use the exact public allowlist; "
+            f"missing {missing}; unexpected {unexpected}"
+        )
     native = regular_files(resources / "native")
     if set(native) != {bridge_name}:
         raise ValueError(f"Only the current platform bridge may be packaged: {sorted(native)}")

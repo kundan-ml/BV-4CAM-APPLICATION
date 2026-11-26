@@ -107,6 +107,24 @@ def replace_managed_resource_tree(directory: Path, files: dict[str, Path]) -> No
         shutil.copy2(source, target)
 
 
+def public_default_resources(config_file: Path) -> dict[str, Path]:
+    """Explicit public inputs only; never collect a workstation's data folder.
+
+    Keep the independent check_release allowlist in sync. Regression tests stage
+    these exact inputs through the prepared-resource checker on both platforms.
+    """
+    return {
+        "config.json": config_file,
+        "ui-preferences.json": FRONTEND / "config/ui-preferences.json",
+        "config/tray-layout.json": BACKEND / "config/tray-layout.json",
+        "config/status-symbol-legend.json": BACKEND / "config/status-symbol-legend.json",
+        "config/ml-inspection.json": BACKEND / "config/ml-inspection.json",
+        "config/classification-inspection.json": BACKEND / "config/classification-inspection.json",
+        "halcon/algorithms/DSM_BV.hdev": ROOT / "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdev",
+        "halcon/algorithms/DSM_BV.hdpl": ROOT / "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdpl",
+    }
+
+
 def build(args: argparse.Namespace) -> None:
     operating_system = platform.system().lower()
     if operating_system not in TARGETS or platform.machine().lower() not in {"amd64", "x86_64"} or struct.calcsize("P") != 8:
@@ -166,16 +184,9 @@ def build(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(prefix="public-defaults-", dir=CACHE) as temporary:
         config_file = Path(temporary) / "config.json"
         config_file.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-        replace_managed_resource_tree(DESKTOP / "src-tauri/resources/defaults", {
-            "config.json": config_file,
-            "ui-preferences.json": FRONTEND / "config/ui-preferences.json",
-            "config/tray-layout.json": BACKEND / "config/tray-layout.json",
-            "config/status-symbol-legend.json": BACKEND / "config/status-symbol-legend.json",
-            "config/ml-inspection.json": BACKEND / "config/ml-inspection.json",
-            "config/classification-inspection.json": BACKEND / "config/classification-inspection.json",
-            "halcon/algorithms/DSM_BV.hdev": ROOT / "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdev",
-            "halcon/algorithms/DSM_BV.hdpl": ROOT / "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdpl",
-        })
+        replace_managed_resource_tree(
+            DESKTOP / "src-tauri/resources/defaults", public_default_resources(config_file)
+        )
     replace_managed_resource_tree(DESKTOP / "src-tauri/resources/native", {
         bridge_name: ROOT / "NATIVE" / platform_name / bridge_name,
     })
