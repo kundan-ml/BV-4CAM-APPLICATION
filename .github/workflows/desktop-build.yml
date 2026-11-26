@@ -59,7 +59,7 @@ jobs:
           python -m ruff format --check app
       - name: Test backend and desktop service lifecycle
         working-directory: BACKEND
-        run: python -m unittest discover -s tests
+        run: python -X faulthandler -m unittest discover -s tests -v
       - name: Install frontend dependencies
         working-directory: FRONTEND/NEW
         run: npm ci

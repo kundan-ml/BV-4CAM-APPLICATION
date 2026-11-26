@@ -212,8 +212,12 @@ class PortableRuntimeTests(unittest.TestCase):
         opener = Mock()
         opener.open.return_value = response
         with patch.object(launcher, "build_opener", return_value=opener):
-            with self.assertRaises(launcher.HalconSetupError):
-                launcher.wait_ready("http://localhost/health", [], 1, require_halcon=True)
+            # This error is the expected negative-test result, not a CI
+            # runtime/licence failure. Capture and verify it explicitly.
+            with self.assertLogs(launcher.LOG, level="ERROR") as logged:
+                with self.assertRaises(launcher.HalconSetupError):
+                    launcher.wait_ready("http://localhost/health", [], 1, require_halcon=True)
+            self.assertIn("HALCON startup health check failed", "\n".join(logged.output))
 
     @unittest.skipUnless(os.name == "nt", "Windows startup error dialog")
     def test_windows_halcon_error_dialog_has_actionable_message(self) -> None:

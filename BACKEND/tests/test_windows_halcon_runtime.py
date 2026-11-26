@@ -19,7 +19,10 @@ class WindowsHalconRuntimeTests(unittest.TestCase):
         temporary = self.stack.enter_context(
             tempfile.TemporaryDirectory(prefix="windows halcon runtime-")
         )
-        self.directory = Path(temporary)
+        # Windows temp paths may use an 8.3 alias (RUNNER~1). The runtime
+        # canonicalizes its selected root; fixtures must use the same path
+        # representation before comparing loader calls and diagnostics.
+        self.directory = Path(temporary).resolve()
         self.root = self.directory / "HALCON-26.05-Progress"
         self.runtime_directory = self.root / "bin" / "x64-win64"
         self.runtime_directory.mkdir(parents=True)
