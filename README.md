@@ -363,13 +363,31 @@ release defaults. Existing accounts are never overwritten. These shared password
 are weak; do not expose this local workstation to an untrusted network.
 
 Set local HALCON installation/licence paths in ignored `data/config.json`, or
-use `HALCONROOT` / `HALCON_ROOT` and `HALCON_LICENSE_FILE`. Valid saved selections
-in `data/halcon-setup.json` are supported. The local native bridge and raw algorithm
+use `HALCONROOT` / `HALCON_ROOT` and `HALCON_LICENSE_FILE`. A valid explicit popup
+selection in private `data/halcon-setup.json` takes precedence on later launches,
+so another installed HALCON version cannot silently replace that selection.
+Missing or moved saved paths fall back to the receiving PC environment. The local native bridge and raw algorithm
 paths are initialized automatically. Normal Chrome/desktop launch first checks
 the installation and licence paths. Missing or invalid paths open a native setup
 popup. If HALCON reports an expired/rejected licence, the popup reopens to select
 a renewed licence. **Save and retry** saves the paths privately and starts a fresh
 backend to validate the replacement. Cancel stops startup without opening the UI.
+
+Startup timeouts are not proof of licence expiry. If HALCON cannot initialize,
+inspect `logs/halcon-worker.log` under the application data directory (normally
+`%LOCALAPPDATA%\com.emage.bv4cam\data\logs` on Windows). The bounded, rotated log
+records worker startup, DLL loading, native export checks, HALCON health checking
+and readiness. Windows workers load `halcon.dll`, `halconcpp.dll` and
+`hdevenginecpp.dll` by absolute path from the selected installation before loading
+the bridge, retain the DLL handles and verify/log the actual mapped paths. An
+already loaded conflicting runtime is rejected with its path; no DLL is forcibly
+unloaded and no machine-wide environment setting is changed. Other HALCON
+versions can remain installed. `backend.log` and `launcher.log` also retain the startup failure.
+Paths may be logged; licence contents and image pixels are never read for these
+diagnostics. Startup progress does not extend the configured timeout or bypass
+HALCON health. A startup timeout means no image was inspected; an inspection
+timeout fails that frame and reaps the worker rather than inventing an OK result.
+When sharing support logs, keep them out of Git and do not attach the licence.
 
 For deliberate UI-only development without a ready licence, use
 `./Develop-Linux.sh desktop --ui-only` (or `browser --ui-only`); on Windows add

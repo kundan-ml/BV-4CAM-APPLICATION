@@ -1,17 +1,17 @@
 """Machine-path setup regressions; never load HALCON or read licence contents."""
-from contextlib import ExitStack, redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
-from types import SimpleNamespace
 import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import configure_halcon
 import halcon_setup
 import launcher
-import configure_halcon
 
 
 class HalconSetupTests(unittest.TestCase):
@@ -45,17 +45,42 @@ class HalconSetupTests(unittest.TestCase):
             self.assertEqual(os.environ["HALCONROOT"], str(runtime))
             self.assertEqual(os.environ["HALCON_LICENSE_FILE"], str(licence))
 
-    def test_valid_environment_wins_and_invalid_first_root_falls_back(self):
+    def test_saved_popup_selection_wins_over_an_older_installed_runtime(self):
         runtime = self.installation()
         os.environ.update(HALCON_ROOT=str(self.root / "missing"), HALCONROOT=str(runtime))
         halcon_setup.apply_saved_setup()
         self.assertEqual(os.environ["HALCON_ROOT"], str(runtime))
         other = self.installation("new-runtime")
-        licence = self.root / "new.dat"; licence.write_bytes(b"fixture")
+        licence = self.root / "new.dat"
+        licence.write_bytes(b"fixture")
         halcon_setup.save_setup(str(other), str(licence))
         os.environ.update(HALCON_ROOT=str(runtime), HALCONROOT=str(runtime))
+        os.environ["HALCONARCH"] = "x86sse2-win32"
+        halcon_setup.apply_saved_setup()
+        self.assertEqual(os.environ["HALCONROOT"], str(other))
+        self.assertEqual(os.environ["HALCON_ROOT"], str(other))
+        self.assertEqual(os.environ["HALCON_LICENSE_FILE"], str(licence))
+        self.assertEqual(os.environ["HALCONARCH"], "x64-win64")
+
+    def test_missing_saved_files_fall_back_to_valid_machine_environment(self):
+        runtime = self.installation()
+        licence = self.root / "installed.dat"
+        licence.write_bytes(b"fixture")
+        (self.root / "halcon-setup.json").write_text(json.dumps({
+            "halcon_root": str(self.root / "moved-runtime"),
+            "halcon_license_file": str(self.root / "missing.dat"),
+        }))
+        os.environ.update(HALCON_ROOT=str(runtime), HALCON_LICENSE_FILE=str(licence))
         halcon_setup.apply_saved_setup()
         self.assertEqual(os.environ["HALCONROOT"], str(runtime))
+        self.assertEqual(os.environ["HALCON_LICENSE_FILE"], str(licence))
+
+    def test_non_path_saved_values_do_not_break_environment_fallback(self):
+        runtime = self.installation()
+        (self.root / "halcon-setup.json").write_text('{"halcon_root": [], "halcon_license_file": {}}')
+        os.environ["HALCONROOT"] = str(runtime)
+        halcon_setup.apply_saved_setup()
+        self.assertEqual(os.environ["HALCON_ROOT"], str(runtime))
 
     def test_missing_inputs_are_not_saved(self):
         with self.assertRaises(ValueError):
@@ -103,14 +128,18 @@ class HalconSetupTests(unittest.TestCase):
         response.read.return_value = b'{"halcon_ready":false,"halcon_error":"HALCON error #2042: Feature has expired"}'
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
-        opener = Mock(); opener.open.return_value = response
+        opener = Mock()
+        opener.open.return_value = response
         with patch.object(launcher, "build_opener", return_value=opener):
-            with self.assertRaisesRegex(launcher.HalconSetupError, "#2042"):
-                launcher.wait_ready("http://127.0.0.1:8000/api/v1/health", [], 2, require_halcon=True)
+            with self.assertLogs(launcher.LOG, level="ERROR") as logged:
+                with self.assertRaisesRegex(launcher.HalconSetupError, "#2042"):
+                    launcher.wait_ready("http://127.0.0.1:8000/api/v1/health", [], 2, require_halcon=True)
+            self.assertIn("#2042", "\n".join(logged.output))
 
     def test_windows_startup_retries_fresh_services_after_expired_licence(self):
         runtime = self.installation()
-        licence = self.root / "replacement.dat"; licence.write_bytes(b"fixture")
+        licence = self.root / "replacement.dat"
+        licence.write_bytes(b"fixture")
         def choose(config, details):
             self.assertIn("#2042", details)
             halcon_setup.save_setup(str(runtime), str(licence))

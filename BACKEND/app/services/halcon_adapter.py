@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -32,6 +33,9 @@ def build_bridge() -> HalconWorkerBridge | UnavailableHalconBridge:
     try:
         return HalconWorkerBridge(str(library))
     except Exception as exc:
+        logging.getLogger(__name__).error(
+            "Unable to load the DSM HALCON bridge: %s", exc
+        )
         return UnavailableHalconBridge(f"Unable to load the DSM HALCON bridge: {exc}")
 
 

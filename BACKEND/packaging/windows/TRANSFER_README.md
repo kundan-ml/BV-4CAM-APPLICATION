@@ -11,9 +11,9 @@ Copy this entire folder, or extract the transfer ZIP anywhere writable.
 
 Install licensed **HALCON 26.05 Progress x64**, compatible with the included bridge. The HALCON runtime and its valid license must be installed on that PC; they are not included in this export. Install the Microsoft Visual C++ x64 Redistributable if the runtime requires it.
 
-The application reads **HALCONROOT** (MVTec's standard installation variable), or **HALCON_ROOT**, from that PC's environment. If both are set, HALCON_ROOT takes precedence. Use the environment supplied by the HALCON installation. Restart your terminal after configuring that installation environment.
+On first launch the application reads **HALCONROOT** (MVTec's standard installation variable), or **HALCON_ROOT**, from that PC's environment. If both are set, HALCON_ROOT takes precedence. A valid installation selected and saved through the application's HALCON setup popup takes precedence on later launches; it is kept privately on this PC. Missing/moved saved paths fall back to the installed environment. Multiple HALCON versions may remain installed: the Windows inspection worker pins its runtime DLLs to the selected installation and rejects conflicting already-loaded DLLs.
 
-**HALCON_LICENSE_FILE** is read from that PC's environment when present. Otherwise HALCON uses its normal installed licensing. Do not copy a machine-bound license to another PC without valid entitlement. No application config needs a build-PC path.
+Select an authorised licence through the setup popup, or set **HALCON_LICENSE_FILE** on the receiving PC. A valid saved licence path is retained across launches. HALCON, not file metadata, checks its entitlement and expiry. Do not copy a machine-bound license to another PC without valid entitlement. No application config needs a build-PC path.
 
 Run `Application/Check-Config.cmd`; it prints the resolved HALCON root and relative application paths. A path check alone does not prove licensed inspection.
 

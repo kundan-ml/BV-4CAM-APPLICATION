@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import ctypes
 import json
 import logging
-from logging.handlers import RotatingFileHandler
 import os
-from pathlib import Path
 import shutil
 import signal
 import socket
@@ -16,16 +13,23 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
+from contextlib import contextmanager
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
-import webbrowser
-from app.core.launcher_control import LauncherControl, stop_previous_instances
-from app.core.inspection_mode import ml_only
 
+from app.core.inspection_mode import ml_only
+from app.core.launcher_control import LauncherControl, stop_previous_instances
 from app.core.runtime_paths import (
-    application_root, data_directory, ensure_config_file,
-    resolve_runtime_path, resource_file, resource_root,
+    application_root,
+    data_directory,
+    ensure_config_file,
+    resolve_runtime_path,
+    resource_file,
+    resource_root,
 )
 
 if TYPE_CHECKING:
@@ -135,8 +139,8 @@ def check_configuration(config: Settings, *, backend_only: bool = False) -> list
         if config.app_port == config.frontend_port:
             errors.append("APP_PORT and FRONTEND_PORT must be different")
     if ml_only(config):
-        from app.engines.selection import validate_selected_ml
         from app.core.inspection_mode import saved_inspection_settings
+        from app.engines.selection import validate_selected_ml
         try:
             validate_selected_ml(saved_inspection_settings(config).get("ml_model_type", "detection"))
         except (OSError, ValueError) as error:
@@ -187,14 +191,21 @@ def clean_child_environment() -> dict[str, str]:
 def backend_environment(config: Settings) -> dict[str, str]:
     env = clean_child_environment()
     env["LENS_MANAGED_CHILD"] = "1"
-    architecture = config.halcon_arch.strip() or env.get("HALCONARCH") or ("x64-win64" if os.name == "nt" else "x64-linux")
+    # An older HALCON installation may own the machine-wide HALCONARCH. The
+    # supported application targets are x64; only an explicit app setting
+    # should override that target, never an unrelated inherited installation.
+    architecture = config.halcon_arch.strip() or ("x64-win64" if os.name == "nt" else "x64-linux")
     env["HALCONARCH"] = architecture
     folders = [data_directory() / "halcon", data_directory()]
     if config.halcon_bridge_path is not None:
         folders.insert(0, config.halcon_bridge_path.parent)
     if config.halcon_root_path is not None:
-        env["HALCONROOT"] = str(config.halcon_root_path)
+        env["HALCON_ROOT"] = env["HALCONROOT"] = str(config.halcon_root_path)
         folders.extend(config.halcon_root_path / part / architecture for part in ("lib", "bin"))
+        if os.name == "nt":
+            # Prefer the selected installation over bridge-adjacent DLLs and
+            # inherited paths. Native loading further verifies DLL locations.
+            folders.insert(0, config.halcon_root_path / "bin" / architecture)
     if config.license_path is not None:
         env["HALCON_LICENSE_FILE"] = str(config.license_path)
     if config.algorithm_path is not None:
@@ -282,8 +293,10 @@ def wait_ready(url: str, processes: list[subprocess.Popen], timeout: int, *, req
                     if require_halcon:
                         health = json.load(response)
                         if not health.get("halcon_ready"):
-                            raise HalconSetupError(str(health.get("halcon_error") or
-                                "HALCON could not initialize. Check the runtime and a valid licence for this PC."))
+                            reason = str(health.get("halcon_error") or
+                                "HALCON could not initialize. Check the runtime and a valid licence for this PC.")
+                            LOG.error("HALCON startup health check failed: %s", reason)
+                            raise HalconSetupError(reason)
                     return
         except (URLError, OSError, TimeoutError):
             pass

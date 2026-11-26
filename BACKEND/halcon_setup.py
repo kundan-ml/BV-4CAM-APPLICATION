@@ -4,9 +4,9 @@ from __future__ import annotations
 import base64
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 from app.core.runtime_paths import data_directory
 
@@ -53,7 +53,11 @@ def runtime_arch(path: Path) -> str | None:
 
 
 def apply_saved_setup() -> None:
-    """Valid receiving-PC environment wins; missing/invalid paths use saved setup."""
+    """Keep an explicit local popup selection ahead of inherited SDK defaults.
+
+    This private file is never shipped in an installer. Missing/moved selections
+    fall back to the receiving PC environment, without modifying global vars.
+    """
     path = data_directory() / "halcon-setup.json"
     try:
         saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -61,15 +65,22 @@ def apply_saved_setup() -> None:
             saved = {}
     except (OSError, ValueError):
         saved = {}
-    root = next((value for key in ("HALCON_ROOT", "HALCONROOT")
-                 if (value := os.environ.get(key, "")) and valid_root(Path(value))), None)
-    if not root:
-        root = saved.get("halcon_root", "")
+    root = next(
+        (value for value in (
+            saved.get("halcon_root"), os.environ.get("HALCON_ROOT"), os.environ.get("HALCONROOT")
+        ) if isinstance(value, str) and value.strip() and valid_root(Path(value))),
+        None,
+    )
     if root:
-        os.environ.update(HALCON_ROOT=root, HALCONROOT=root)
-    licence = os.environ.get("HALCON_LICENSE_FILE", "")
-    if not licence or not Path(licence).is_file():
-        licence = saved.get("halcon_license_file", "")
+        os.environ.update(
+            HALCON_ROOT=root, HALCONROOT=root, HALCONARCH=runtime_arch(Path(root))
+        )
+    licence = next(
+        (value for value in (
+            saved.get("halcon_license_file"), os.environ.get("HALCON_LICENSE_FILE")
+        ) if isinstance(value, str) and value.strip() and Path(value).is_file()),
+        None,
+    )
     if licence:
         os.environ["HALCON_LICENSE_FILE"] = licence
 
