@@ -103,7 +103,13 @@ class PreparedDefaultsTests(unittest.TestCase):
         sidecar = desktop / "src-tauri/binaries" / f"lens-service-{triple}{extension}"
         sidecar.parent.mkdir(parents=True)
         sidecar.write_bytes(header)
-        preparation = {"sidecar": {"sha256": CHECKER.digest(sidecar)}}
+        worker = desktop / "src-tauri/resources/halcon-worker"
+        (worker / "_internal").mkdir(parents=True)
+        (worker / ("halcon-worker" + extension)).write_bytes(header)
+        (worker / "_internal/python-runtime-fixture").write_bytes(b"not executable")
+        preparation = {"sidecar": {"sha256": CHECKER.digest(sidecar)}, "native_worker": {
+            name: CHECKER.digest(path) for name, path in CHECKER.regular_files(worker).items()
+        }}
         (desktop / "src-tauri/prepare-manifest.json").write_text(
             json.dumps(preparation), encoding="utf-8"
         )
@@ -223,6 +229,20 @@ class PreparedDefaultsTests(unittest.TestCase):
                 ):
                     self.check(root, operating_system)
 
+    def test_dedicated_worker_is_required_and_hash_protected_on_both_platforms(self):
+        for operating_system in CHECKER.PLATFORMS:
+            for action in ("remove", "tamper"):
+                with self.subTest(platform=operating_system, action=action):
+                    root = self.stage(operating_system, action)
+                    extension = CHECKER.PLATFORMS[operating_system][3]
+                    worker = root / "DESKTOP/src-tauri/resources/halcon-worker" / ("halcon-worker" + extension)
+                    if action == "remove":
+                        worker.unlink()
+                    else:
+                        worker.write_bytes(worker.read_bytes() + b"tampered fixture")
+                    with self.assertRaisesRegex(ValueError, "dedicated HALCON worker"):
+                        self.check(root, operating_system)
+
     def test_source_inventory_requires_both_public_ml_configuration_files(self):
         required = (
             "FRONTEND/NEW/package.json",
@@ -230,6 +250,8 @@ class PreparedDefaultsTests(unittest.TestCase):
             "FRONTEND/NEW/config/ui-preferences.json",
             "BACKEND/build_portable.py",
             "BACKEND/portable.py",
+            "BACKEND/native_worker.py",
+            "BACKEND/packaging/HalconWorker.spec",
             "BACKEND/launcher.py",
             "BACKEND/requirements-build.txt",
             "BACKEND/packaging/config.example.json",

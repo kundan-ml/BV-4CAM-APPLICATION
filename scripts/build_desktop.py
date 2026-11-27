@@ -123,7 +123,7 @@ def build_python(skip_dependencies: bool, env: dict[str, str]) -> Path:
 def replace_managed_resource_tree(directory: Path, files: dict[str, Path]) -> None:
     """Replace only generated, task-owned resources; never operate on deployment data."""
     resources = DESKTOP / "src-tauri" / "resources"
-    if directory.parent != resources or directory.name not in {"defaults", "native"} or directory.is_symlink():
+    if directory.parent != resources or directory.name not in {"defaults", "native", "halcon-worker"} or directory.is_symlink():
         raise ValueError(f"Refusing an unexpected generated resource directory: {directory}")
     if directory.exists():
         if any(path.is_symlink() for path in directory.rglob("*")):
@@ -205,7 +205,15 @@ def build(args: argparse.Namespace) -> None:
         shutil.copy2(executable, sidecar)
         if os.name != "nt":
             sidecar.chmod(0o755)
-        check_packaged_worker(sidecar, env)
+        worker_directory = DESKTOP / "src-tauri/resources/halcon-worker"
+        worker_source = output / "halcon-worker"
+        if not (worker_source / ("halcon-worker" + extension)).is_file():
+            raise ValueError("Portable build did not produce its dedicated native worker")
+        replace_managed_resource_tree(worker_directory, {
+            path.relative_to(worker_source).as_posix(): path
+            for path in worker_source.rglob("*") if path.is_file()
+        })
+        check_packaged_worker(sidecar, {**env, "LENS_NATIVE_WORKER_DIR": str(worker_directory)})
 
     config = json.loads((BACKEND / "packaging/config.example.json").read_text(encoding="utf-8"))
     config.update({"app_host": "127.0.0.1", "frontend_host": "127.0.0.1", "frontend_enabled": True,
@@ -226,7 +234,9 @@ def build(args: argparse.Namespace) -> None:
                    "platform": platform_name, "target_triple": triple, "node_version": node_info["version"],
                    "python_version": platform.python_version(), "native_inference_executed": False,
                    "private_licence_included": False,
-                   "sidecar": {"path": sidecar.relative_to(ROOT).as_posix(), "sha256": digest(sidecar)}}
+                   "sidecar": {"path": sidecar.relative_to(ROOT).as_posix(), "sha256": digest(sidecar)},
+                   "native_worker": {path.relative_to(worker_directory).as_posix(): digest(path)
+                                     for path in worker_directory.rglob("*") if path.is_file()}}
     (DESKTOP / "src-tauri/prepare-manifest.json").write_text(json.dumps(preparation, indent=2) + "\n", encoding="utf-8")
     run([sys.executable, str(ROOT / "scripts/check_release.py"), "--prepared", "--platform", operating_system], ROOT, env)
     if args.prepare_only:

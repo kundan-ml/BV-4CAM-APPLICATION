@@ -271,6 +271,12 @@ def build(args: argparse.Namespace) -> Path:
         if not (built_root / executable_name).is_file():
             raise FileNotFoundError(f"PyInstaller did not produce the expected executable: {built_root / executable_name}")
         shutil.copytree(built_root, package_root, dirs_exist_ok=True)
+        # A native child must not unpack/re-enter the full service archive.
+        subprocess.run(
+            [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", str(Path(temporary) / "worker-dist"), "--workpath", str(Path(temporary) / "worker-build"), str(BACKEND_DIR / "packaging" / "HalconWorker.spec")],
+            cwd=BACKEND_DIR, env=env, check=True,
+        )
+        copy_application_tree(Path(temporary) / "worker-dist" / "halcon-worker", package_root / "halcon-worker")
     executable = package_root / executable_name
     if not executable.is_file():
         raise FileNotFoundError(f"PyInstaller did not produce the expected executable: {executable}")

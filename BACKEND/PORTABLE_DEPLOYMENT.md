@@ -65,6 +65,9 @@ Copy the executable and keep a writable `data` folder beside it:
 
 ```text
 LensInspection.exe                    # Windows; LensInspection on Linux
+halcon-worker/                        # Required dedicated worker; copy the whole directory
+  halcon-worker.exe                   # Windows; halcon-worker on Linux
+  _internal/                         # Worker Python runtime; no HALCON SDK/licence bundled
 data/
   config.json                         # Machine settings, or use config.env
   halcon/
@@ -85,7 +88,7 @@ data/
 ```
 
 The builder seeds editable defaults without replacing existing configuration.
-Keep `data` when updating the executable. Mutable files are never written into
+Keep `data` when updating the executable and its `halcon-worker` directory. Mutable files are never written into
 PyInstaller's temporary extraction directory. The install location must be
 writable, or use `--data-dir` to select a writable persistent directory.
 

@@ -188,6 +188,10 @@ fn start_services(
         .arg("--ready-file")
         .arg(&ready_file)
         .env("APP_HOST", "127.0.0.1")
+        .env(
+            "LENS_NATIVE_WORKER_DIR",
+            resource_directory(app)?.join("halcon-worker"),
+        )
         .env("FRONTEND_HOST", "127.0.0.1")
         .env("APP_PORT", backend_port.to_string())
         .env("FRONTEND_PORT", frontend_port.to_string())

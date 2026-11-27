@@ -1,5 +1,13 @@
 # BV 4CAM — Final Application
 
+Packaged builds include a small `halcon-worker` resource directory containing
+the isolated native worker and its Python runtime. Always install/copy the
+complete package; replacing only `lens-service.exe` is insufficient. Native
+workers no longer extract and restart the full backend/frontend archive.
+The build runs a real frozen-worker IPC check (without loading HALCON or a
+licence) before making the installer. HALCON and licence checks remain mandatory
+on the inspection PC; this bootstrap check does not certify inference.
+
 This folder is the working source for browser development, native desktop
 development, and Windows/Linux installer builds. The original release folder
 is unchanged. All app paths are resolved from this checkout, including when

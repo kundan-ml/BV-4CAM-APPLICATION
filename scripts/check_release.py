@@ -85,6 +85,7 @@ def check_inventory() -> dict:
         "FRONTEND/NEW/package.json", "FRONTEND/NEW/package-lock.json",
         "FRONTEND/NEW/config/ui-preferences.json", "BACKEND/build_portable.py",
         "BACKEND/portable.py", "BACKEND/launcher.py", "BACKEND/requirements-build.txt",
+        "BACKEND/native_worker.py", "BACKEND/packaging/HalconWorker.spec",
         "BACKEND/packaging/config.example.json", "BACKEND/config/tray-layout.json",
         "BACKEND/config/status-symbol-legend.json", "BACKEND/config/ml-inspection.json",
         "BACKEND/config/classification-inspection.json", "DESKTOP/package.json",
@@ -172,6 +173,16 @@ def check_prepared(operating_system: str, manifest: dict) -> None:
     preparation = json.loads((ROOT / "DESKTOP" / "src-tauri" / "prepare-manifest.json").read_text())
     if digest(sidecar) != preparation["sidecar"]["sha256"]:
         raise ValueError("Prepared application sidecar hash mismatch")
+    worker = regular_files(resources / "halcon-worker")
+    worker_name = "halcon-worker" + extension
+    if worker_name not in worker or not any(name.startswith("_internal/") for name in worker):
+        raise ValueError("Prepared dedicated HALCON worker or its Python runtime is missing")
+    check_binary(worker[worker_name], operating_system)
+    if {name: digest(path) for name, path in worker.items()} != preparation.get("native_worker"):
+        raise ValueError("Prepared dedicated HALCON worker hash inventory mismatch")
+    for name in worker:
+        if private_name(name):
+            raise ValueError(f"Private runtime material in packaged worker: {name}")
     print(f"PASS: exact public resource allowlist, native {platform_name} sidecar and separate licence path")
 
 

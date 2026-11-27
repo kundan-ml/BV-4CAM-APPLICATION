@@ -18,6 +18,7 @@ from multiprocessing.connection import wait
 from typing import Callable
 
 from app.core.config import settings
+from app.core.native_worker_launch import native_worker_launch
 from app.core.runtime_paths import data_directory
 from app.engines.halcon_protocol import MAX_MESSAGE as _MAX_MESSAGE
 from app.engines.halcon_protocol import MAX_REQUEST as _MAX_REQUEST
@@ -111,7 +112,9 @@ class HalconWorkerBridge:
                 f"archive={os.environ.get('_PYI_ARCHIVE_FILE', '')}; "
                 f"process_level={os.environ.get('_PYI_PARENT_PROCESS_LEVEL', '')}"
             )
-            process.start()
+            with native_worker_launch() as executable:
+                _diagnostic(f"Native worker executable={executable or sys.executable}")
+                process.start()
             child.close()
             _diagnostic(f"HALCON worker spawned; pid={process.pid}")
             ready = self._reply(settings.halcon_startup_timeout_s, startup=True)

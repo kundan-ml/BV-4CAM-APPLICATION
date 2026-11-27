@@ -173,16 +173,18 @@ class PortableBuildTests(unittest.TestCase):
             args = argparse.Namespace(target="linux", frontend=frontend, node=node, algorithm_dir=None, output=output, skip_frontend=True, onedir=True)
 
             def fake_pyinstaller(command, **kwargs):
-                generated = Path(command[command.index("--distpath") + 1]) / "LensInspection"
+                name = "halcon-worker" if command[-1].endswith("HalconWorker.spec") else "LensInspection"
+                generated = Path(command[command.index("--distpath") + 1]) / name
                 self.assertNotEqual(generated, package)
                 generated.mkdir(parents=True)
-                (generated / "LensInspection").write_bytes(b"new launcher")
+                (generated / name).write_bytes(b"new launcher")
                 return subprocess.CompletedProcess(command, 0)
 
             with patch.object(builder, "BACKEND_DIR", backend), patch.object(builder, "inspect_node", return_value={"arch": "x64", "platform": "linux", "version": "v22.1.0"}), patch.object(builder.importlib.util, "find_spec", return_value=object()), patch.object(builder.subprocess, "run", side_effect=fake_pyinstaller):
                 executable = builder.build(args)
             self.assertEqual(executable.read_bytes(), b"new launcher")
             self.assertEqual(config.read_text(encoding="utf-8"), '{"app_port":8999}')
+            self.assertTrue((package / "halcon-worker/halcon-worker").is_file())
             self.assertEqual(json.loads((package / "build-manifest.json").read_text(encoding="utf-8"))["mode"], "onedir")
 
     def test_seed_preserves_env_only_configuration_without_adding_json(self):

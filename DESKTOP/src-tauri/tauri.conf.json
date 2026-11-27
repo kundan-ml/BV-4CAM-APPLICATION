@@ -30,7 +30,8 @@
     "externalBin": ["binaries/lens-service"],
     "resources": {
       "resources/defaults/": "defaults/",
-      "resources/native/": "native/"
+      "resources/native/": "native/",
+      "resources/halcon-worker/": "halcon-worker/"
     },
     "category": "Utility",
     "shortDescription": "Four illumination lens inspection workstation",
