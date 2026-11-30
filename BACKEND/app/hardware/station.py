@@ -107,7 +107,7 @@ class HardwareStation:
         cameras = self.head_assignments(head)
         attempted = []
         try:
-            for camera in cameras:
+            for camera in sorted(cameras, key=lambda item: item.channel != "n"):
                 if camera.id in self.connected:
                     self.connected[camera.id] = self.driver.status(camera.serial)
                 else:
@@ -146,21 +146,20 @@ class HardwareStation:
             )
         return self.snapshot()
 
-    def _acquire(
-        self, camera: CameraAssignment, timeout_ms: int
-    ) -> tuple[ImageFrame, CapturedImage]:
-        try:
-            image = self.driver.capture(camera.serial, timeout_ms)
-        except Exception:
-            # Never serve an older preview as the output of a failed snapshot.
-            self.previews.pop(camera.id, None)
+    def _refresh_connections(self, cameras: list[CameraAssignment]) -> None:
+        for camera in cameras:
             try:
                 self.connected[camera.id] = self.driver.status(camera.serial)
             except Exception:
-                self.connected.pop(camera.id, None)
-            raise
+                # Keep ownership visible so the operator can still disconnect.
+                if camera.id in self.connected:
+                    self.connected[camera.id]["connected"] = False
+
+    def _frame_metadata(
+        self, camera: CameraAssignment, image: CapturedImage
+    ) -> ImageFrame:
         self.sequence += 1
-        metadata = ImageFrame(
+        return ImageFrame(
             camera_id=camera.id,
             serial=camera.serial,
             channel=camera.channel,
@@ -170,7 +169,6 @@ class HardwareStation:
             captured_at=image.captured_at,
             sequence=self.sequence,
         )
-        return metadata, image
 
     def _publish_previews(self, frames: list[tuple[ImageFrame, CapturedImage]]) -> None:
         size = sum(len(image.png) for _, image in frames)
@@ -190,7 +188,13 @@ class HardwareStation:
 
     def capture(self, camera_id, timeout_ms=3000) -> tuple[ImageFrame, CapturedImage]:
         self.previews.pop(camera_id, None)
-        metadata, image = self._acquire(self.assignment(camera_id), timeout_ms)
+        camera = self.assignment(camera_id)
+        try:
+            image = self.driver.capture(camera.serial, timeout_ms)
+        except Exception:
+            self._refresh_connections([camera])
+            raise
+        metadata = self._frame_metadata(camera, image)
         self._publish_previews([(metadata, image)])
         return metadata, image
 
@@ -210,19 +214,25 @@ class HardwareStation:
                 "Connect all head cameras before capture: " + ", ".join(missing)
             )
         started = perf_counter()
-        frames = []
-        size = 0
-        for camera in cameras:
-            metadata, image = self._acquire(camera, timeout_ms)
-            size += len(image.png)
-            if size > MAX_PREVIEW_BYTES:
-                raise CameraError("Camera preview set exceeds the station memory limit")
-            frames.append((metadata, image))
+        master = next(camera.serial for camera in cameras if camera.channel == "n")
+        followers = tuple(camera.serial for camera in cameras if camera.channel != "n")
+        try:
+            images = self.driver.capture_head(
+                master, followers, timeout_ms, MAX_PREVIEW_BYTES
+            )
+        except Exception:
+            self._refresh_connections(cameras)
+            raise
+        frames = [
+            (self._frame_metadata(camera, images[camera.serial]), images[camera.serial])
+            for camera in cameras
+        ]
         # Publish only the complete group, and reserve enough room for all four.
         self._publish_previews(frames)
         return HeadCapture(
             head=head,
             capture_id=uuid4().hex,
+            acquisition_mode="diffuse-triggered-test-snapshot",
             capture_span_ms=round((perf_counter() - started) * 1000, 3),
             frames=[metadata for metadata, _ in frames],
         ), [image for _, image in frames]

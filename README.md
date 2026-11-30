@@ -8,6 +8,13 @@ The build runs a real frozen-worker IPC check (without loading HALCON or a
 licence) before making the installer. HALCON and licence checks remain mandatory
 on the inspection PC; this bootstrap check does not certify inference.
 
+On Windows the worker launch temporarily clears inherited standard input and
+restores it after spawning, leaving the backend's shutdown pipe open and usable.
+The frozen build check recreates that open shutdown pipe to catch startup hangs.
+The managed Windows backend also loads NumPy before starting its shutdown reader,
+so the first camera connection does not perform that initialization against a
+pipe already being read. These changes do not relax HALCON licence validation.
+
 This folder is the working source for browser development, native desktop
 development, and Windows/Linux installer builds. The original release folder
 is unchanged. All app paths are resolved from this checkout, including when
@@ -271,8 +278,7 @@ connects or triggers automatically on startup.
    discovered serial and save its assignment. For the supplied Camera 1 use
    serial **25510735**, Head 1, **Diffuse Bright Field (n)**. Discovery order is
    never used as camera identity.
-3. Press **Connect**. This explicitly opens a free-running **test** acquisition
-   session, not a PLC-triggered production session. Existing ROI and pixel format
+3. Press **Connect** to open the camera for test acquisition. Existing ROI and pixel format
    are retained; the complete acquired image is displayed without CSS cropping.
    Exposure/gain use the camera's actual limits; unsupported/read-only features
    are disabled. **Apply to camera** changes the current device, not its persistent
@@ -286,8 +292,8 @@ connects or triggers automatically on startup.
    the existing inference/recording lanes, and publishes through the same live
    dashboard stream. Positions fill the configured tray capacity before the next
    camera test tray starts; its cursor is saved across service restarts.
-5. **Disconnect** releases the SDK handle and restores the prior trigger-mode
-   value recorded by this test session. Shutdown also closes owned cameras.
+5. **Disconnect** releases the SDK handle. Each snapshot restores its temporary
+   acquisition settings. Shutdown also closes owned cameras.
 
 ### Four-camera head test
 
@@ -308,20 +314,26 @@ IP is changed.
    assignments must exist for the selected head. A connection failure releases
    only connections opened by that action, preserving pre-existing connections.
    Close pylon Viewer's camera connection first (Camera 1 was shown as “In use”).
-2. **Snap head** captures four actual images and displays the complete set without
-   adding history. Any capture failure invalidates the entire head preview; old
-   and new frames are never combined as a successful set.
+2. **Snap head** arms Telecentric, Phase Contrast and Dark Field with
+   **Trigger Mode On**, rising-edge Frame Start at Line 1. It then starts one
+   Diffuse exposure with **Trigger Mode Off** and **Acquisition Mode SingleFrame**. Diffuse must
+   already have non-inverted **Exposure Active** output on **Line 2**. The
+   station wiring must deliver the exposure and lighting triggers to the other
+   cameras. The preview appears only when the entire set arrives.
 3. **Inspect head** takes a fresh set and invokes the configured **Station engine**
    (HALCON, ML or Both), or the explicitly selected ML model. Four source images
    form **one lens and one WT position**. The configured tray capacity, durable
    history, background recording queue and existing live dashboard stream apply.
    Individual camera controls remain available through **Single camera**; select
    a camera chip to edit its exposure/gain.
+4. **Inspect in loop** starts a fresh four-image inspection after the previous
+   one finishes. Each completed inspection saves one WT position. **Stop loop**
+   lets the current inspection finish and prevents another capture. The loop
+   also stops on an inspection error or when you leave the Hardware panel.
 
-These are **sequential software snapshots, not synchronized production capture**.
-Keep the lens stationary during this test. Results include a group ID, per-camera
-software timestamps, serials and total acquisition/encoding span; these are not
-hardware exposure timestamps. PLC/trigger integration and timing validation are
+Keep the lens stationary during these camera-triggered tests. Results include a
+group ID, per-camera software receive timestamps, serials and total
+acquisition/encoding span. PLC/trigger integration and timing validation are
 still required for a moving production line. A four-image preview set must fit
 the shared 96 MiB cache, otherwise capture fails explicitly without partial output.
 HALCON remains subject to a valid installation, bridge and licence on the camera PC.

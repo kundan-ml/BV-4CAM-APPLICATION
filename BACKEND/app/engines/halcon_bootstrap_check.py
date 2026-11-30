@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 _ENVIRONMENT_KEYS = (
@@ -29,6 +31,25 @@ _ENVIRONMENT_KEYS = (
 )
 
 
+def _simulate_windows_shutdown_reader() -> None:
+    if os.name != "nt" or not getattr(sys, "frozen", False) or sys.stdin is None:
+        return
+    fd = sys.stdin.fileno()
+    if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+        return
+
+    started = threading.Event()
+
+    def read_until_parent_closes() -> None:
+        started.set()
+        # Read the descriptor directly so a blocked probe never holds a Python
+        # buffered stream lock during interpreter shutdown.
+        os.read(fd, 1)
+
+    threading.Thread(target=read_until_parent_closes, daemon=True).start()
+    started.wait()
+
+
 def run_bootstrap_check() -> int:
     """Fail closed unless the production worker reports our missing library."""
     environment = {key: os.environ.get(key) for key in _ENVIRONMENT_KEYS}
@@ -36,6 +57,7 @@ def run_bootstrap_check() -> int:
     original_settings: dict[str, object] = {}
     worker = None
     try:
+        _simulate_windows_shutdown_reader()
         with tempfile.TemporaryDirectory(prefix="halcon-bootstrap-check-") as temporary:
             root = Path(temporary).resolve()
             for key in _ENVIRONMENT_KEYS:

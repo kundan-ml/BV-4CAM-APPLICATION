@@ -89,6 +89,11 @@ class FakeDriver:
         self.capture_count += 1
         return png_frame()
 
+    def capture_head(self, master, followers, timeout_ms, max_bytes):
+        return {
+            serial: self.capture(serial, timeout_ms) for serial in (*followers, master)
+        }
+
     def disconnect(self, serial):
         self.opened.discard(serial)
 
@@ -129,7 +134,7 @@ class HardwareConfigTests(unittest.TestCase):
             )
             self.assertEqual(len(images), 4)
             self.assertEqual(station.driver.capture_count, 4)
-            self.assertEqual(group.acquisition_mode, "sequential-test-snapshot")
+            self.assertEqual(group.acquisition_mode, "diffuse-triggered-test-snapshot")
             self.assertGreaterEqual(group.capture_span_ms, 0)
             for frame, image in zip(group.frames, images, strict=True):
                 self.assertEqual(
@@ -316,6 +321,8 @@ class DriverTests(unittest.TestCase):
         driver._pylon = SimpleNamespace(
             TlFactory=SimpleNamespace(GetInstance=lambda: factory),
             InstantCamera=Mock(return_value=camera),
+            RegistrationMode_ReplaceAll=1,
+            Cleanup_None=0,
         )
         with (
             patch.object(driver, "_node", return_value=None),
@@ -343,6 +350,8 @@ class DriverTests(unittest.TestCase):
         driver._pylon = SimpleNamespace(
             TlFactory=SimpleNamespace(GetInstance=lambda: factory),
             InstantCamera=Mock(return_value=camera),
+            RegistrationMode_ReplaceAll=1,
+            Cleanup_None=0,
         )
         with (
             patch.object(driver, "_node", return_value=None),
@@ -352,19 +361,11 @@ class DriverTests(unittest.TestCase):
         ):
             driver.connect("selected")
         factory.CreateDevice.assert_called_once_with(right)
+        camera.RegisterConfiguration.assert_called_once_with(None, 1, 0)
         camera.Width.SetValue.assert_not_called()
         camera.Height.SetValue.assert_not_called()
         camera.MaxNumBuffer.SetValue.assert_called_once_with(2)
         driver.close()
-
-    def test_disconnect_restores_test_trigger_mode_before_releasing_device(self):
-        driver, camera, _ = self.make_driver()
-        trigger = Mock()
-        driver._trigger_values["serial"] = (trigger, "On")
-        driver.disconnect("serial")
-        trigger.SetValue.assert_called_once_with("On")
-        camera.Close.assert_called_once()
-        self.assertNotIn("serial", driver._cameras)
 
     def test_missing_sdk_is_a_clear_error_not_a_dummy_camera(self):
         driver = PylonCameraDriver()
@@ -387,6 +388,7 @@ class DriverTests(unittest.TestCase):
         # physical camera that might also be connected to a CI/developer PC.
         script = """
 from app.hardware.pylon_camera import PylonCameraDriver
+from contextlib import ExitStack
 from io import BytesIO
 from PIL import Image
 driver=PylonCameraDriver()
@@ -399,6 +401,17 @@ try:
     assert updated['exposure_us']['value']==500.0
     frame=driver.capture(serial)
     assert Image.open(BytesIO(frame.png)).size==(frame.width,frame.height)
+    camera=driver._camera(serial)
+    sdk=driver._sdk()
+    with ExitStack() as session:
+        driver._configure_capture(session, serial, mode="SingleFrame")
+        session.callback(driver._stop_grab, serial, camera)
+        assert camera.TriggerMode.GetValue()=="Off"
+        camera.StartGrabbingMax(1, sdk.GrabStrategy_OneByOne, sdk.GrabLoop_ProvidedByUser)
+        handling=sdk.TimeoutHandling_ThrowException
+        result=camera.RetrieveResult(1000, handling)
+        session.callback(result.Release)
+        assert result.GrabSucceeded()
     driver.disconnect(serial)
     assert serial not in driver._cameras
 finally:
@@ -432,15 +445,13 @@ finally:
     @unittest.skipUnless(
         importlib.util.find_spec("pypylon"), "Optional Basler SDK not installed"
     )
-    def test_real_sdk_four_camera_emulator_head_group(self):
+    def test_real_sdk_rejects_unsuitable_master_output_without_grabbing(self):
         script = """
-from app.hardware.pylon_camera import PylonCameraDriver
+from app.hardware.pylon_camera import CameraError, PylonCameraDriver
 from app.hardware.station import HardwareStation
 from app.models.hardware import HardwareConfig
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from io import BytesIO
-from PIL import Image
 driver=PylonCameraDriver()
 try:
     devices=[item for item in driver.discover() if item['transport']=='BaslerCamEmu']
@@ -449,13 +460,18 @@ try:
         station=HardwareStation(Path(directory)/'hardware.json', driver)
         station.save(HardwareConfig(cameras=[dict(id=f'cam-{i}',name=f'Emulator {i}',serial=device['serial'],channel=channel) for i,(device,channel) in enumerate(zip(devices[:4],('h','d','n','p'),strict=True))]))
         station.connect_head(1)
-        group,images=station.capture_head(1)
-        assert len(group.frames)==len(images)==4
-        assert len({item.serial for item in group.frames})==4
-        for frame,image in zip(group.frames,images,strict=True):
-            with Image.open(BytesIO(image.png)) as decoded:
-                assert decoded.size==(frame.width,frame.height)
-            assert station.preview(frame.camera_id,frame.sequence).png==image.png
+        serial=devices[2]['serial']
+        camera=driver._camera(serial)
+        selected=camera.LineSelector.GetValue()
+        try:
+            station.capture_head(1)
+        except CameraError as error:
+            assert 'Exposure Active output' in str(error), str(error)
+        else:
+            raise AssertionError('Emulator has no Exposure Active output by default')
+        assert camera.LineSelector.GetValue()==selected
+        assert not station.previews
+        assert all(not device.IsGrabbing() for device in driver._cameras.values())
         station.disconnect_head(1)
         assert not station.connected
 finally:
@@ -473,6 +489,7 @@ finally:
 
     def test_releases_buffer_on_success_and_encode_failure(self):
         driver, camera, result = self.make_driver()
+        self.enterContext(patch.object(driver, "_configure_capture"))
         with patch(
             "app.hardware.pylon_camera.Image.fromarray",
             return_value=Image.new("L", (20, 12)),
@@ -491,6 +508,7 @@ finally:
 
     def test_failed_result_and_timeout_never_yield_an_image(self):
         driver, camera, result = self.make_driver(False)
+        self.enterContext(patch.object(driver, "_configure_capture"))
         with self.assertRaises(CameraError):
             driver.capture("serial")
         result.Release.assert_called_once()
@@ -499,6 +517,135 @@ finally:
         with self.assertRaises(TimeoutError):
             driver.capture("serial")
         result.Release.assert_not_called()
+
+    def test_head_arms_followers_before_diffuse_and_restores_settings(self):
+        for failed_follower in (None, "dark"):
+            with self.subTest(failed_follower=failed_follower):
+                driver = PylonCameraDriver()
+                driver._pylon = SimpleNamespace(
+                    TimeoutHandling_ThrowException=1,
+                    GrabStrategy_OneByOne=2,
+                    GrabLoop_ProvidedByUser=3,
+                )
+                driver._genicam = SimpleNamespace(
+                    IsWritable=lambda _: True,
+                    IsAvailable=lambda _: True,
+                )
+                master, followers = "diffuse", ("telecentric", "dark", "phase")
+                serials = (*followers, master)
+                features = {}
+                settings = []
+                results = {}
+                armed = []
+                ready = []
+                triggered = False
+
+                def start(serial, count):
+                    nonlocal triggered
+                    self.assertEqual(count, 1)
+                    if serial == master:
+                        self.assertEqual(armed, list(followers))
+                        self.assertEqual(ready, list(followers))
+                        self.assertEqual(
+                            features[serial]["TriggerMode"].GetValue(), "Off"
+                        )
+                        self.assertEqual(
+                            features[serial]["AcquisitionMode"].GetValue(),
+                            "SingleFrame",
+                        )
+                        armed.append(serial)
+                        triggered = True
+                        return
+                    self.assertEqual(features[serial]["TriggerMode"].GetValue(), "On")
+                    self.assertEqual(
+                        features[serial]["TriggerSource"].GetValue(), "Line1"
+                    )
+                    self.assertEqual(
+                        features[serial]["TriggerActivation"].GetValue(), "RisingEdge"
+                    )
+                    armed.append(serial)
+
+                def wait_ready(serial):
+                    self.assertIn(serial, armed)
+                    self.assertIn(serial, followers)
+                    ready.append(serial)
+                    return True
+
+                def fetch(serial, timeout):
+                    self.assertTrue(triggered)
+                    self.assertLessEqual(timeout, 3000)
+                    if serial == failed_follower:
+                        raise TimeoutError("no rising edge")
+                    return results[serial]
+
+                for serial in serials:
+                    initial = {
+                        "AcquisitionMode": "Continuous"
+                        if serial == master
+                        else "SingleFrame",
+                        "TriggerSelector": "FrameStart",
+                        "TriggerMode": "On" if serial == master else "Off",
+                        "TriggerSource": "Line3",
+                        "TriggerActivation": "FallingEdge",
+                        "LineSelector": "Line1",
+                        "LineMode": "Output",
+                        "LineSource": "ExposureActive",
+                        "LineInverter": False,
+                        "AcquisitionStatusSelector": "FrameBurstTriggerWait",
+                    }
+                    state = initial.copy()
+                    settings.append((state, initial))
+                    nodes = {}
+                    for name in initial:
+                        node = Mock(
+                            wraps=SimpleNamespace(
+                                GetValue=lambda state=state, name=name: state[name],
+                                SetValue=lambda value, state=state, name=name: (
+                                    state.update({name: value})
+                                ),
+                            )
+                        )
+                        nodes[name] = node
+                    nodes["TriggerSelector"].GetEntries = lambda: [
+                        SimpleNamespace(GetSymbolic=lambda: "FrameStart")
+                    ]
+                    features[serial] = nodes
+                    camera = driver._cameras[serial] = Mock()
+                    camera.StartGrabbingMax.side_effect = (
+                        lambda count, *_, serial=serial: start(serial, count)
+                    )
+                    camera.WaitForFrameTriggerReady.side_effect = (
+                        lambda *_, serial=serial: wait_ready(serial)
+                    )
+                    camera.RetrieveResult.side_effect = (
+                        lambda timeout, _, serial=serial: fetch(serial, timeout)
+                    )
+                    camera.StopGrabbing.side_effect = lambda serial=serial: (
+                        armed.remove(serial)
+                    )
+                    results[serial] = Mock()
+                with (
+                    patch.object(
+                        driver, "_feature", side_effect=lambda s, n: features[s][n]
+                    ),
+                    patch.object(driver, "_encode", return_value=png_frame()) as encode,
+                ):
+                    if failed_follower:
+                        with self.assertRaisesRegex(
+                            CameraError, "dark.*no rising edge"
+                        ):
+                            driver.capture_head(master, followers, 3000, 10000)
+                        encode.assert_not_called()
+                        results["telecentric"].Release.assert_called_once()
+                    else:
+                        images = driver.capture_head(master, followers, 3000, 10000)
+                        self.assertEqual(set(images), set(serials))
+                        for result in results.values():
+                            result.Release.assert_called_once()
+                self.assertEqual(armed, [])
+                driver._cameras[master].ExecuteSoftwareTrigger.assert_not_called()
+                for current, initial in settings:
+                    self.assertEqual(current, initial)
 
     def test_parameter_range_validated_before_any_write(self):
         driver, camera, result = self.make_driver()

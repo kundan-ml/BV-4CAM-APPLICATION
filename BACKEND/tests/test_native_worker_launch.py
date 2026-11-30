@@ -114,7 +114,7 @@ class NativeWorkerLaunchTests(unittest.TestCase):
                         getattr(launch.__main__, key, None), metadata.get(key)
                     )
 
-    def test_windows_dll_search_is_cleared_for_child_and_restored_exactly(self):
+    def test_windows_dll_search_and_stdin_are_cleared_then_restored(self):
         def read_directory(size, buffer):
             buffer.value = "original-service-bundle"
             return len(buffer.value)
@@ -122,6 +122,8 @@ class NativeWorkerLaunchTests(unittest.TestCase):
         kernel = SimpleNamespace(
             GetDllDirectoryW=Mock(side_effect=read_directory),
             SetDllDirectoryW=Mock(return_value=1),
+            GetStdHandle=Mock(return_value=123456),
+            SetStdHandle=Mock(return_value=1),
         )
         with (
             patch.object(launch, "worker_executable", return_value=Path("/worker")),
@@ -129,8 +131,13 @@ class NativeWorkerLaunchTests(unittest.TestCase):
             patch.object(launch.ctypes, "WinDLL", return_value=kernel, create=True),
             patch.object(launch.multiprocessing, "set_executable"),
         ):
-            with launch.native_worker_launch():
-                self.assertEqual(kernel.SetDllDirectoryW.call_args.args, (None,))
+            with self.assertRaisesRegex(OSError, "fixture start failure"):
+                with launch.native_worker_launch():
+                    self.assertEqual(kernel.SetDllDirectoryW.call_args.args, (None,))
+                    self.assertEqual(kernel.SetStdHandle.call_args.args, (-10, None))
+                    raise OSError("fixture start failure")
             self.assertEqual(
                 kernel.SetDllDirectoryW.call_args.args, ("original-service-bundle",)
             )
+            kernel.GetStdHandle.assert_called_once_with(-10)
+            self.assertEqual(kernel.SetStdHandle.call_args.args, (-10, 123456))

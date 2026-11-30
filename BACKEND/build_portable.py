@@ -255,7 +255,11 @@ def build(args: argparse.Namespace) -> Path:
     work_root.mkdir(parents=True, exist_ok=True)
     package_root = output / APP_NAME if args.onedir else output
     executable_name = APP_NAME + ".exe" if target == "windows" else APP_NAME
-    with tempfile.TemporaryDirectory(prefix="bundle-", dir=work_root) as temporary:
+    # Windows can briefly report a scratch directory as nonempty after file deletion.
+    # Its output has already been copied when cleanup runs.
+    with tempfile.TemporaryDirectory(
+        prefix="bundle-", dir=work_root, ignore_cleanup_errors=os.name == "nt",
+    ) as temporary:
         stage = Path(temporary) / "stage"
         stage_resources(frontend, node, node_details, stage)
         env = os.environ.copy()

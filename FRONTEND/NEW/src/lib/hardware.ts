@@ -11,7 +11,7 @@ export interface CameraDevice{serial:string;model:string;name:string;transport:s
 export interface HardwareInventory{config:HardwareConfig;connected:Record<string,CameraState>;provider:string;location:string;acquisition_mode:string;peripheral_states:{id:string;status:string;connected:boolean}[]}
 export interface CameraFrame{camera_id:string;serial:string;channel:Illumination;width:number;height:number;pixel_format:string;captured_at:string;sequence:number}
 export interface HardwareProfile{id:string;name:string;cameras:CameraAssignment[];network_reference:{serial:string;channel:Illumination;illumination:string;ip:string}[]}
-export interface HeadCapture{head:number;capture_id:string;acquisition_mode:'sequential-test-snapshot';capture_span_ms:number;frames:CameraFrame[]}
+export interface HeadCapture{head:number;capture_id:string;acquisition_mode:'sequential-test-snapshot'|'diffuse-triggered-test-snapshot';capture_span_ms:number;frames:CameraFrame[]}
 
 const cameraPath=(id:string)=>`/hardware/cameras/${encodeURIComponent(id)}`;
 const headPath=(head:number)=>`/hardware/heads/${head}`;

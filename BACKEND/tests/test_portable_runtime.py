@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from app.core.config import Settings
@@ -180,6 +181,23 @@ class PortableRuntimeTests(unittest.TestCase):
             server.run.side_effect = RuntimeError("backend failed")
             with self.assertRaisesRegex(RuntimeError, "backend failed"):
                 launcher.serve_backend(self.settings())
+
+    def test_windows_backend_preloads_numpy_before_reading_shutdown_pipe(self) -> None:
+        server = Mock(started=True)
+        events = Mock()
+        managed_windows = SimpleNamespace(name="nt", environ={"LENS_MANAGED_CHILD": "1"})
+        config = self.settings()
+        with (
+            patch("uvicorn.Server", return_value=server),
+            patch.object(launcher, "os", managed_windows),
+            patch.object(launcher.importlib, "import_module", events.load_numpy),
+            patch.object(launcher.threading, "Thread", return_value=events.shutdown_reader),
+        ):
+            self.assertEqual(launcher.serve_backend(config), 0)
+        self.assertEqual(events.mock_calls, [
+            unittest.mock.call.load_numpy("numpy"),
+            unittest.mock.call.shutdown_reader.start(),
+        ])
 
     def test_signal_handlers_restore_after_graceful_cleanup(self) -> None:
         original = signal.getsignal(signal.SIGTERM)

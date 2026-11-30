@@ -1,8 +1,9 @@
 'use client';
 
-import {useCallback,useEffect,useState} from 'react';
-import {Camera,Cable,Check,Download,Loader2,Plug,Plus,RefreshCw,Save,ScanLine,Trash2,Unplug} from 'lucide-react';
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {Camera,Cable,Check,Download,Loader2,Plug,Plus,RefreshCw,Save,ScanLine,Square,Trash2,Unplug} from 'lucide-react';
 import {hardwareApi,type CameraDevice,type HardwareConfig,type HardwareInventory,type Illumination,type PeripheralAssignment} from '@/lib/hardware';
+import type {InspectionResult} from '@/types';
 import '@/app/hardware.css';
 
 const CHANNELS:{key:Illumination;name:string}[]=[{key:'h',name:'Telecentric'},{key:'d',name:'Dark Field'},{key:'n',name:'Diffuse Bright Field'},{key:'p',name:'Phase Contrast'}];
@@ -24,6 +25,8 @@ export function HardwarePanel({editable}:{editable:boolean}){
   const[exposure,setExposure]=useState('');
   const[gain,setGain]=useState('');
   const[engine,setEngine]=useState<'ml'|'station'>('ml');
+  const[loopStatus,setLoopStatus]=useState<'idle'|'running'|'stopping'>('idle');
+  const inspectionLoop=useRef<AbortController|null>(null);
   const dirty=JSON.stringify(draft)!==JSON.stringify(inventory?.config||EMPTY);
   const camera=draft.cameras.find(item=>item.id===selected);
   const connection=inventory?.connected[selected];
@@ -46,6 +49,13 @@ export function HardwarePanel({editable}:{editable:boolean}){
   },[]);
   useEffect(()=>{let active=true;hardwareApi.inventory().then(next=>{if(active){setInventory(next);setDraft(next.config);setSelected(next.config.cameras[0]?.id||'');const firstHead=next.config.cameras[0]?.head;const count=next.config.cameras.filter(item=>item.enabled&&item.head===firstHead).length;if(count===4){setCaptureMode('head');setEngine('station')}}}).catch(reason=>{if(active)setError(reason instanceof Error?reason.message:'Cannot read hardware configuration')});return()=>{active=false}},[]);
   useEffect(()=>{setExposure(connection?.exposure_us?String(connection.exposure_us.value):'');setGain(connection?.gain?String(connection.gain.value):'');setPreview(null);setHeadPreview([])},[selected,connection]);
+  useEffect(()=>()=>{inspectionLoop.current?.abort()},[]);
+  useEffect(()=>{
+    if(!editable&&inspectionLoop.current){
+      inspectionLoop.current.abort();
+      setLoopStatus('stopping');
+    }
+  },[editable]);
 
   async function run(label:string,operation:()=>Promise<void>){
     if(busy)return;
@@ -77,30 +87,60 @@ export function HardwarePanel({editable}:{editable:boolean}){
     if(captureMode==='head'){
       const group=await hardwareApi.captureHead(head);
       setHeadPreview(group.frames.map(frame=>({url:hardwareApi.previewUrl(frame),width:frame.width,height:frame.height,label:`${CHANNELS.find(item=>item.key===frame.channel)?.name} · ${frame.serial}`})));
-      setNotice(`Head ${head}: 4 actual images · ${group.capture_span_ms.toFixed(0)} ms capture span · sequential test, not synchronized. WT History is unchanged.`);
+      setNotice(`Head ${head}: 4 actual images · ${group.capture_span_ms.toFixed(0)} ms capture span. WT History is unchanged.`);
     }else{
       const frame=await hardwareApi.capture(camera!.id);
       setPreview({url:hardwareApi.previewUrl(frame),width:frame.width,height:frame.height,label:`${frame.channel.toUpperCase()} · ${frame.serial}`});
       setNotice('Preview captured. WT History is unchanged.');
     }
   }
-  async function inspect(){
-    setPreview(null);setHeadPreview([]);
-    const result=captureMode==='head'?await hardwareApi.inspectHead(head,engine):await hardwareApi.inspect(camera!.id,engine);
+  function displayInspection(result:InspectionResult,completed?:number){
     const frames=result.channels.map(row=>{
       const assignment=draft.cameras.find(item=>item.head===head&&item.channel===row.channel);
       const state=assignment?inventory?.connected[assignment.id]:undefined;
       return {url:`/api/image?datasetId=${encodeURIComponent(result.dataset_id)}&sampleId=${encodeURIComponent(result.sample_id)}&channel=${row.channel}`,width:Number(row.measurements.width_px||state?.width||0),height:Number(row.measurements.height_px||state?.height||0),label:`${CHANNELS.find(item=>item.key===row.channel)?.name} · P${result.position}`,status:row.status,time:row.elapsed_ms};
     });
     if(captureMode==='head')setHeadPreview(frames);else setPreview(frames[0]||null);
-    setNotice(`P${result.position}: ${result.status} · ${result.channels[0]?.elapsed_ms?.toFixed(1)||'—'} ms inspection. ${captureMode==='head'?'Four images saved as one lens; dashboard updated.':'Only this illumination was inspected; dashboard updated.'}`);
+    const summary=`P${result.position}: ${result.status} · ${result.channels[0]?.elapsed_ms?.toFixed(1)||'—'} ms inspection.`;
+    setNotice(completed===undefined?`${summary} ${captureMode==='head'?'Four images saved as one lens; dashboard updated.':'Only this illumination was inspected; dashboard updated.'}`:`Loop running · ${completed} completed. ${summary}`);
     window.dispatchEvent(new Event('lens-hardware-inspected'));
+  }
+  async function inspect(){
+    setPreview(null);setHeadPreview([]);
+    const result=captureMode==='head'?await hardwareApi.inspectHead(head,engine):await hardwareApi.inspect(camera!.id,engine);
+    displayInspection(result);
+  }
+  async function inspectHeadLoop(){
+    if(inspectionLoop.current||actionsDisabled||!headConnected)return;
+    const controller=new AbortController();
+    inspectionLoop.current=controller;
+    setLoopStatus('running');
+    setHeadPreview([]);
+    try{
+      await run('Inspecting head in loop',async()=>{
+        let completed=0;
+        // Stop prevents new requests. An accepted inspection still saves its result.
+        while(!controller.signal.aborted){
+          const result=await hardwareApi.inspectHead(head,engine);
+          displayInspection(result,++completed);
+        }
+        setNotice(`Loop stopped · ${completed} inspection(s) completed.`);
+      });
+    }finally{
+      inspectionLoop.current=null;
+      setLoopStatus('idle');
+    }
+  }
+  function stopHeadLoop(){
+    inspectionLoop.current?.abort();
+    setLoopStatus('stopping');
+    setNotice('Stopping after the current inspection finishes…');
   }
 
   return <section className="hardwarePanel" aria-label="Hardware commissioning">
     <div className="hardwareToolbar">
       <div><small>LOCAL STATION / OFFLINE</small><h3><Cable/>Hardware</h3></div>
-      <div className="hardwarePageTabs" aria-label="Hardware categories"><button type="button" aria-pressed={page==='cameras'} onClick={()=>setPage('cameras')}>Cameras</button><button type="button" aria-pressed={page==='peripherals'} onClick={()=>setPage('peripherals')}>Controllers</button></div>
+      <div className="hardwarePageTabs" aria-label="Hardware categories"><button type="button" aria-pressed={page==='cameras'} onClick={()=>setPage('cameras')}>Cameras</button><button type="button" aria-pressed={page==='peripherals'} disabled={loopStatus!=='idle'} onClick={()=>setPage('peripherals')}>Controllers</button></div>
       <button type="button" disabled={disabled||dirty} onClick={()=>void run('Refreshing',async()=>{await load()})} aria-label="Refresh hardware"><RefreshCw/></button>
       <button type="button" disabled={disabled||hasConnections||!dirty} className="hardwarePrimary" onClick={()=>void run('Saving',async()=>{const next=await hardwareApi.save(draft);setInventory(next);setDraft(next.config);setNotice('Hardware assignments saved on this PC.')})}><Save/>Save assignments</button>
     </div>
@@ -135,14 +175,21 @@ export function HardwarePanel({editable}:{editable:boolean}){
         </div>
         <div className="hardwarePreviewColumn">
           <div className="hardwareCaptureMode" aria-label="Capture mode"><button type="button" aria-pressed={captureMode==='head'} disabled={disabled} onClick={()=>{setCaptureMode('head');setEngine('station');setPreview(null);setHeadPreview([])}}>4-camera head</button><button type="button" aria-pressed={captureMode==='camera'} disabled={disabled} onClick={()=>{setCaptureMode('camera');setEngine('ml');setPreview(null);setHeadPreview([])}}>Single camera</button><span>Head {head} · {headCameras.filter(item=>inventory?.connected[item.id]?.connected).length}/4 connected</span></div>
-          <div className="hardwarePreview" aria-label="Camera image preview">{headPreview.length>0?<div className="hardwarePreviewGroup">{headPreview.map(frame=><figure key={frame.url} title={`${frame.label} · ${frame.width} × ${frame.height}`}><img src={frame.url} alt={`${frame.label} full camera image`} onError={()=>{setError('Head preview expired or is unavailable. Capture a fresh set.');setHeadPreview([])}}/><figcaption className="hardwarePreviewLabel">{frame.label}</figcaption>{frame.status&&<b className={`hardwareVerdict is-${frame.status.toLowerCase()}`}>{frame.status}</b>}</figure>)}</div>:preview?<><img src={preview.url} alt={`${preview.label} full camera image`} onError={()=>{setError('Camera preview expired or is unavailable. Capture again.');setPreview(null)}}/><span className="hardwarePreviewLabel">{preview.label} · {preview.width} × {preview.height}</span>{preview.status&&<b className={`hardwareVerdict is-${preview.status.toLowerCase()}`}>{preview.status}</b>}</>:<div className="hardwareEmpty"><Camera/><b>{captureMode==='head'?'Four illuminations · one lens':'Camera preview'}</b><span>{captureMode==='head'?'h · Telecentric / d · Dark Field / n · Diffuse / p · Phase':'Full image · no crop · no history until inspection'}</span></div>}{busy&&<div className="hardwareWorking"><Loader2/>{busy}…</div>}</div>
+          <div className="hardwarePreview" aria-label="Camera image preview">{headPreview.length>0?<div className="hardwarePreviewGroup">{headPreview.map(frame=><figure key={frame.url} title={`${frame.label} · ${frame.width} × ${frame.height}`}><img src={frame.url} alt={`${frame.label} full camera image`} onError={()=>{setError('Head preview expired or is unavailable. Capture a fresh set.');setHeadPreview([])}}/><figcaption className="hardwarePreviewLabel">{frame.label}</figcaption>{frame.status&&<b className={`hardwareVerdict is-${frame.status.toLowerCase()}`}>{frame.status}</b>}</figure>)}</div>:preview?<><img src={preview.url} alt={`${preview.label} full camera image`} onError={()=>{setError('Camera preview expired or is unavailable. Capture again.');setPreview(null)}}/><span className="hardwarePreviewLabel">{preview.label} · {preview.width} × {preview.height}</span>{preview.status&&<b className={`hardwareVerdict is-${preview.status.toLowerCase()}`}>{preview.status}</b>}</>:<div className="hardwareEmpty"><Camera/><b>{captureMode==='head'?'Four illuminations · one lens':'Camera preview'}</b><span>{captureMode==='head'?'h · Telecentric / d · Dark Field / n · Diffuse / p · Phase':'Full image · no crop · no history until inspection'}</span></div>}{busy&&(loopStatus==='idle'||!headPreview.length)&&<div className="hardwareWorking"><Loader2/>{busy}…</div>}</div>
           <div className="hardwareCaptureActions">
             <button type="button" disabled={actionsDisabled||!captureReady} onClick={()=>void run('Capturing',snap)}><Camera/>{captureMode==='head'?'Snap head':'Snap'}</button>
             <select aria-label="Camera test engine" value={engine} disabled={disabled} onChange={event=>setEngine(event.target.value as 'ml'|'station')}><option value="ml">Selected ML model</option><option value="station">Station engine · HALCON / ML / Both</option></select>
             <button type="button" className="hardwarePrimary" disabled={actionsDisabled||!captureReady} onClick={()=>void run('Inspecting',inspect)}><ScanLine/>{captureMode==='head'?'Inspect head':'Snap & inspect'}</button>
+            {captureMode==='head'&&<button
+              type="button"
+              disabled={loopStatus==='stopping'||(loopStatus==='idle'&&(actionsDisabled||!captureReady))}
+              onClick={loopStatus==='idle'?()=>void inspectHeadLoop():stopHeadLoop}
+            >
+              {loopStatus==='idle'?<><RefreshCw/>Inspect in loop</>:<><Square/>{loopStatus==='stopping'?'Stopping…':'Stop loop'}</>}
+            </button>}
             {preview&&<a href={preview.url} download={`camera-${camera?.serial||'preview'}.png`} title="Save camera image"><Download/><span>Image</span></a>}
           </div>
-          <p className="hardwareScope">{captureMode==='head'?<>Four sequential snapshots → one lens / one WT position. <b>Not hardware-synchronized.</b> Station engine uses your saved inspection model.</>:<>Single-illumination tests use real images only. HALCON / Both need four inputs. Use a model trained for <b>{camera?.channel.toUpperCase()||'this illumination'}</b>.</>}</p>
+          <p className="hardwareScope">{captureMode==='head'?<>The Diffuse camera triggers the other three illuminations for one lens and one WT position. Station engine uses your saved inspection model.</>:<>Single-illumination tests use real images only. HALCON / Both need four inputs. Use a model trained for <b>{camera?.channel.toUpperCase()||'this illumination'}</b>.</>}</p>
         </div>
       </div>
     </>:<div className="hardwarePeripheralBody">

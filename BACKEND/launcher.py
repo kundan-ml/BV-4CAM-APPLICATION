@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import importlib
 import json
 import logging
 import os
@@ -346,6 +347,15 @@ def serve_backend(config: Settings) -> int:
         timeout_graceful_shutdown=20,
     ))
     if os.environ.get("LENS_MANAGED_CHILD") == "1":
+        if os.name == "nt":
+            # pypylon imports NumPy lazily on the camera lane. Load it before
+            # the shutdown reader blocks on stdin: OpenBLAS initialization
+            # can deadlock on Windows while another thread is reading that pipe.
+            try:
+                importlib.import_module("numpy")
+            except (ImportError, OSError) as error:
+                LOG.warning("Camera NumPy dependency could not initialize: %s", error)
+
         def parent_closed() -> None:
             if sys.stdin is not None:
                 sys.stdin.read()

@@ -8,13 +8,57 @@ import os
 import sys
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from ctypes import wintypes
 from multiprocessing.spawn import get_executable
 from pathlib import Path
 
 import __main__
 
 _SPAWN_LOCK = threading.Lock()
+_STD_INPUT_HANDLE = -10
+
+
+@contextmanager
+def _windows_worker_environment() -> Iterator[None]:
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_directory = kernel.GetDllDirectoryW
+    get_directory.argtypes = [wintypes.DWORD, wintypes.LPWSTR]
+    get_directory.restype = wintypes.DWORD
+    set_directory = kernel.SetDllDirectoryW
+    set_directory.argtypes = [wintypes.LPCWSTR]
+    set_directory.restype = wintypes.BOOL
+    get_handle = kernel.GetStdHandle
+    get_handle.argtypes = [wintypes.DWORD]
+    get_handle.restype = wintypes.HANDLE
+    set_handle = kernel.SetStdHandle
+    set_handle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+    set_handle.restype = wintypes.BOOL
+
+    directory = ctypes.create_unicode_buffer(32768)
+    if get_directory(len(directory), directory) >= len(directory):
+        raise OSError("Unable to capture the current DLL search directory")
+    stdin = get_handle(_STD_INPUT_HANDLE)
+    if stdin == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    # Keep the service bundle DLLs out of the separate worker's search path.
+    if not set_directory(None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # The backend already has a blocking read on its shutdown pipe.
+        # If the child inherits it as stdin, Python startup can block while
+        # probing the same pipe. Leave the backend's open file descriptor alone.
+        if not set_handle(_STD_INPUT_HANDLE, None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            if not set_handle(_STD_INPUT_HANDLE, stdin):
+                raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        if not set_directory(directory.value or None):
+            raise ctypes.WinError(ctypes.get_last_error())
 
 
 def worker_executable() -> Path | None:
@@ -49,7 +93,8 @@ def native_worker_launch() -> Iterator[Path | None]:
         return
     # set_executable is process-global: keep its override scoped to start().
     # Leave all source-mode multiprocessing behavior unchanged.
-    with _SPAWN_LOCK:
+    environment = _windows_worker_environment() if os.name == "nt" else nullcontext()
+    with _SPAWN_LOCK, environment:
         previous = get_executable()
         # The target is an importable module, never a function in __main__.
         # Linux spawn otherwise asks the separate worker to execute the
@@ -59,23 +104,6 @@ def native_worker_launch() -> Iterator[Path | None]:
             for key in ("__file__", "__spec__")
             if hasattr(__main__, key)
         }
-        set_directory = None
-        directory_buffer = None
-        if os.name == "nt":
-            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-            get_directory = kernel.GetDllDirectoryW
-            get_directory.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p]
-            get_directory.restype = ctypes.c_uint32
-            set_directory = kernel.SetDllDirectoryW
-            set_directory.argtypes = [ctypes.c_wchar_p]
-            set_directory.restype = ctypes.c_int
-            directory_buffer = ctypes.create_unicode_buffer(32768)
-            length = get_directory(len(directory_buffer), directory_buffer)
-            if length >= len(directory_buffer):
-                raise OSError("Unable to capture the current DLL search directory")
-            # Do not inherit the large service bundle's DLL search directory.
-            if not set_directory(None):
-                raise ctypes.WinError(ctypes.get_last_error())
         try:
             multiprocessing.set_executable(str(executable))
             __main__.__dict__.pop("__file__", None)
@@ -86,6 +114,3 @@ def native_worker_launch() -> Iterator[Path | None]:
                 __main__.__dict__.pop(key, None)
             __main__.__dict__.update(main_metadata)
             multiprocessing.set_executable(previous)
-            if set_directory is not None:
-                if not set_directory(directory_buffer.value or None):
-                    raise ctypes.WinError(ctypes.get_last_error())

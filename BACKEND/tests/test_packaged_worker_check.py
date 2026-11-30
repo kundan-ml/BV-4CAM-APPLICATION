@@ -5,12 +5,14 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
+import stat
 import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SPECIFICATION = importlib.util.spec_from_file_location(
@@ -43,12 +45,20 @@ class PackagedWorkerCheckTests(unittest.TestCase):
         result = subprocess.CompletedProcess(
             [], 0, stdout=json.dumps(_SUCCESS), stderr=""
         )
-        with patch.object(BUILDER.subprocess, "run", return_value=result) as run:
+        def verify_stdin(*args, stdin, **kwargs):
+            if os.name == "nt":
+                self.assertTrue(stat.S_ISFIFO(os.fstat(stdin).st_mode))
+            else:
+                self.assertIsNone(stdin)
+            return result
+
+        with patch.object(BUILDER.subprocess, "run", side_effect=verify_stdin) as run:
             self.invoke()
         run.assert_called_once_with(
             [str(self.executable), "--check-worker-bootstrap"],
             cwd=BUILDER.ROOT,
             env=self.environment,
+            stdin=ANY,
             check=True,
             capture_output=True,
             text=True,

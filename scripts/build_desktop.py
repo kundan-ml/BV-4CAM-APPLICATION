@@ -13,9 +13,9 @@ import subprocess
 import sys
 import tempfile
 import venv
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "BACKEND"
@@ -49,10 +49,18 @@ def check_packaged_worker(executable: Path, env: dict[str, str]) -> None:
     """
     print("Checking packaged HALCON worker bootstrap (no inference)...", flush=True)
     try:
-        result = subprocess.run(
-            [str(executable), "--check-worker-bootstrap"],
-            cwd=ROOT, env=env, check=True, capture_output=True, text=True, timeout=90,
-        )
+        with ExitStack() as handles:
+            stdin = None
+            if os.name == "nt":
+                # Reproduce the desktop backend's open shutdown pipe. The
+                # frozen probe reads it while launching the dedicated worker.
+                stdin, writer = os.pipe()
+                handles.callback(os.close, stdin)
+                handles.callback(os.close, writer)
+            result = subprocess.run(
+                [str(executable), "--check-worker-bootstrap"],
+                cwd=ROOT, env=env, stdin=stdin, check=True, capture_output=True, text=True, timeout=90,
+            )
     except subprocess.CalledProcessError as error:
         details = ((error.stderr or "") + "\n" + (error.stdout or ""))[-4096:]
         raise ValueError(f"Packaged worker bootstrap failed: {details}") from error
@@ -189,7 +197,11 @@ def build(args: argparse.Namespace) -> None:
         run([str(node), str(npm), "ci"], FRONTEND, env)
         run([str(node), str(npm), "ci"], DESKTOP, env)
     CACHE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=f"service-{platform_name}-", dir=CACHE) as temporary:
+    # Packaged output is verified in the Tauri staging tree. A Windows deletion
+    # still pending in this disposable tree must not invalidate that output.
+    with tempfile.TemporaryDirectory(
+        prefix=f"service-{platform_name}-", dir=CACHE, ignore_cleanup_errors=os.name == "nt",
+    ) as temporary:
         output = Path(temporary) / "application"
         command = [str(interpreter), str(BACKEND / "build_portable.py"), "--target", operating_system,
                    "--frontend", str(FRONTEND), "--node", str(node), "--output", str(output)]

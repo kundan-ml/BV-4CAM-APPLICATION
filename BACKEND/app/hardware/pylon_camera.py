@@ -1,8 +1,10 @@
 """Local Basler pylon adapter. All access belongs to the camera worker lane."""
 
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from io import BytesIO
-from math import isfinite
+from math import ceil, isfinite
+from time import monotonic
 
 from PIL import Image
 
@@ -14,13 +16,12 @@ MAX_PIXELS = 32_000_000
 
 
 class PylonCameraDriver:
-    """Persistent handles, serial identity, explicit free-run test snapshots only."""
+    """Persistent handles and scoped acquisition settings for station snapshots."""
 
     def __init__(self):
         self._pylon = None
         self._genicam = None
         self._cameras = {}
-        self._trigger_values = {}
         self._failed_sessions: set[str] = set()
 
     def _sdk(self):
@@ -120,14 +121,12 @@ class PylonCameraDriver:
             raise CameraError(f"Camera {serial} was not discovered on this PC")
         camera = sdk.InstantCamera(factory.CreateDevice(info))
         try:
+            # Drop pylon's default configurator, which disables existing triggers on Open.
+            camera.RegisterConfiguration(
+                None, sdk.RegistrationMode_ReplaceAll, sdk.Cleanup_None
+            )
             camera.Open()
             camera.MaxNumBuffer.SetValue(2)
-            # Explicit test acquisition, not PLC/hardware-triggered production.
-            # Do not silently inherit a stale acquisition queue from pylon Viewer.
-            trigger = self._node(camera, ("TriggerMode",))
-            if trigger is not None and self._genicam.IsWritable(trigger):
-                self._trigger_values[serial] = (trigger, trigger.GetValue())
-                trigger.SetValue("Off")
             # Keep the camera's persisted ROI/pixel format. Never silently rewrite
             # quality-relevant sensor/illumination settings when merely connecting.
             self._cameras[serial] = camera
@@ -193,65 +192,184 @@ class PylonCameraDriver:
             raise CameraError(f"Camera rejected parameter update: {error}") from error
         return self.status(serial)
 
+    def _feature(self, serial, name):
+        node = self._node(self._camera(serial), (name,))
+        if node is None:
+            raise CameraError(f"Camera {serial} lacks readable {name}")
+        return node
+
+    def _restore_feature(self, serial, name, node, previous):
+        try:
+            node.SetValue(previous)
+        except Exception as error:
+            self._failed_sessions.add(serial)
+            raise CameraError(f"Camera {serial} could not restore {name}") from error
+
+    def _temporary_feature(self, session, serial, name, value):
+        node = self._feature(serial, name)
+        previous = node.GetValue()
+        if previous != value:
+            if not self._genicam.IsWritable(node):
+                raise CameraError(f"Camera {serial} {name} is read-only")
+            session.callback(self._restore_feature, serial, name, node, previous)
+            node.SetValue(value)
+
+    def _configure_capture(self, session, serial, *, mode="Continuous", follower=False):
+        self._temporary_feature(session, serial, "AcquisitionMode", mode)
+        selector = self._feature(serial, "TriggerSelector")
+        # Disable any saved burst/exposure triggers during this snapshot only.
+        for entry in selector.GetEntries():
+            if self._genicam.IsAvailable(entry) and entry.GetSymbolic() != "FrameStart":
+                self._temporary_feature(
+                    session, serial, "TriggerSelector", entry.GetSymbolic()
+                )
+                self._temporary_feature(session, serial, "TriggerMode", "Off")
+        self._temporary_feature(session, serial, "TriggerSelector", "FrameStart")
+        self._temporary_feature(session, serial, "TriggerMode", "Off")
+        if follower:
+            self._temporary_feature(session, serial, "TriggerSource", "Line1")
+            self._temporary_feature(session, serial, "TriggerActivation", "RisingEdge")
+            self._temporary_feature(session, serial, "TriggerMode", "On")
+
+    def _stop_grab(self, serial, camera):
+        try:
+            if camera.IsGrabbing():
+                camera.StopGrabbing()
+        except Exception as error:
+            self._failed_sessions.add(serial)
+            raise CameraError(f"Camera {serial} could not stop acquisition") from error
+
+    def _encode(self, camera, result, captured_at) -> CapturedImage:
+        width, height = int(result.GetWidth()), int(result.GetHeight())
+        if width < 1 or height < 1 or width * height > MAX_PIXELS:
+            raise CameraError("Camera frame exceeds the 32 megapixel station limit")
+        pixel_format = str(camera.PixelFormat.GetValue())
+        if pixel_format in {"Mono8", "Mono16"}:
+            array = result.Array.copy()
+        else:
+            converter = self._sdk().ImageFormatConverter()
+            mono = pixel_format.startswith("Mono")
+            converter.OutputPixelFormat = (
+                self._sdk().PixelType_Mono16
+                if mono
+                else self._sdk().PixelType_RGB8packed
+            )
+            converter.OutputBitAlignment = (
+                self._sdk().OutputBitAlignment_LsbAligned
+                if mono
+                else self._sdk().OutputBitAlignment_MsbAligned
+            )
+            array = converter.Convert(result).GetArray().copy()
+        output = BytesIO()
+        Image.fromarray(array).save(output, format="PNG", compress_level=1)
+        png = output.getvalue()
+        if len(png) > MAX_FRAME_BYTES:
+            raise CameraError("Encoded camera frame exceeds 64 MiB")
+        return CapturedImage(png, width, height, pixel_format, captured_at)
+
+    def _check_result(self, result):
+        if not result.GrabSucceeded():
+            raise CameraError(f"Capture failed: {result.GetErrorDescription()}")
+        return datetime.now(timezone.utc).isoformat()
+
     def capture(self, serial: str, timeout_ms: int = 3000) -> CapturedImage:
         camera = self._camera(serial)
         if not 100 <= timeout_ms <= 10000:
             raise CameraError("Capture timeout must be 100–10000 ms")
-        result = None
-        try:
+        with ExitStack() as session:
+            self._configure_capture(session, serial)
+            session.callback(self._stop_grab, serial, camera)
             result = camera.GrabOne(
                 timeout_ms, self._sdk().TimeoutHandling_ThrowException
             )
-            if not result.GrabSucceeded():
-                raise CameraError(f"Capture failed: {result.GetErrorDescription()}")
-            width, height = int(result.GetWidth()), int(result.GetHeight())
-            if width < 1 or height < 1 or width * height > MAX_PIXELS:
-                raise CameraError("Camera frame exceeds the 32 megapixel station limit")
-            pixel_format = str(camera.PixelFormat.GetValue())
-            if pixel_format in {"Mono8", "Mono16"}:
-                array = result.Array.copy()
-            else:
-                converter = self._sdk().ImageFormatConverter()
-                mono = pixel_format.startswith("Mono")
-                converter.OutputPixelFormat = (
-                    self._sdk().PixelType_Mono16
-                    if mono
-                    else self._sdk().PixelType_RGB8packed
+            session.callback(result.Release)
+            return self._encode(camera, result, self._check_result(result))
+
+    def capture_head(
+        self, master: str, followers: tuple[str, ...], timeout_ms: int, max_bytes: int
+    ) -> dict[str, CapturedImage]:
+        if not 100 <= timeout_ms <= 10000:
+            raise CameraError("Capture timeout must be 100–10000 ms")
+        cameras = {serial: self._camera(serial) for serial in (*followers, master)}
+        sdk = self._sdk()
+        handling = sdk.TimeoutHandling_ThrowException
+
+        with ExitStack() as session:
+            self._temporary_feature(session, master, "LineSelector", "Line2")
+            if any(
+                self._feature(master, name).GetValue() != expected
+                for name, expected in (
+                    ("LineMode", "Output"),
+                    ("LineSource", "ExposureActive"),
+                    ("LineInverter", False),
                 )
-                converter.OutputBitAlignment = (
-                    self._sdk().OutputBitAlignment_LsbAligned
-                    if mono
-                    else self._sdk().OutputBitAlignment_MsbAligned
+            ):
+                raise CameraError(
+                    f"Diffuse camera {master} must have Line 2 set to non-inverted "
+                    "Exposure Active output for this head test"
                 )
-                array = converter.Convert(result).GetArray().copy()
-            output = BytesIO()
-            Image.fromarray(array).save(output, format="PNG", compress_level=1)
-            png = output.getvalue()
-            if len(png) > MAX_FRAME_BYTES:
-                raise CameraError("Encoded camera frame exceeds 64 MiB")
-            return CapturedImage(
-                png, width, height, pixel_format, datetime.now(timezone.utc).isoformat()
-            )
-        finally:
-            try:
-                if result is not None:
-                    result.Release()
-            finally:
-                if camera.IsGrabbing():
-                    camera.StopGrabbing()
+            self._configure_capture(session, master, mode="SingleFrame")
+            for serial in followers:
+                self._configure_capture(session, serial, follower=True)
+                self._temporary_feature(
+                    session, serial, "AcquisitionStatusSelector", "FrameTriggerWait"
+                )
+
+            deadline = monotonic() + timeout_ms / 1000
+
+            def remaining_ms():
+                remaining = ceil((deadline - monotonic()) * 1000)
+                if remaining <= 0:
+                    raise CameraError("Head capture timed out")
+                return remaining
+
+            # AcquisitionStart exposes Diffuse immediately with Trigger Mode Off.
+            # Arm and check all Line 1 followers before starting that camera.
+            for serial, camera in cameras.items():
+                session.callback(self._stop_grab, serial, camera)
+                try:
+                    remaining_ms()
+                    camera.StartGrabbingMax(
+                        1, sdk.GrabStrategy_OneByOne, sdk.GrabLoop_ProvidedByUser
+                    )
+                    if serial != master and not camera.WaitForFrameTriggerReady(
+                        remaining_ms(), handling
+                    ):
+                        raise CameraError("Frame Start trigger is not ready")
+                except Exception as error:
+                    raise CameraError(
+                        f"Camera {serial} failed to start acquisition: {error}"
+                    ) from error
+
+            results = {}
+            for serial, camera in cameras.items():
+                try:
+                    result = camera.RetrieveResult(remaining_ms(), handling)
+                    session.callback(result.Release)
+                    results[serial] = (result, self._check_result(result))
+                except Exception as error:
+                    raise CameraError(
+                        f"Camera {serial} did not deliver a triggered frame: {error}"
+                    ) from error
+
+            images = {}
+            size = 0
+            for serial, (result, captured_at) in results.items():
+                image = self._encode(cameras[serial], result, captured_at)
+                size += len(image.png)
+                if size > max_bytes:
+                    raise CameraError(
+                        "Camera preview set exceeds the station memory limit"
+                    )
+                images[serial] = image
+            return images
 
     def disconnect(self, serial: str) -> None:
         camera = self._cameras.get(serial)
         if camera is not None:
-            previous = self._trigger_values.get(serial)
-            try:
-                if previous is not None and camera.IsOpen():
-                    previous[0].SetValue(previous[1])
-            finally:
-                camera.Close()
-                self._cameras.pop(serial, None)
-                self._trigger_values.pop(serial, None)
-                self._failed_sessions.discard(serial)
+            camera.Close()
+            self._cameras.pop(serial, None)
+            self._failed_sessions.discard(serial)
 
     def close(self):
         failures = []

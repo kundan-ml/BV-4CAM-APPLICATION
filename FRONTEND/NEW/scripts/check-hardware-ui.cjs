@@ -12,6 +12,7 @@ const profile=fs.mkdtempSync(path.join(os.tmpdir(),'hardware-ui-qa-'));
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const errors=[],mutations=[];
 let chrome,browser,tab,image,sequence=0,role='Service';
+let headInspections=0,headInFlight=0,heldInspection=null,failHeadInspection=false;
 const camera={id:'camera-1',name:'Camera 1',serial:'25510735',channel:'n',head:1,enabled:true};
 const headCameras=[camera,{...camera,id:'camera-2',name:'Camera 2',serial:'25502117',channel:'h'},{...camera,id:'camera-3',name:'Camera 3',serial:'25634402',channel:'p'},{...camera,id:'camera-4',name:'Camera 4',serial:'25502118',channel:'d'}];
 const cameraState=item=>({serial:item.serial,connected:true,width:640,height:480,exposure_us:{value:100,min:1,max:10000,writable:true},gain:{value:0,min:0,max:48,writable:true}});
@@ -28,17 +29,31 @@ function connect(url){
 async function evaluate(expression){const value=await tab.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(value.exceptionDetails)throw Error(value.exceptionDetails.exception?.description||value.exceptionDetails.text);return value.result.value}
 async function waitFor(expression,label){for(let i=0;i<250;i++){if(await evaluate(`Boolean(${expression})`))return;await delay(100)}throw Error(`Timed out: ${label}`)}
 async function click(text,scope='.hardwarePanel'){await evaluate(`(()=>{const button=[...document.querySelectorAll(${JSON.stringify(scope+' button')})].find(item=>item.textContent.trim()===${JSON.stringify(text)});if(!button||button.disabled)throw Error('Missing/disabled button: '+${JSON.stringify(text)});button.click()})()`)}
+function pauseHeadInspection(position){
+  const started=Promise.withResolvers(),response=Promise.withResolvers();
+  heldInspection={position,arrived:started.resolve,ready:response.promise};
+  return {started:Promise.race([started.promise,delay(5000).then(()=>{throw Error(`Inspection ${position} did not start`)})]),release:response.resolve};
+}
 async function fixture(event){
   const route=new URL(event.request.url).pathname,method=event.request.method;
   let body={};
   let binary=false;
+  let responseCode=200;
   if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware'),'Only hardware fixture mutations are expected')}
   if(route.endsWith('/hardware')){if(method==='PUT')inventory.config=JSON.parse(event.request.postData);body=inventory}
   else if(route.endsWith('/hardware/profiles'))body={profiles:[{id:'fixture-head',name:'4-camera setup · Head 1',cameras:headCameras,network_reference:[]}]};
   else if(route.endsWith('/heads/1/connect')){inventory.connected=Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]));body=inventory}
   else if(route.endsWith('/heads/1/disconnect')){inventory.connected={};body=inventory}
   else if(route.endsWith('/heads/1/capture'))body={head:1,capture_id:'fixture-group',acquisition_mode:'sequential-test-snapshot',capture_span_ms:45,frames:headCameras.map(capturedFrame)};
-  else if(route.endsWith('/heads/1/inspect')){assert.equal(JSON.parse(event.request.postData).engine,'station');body={dataset_id:'fixture',sample_id:'fixture-head',position:2,wt_index:1,category:'Hardware test',status:'NOK',defects:[],created_at:new Date().toISOString(),channels:headCameras.map(inspectedFrame)}}
+  else if(route.endsWith('/heads/1/inspect')){
+    assert.equal(JSON.parse(event.request.postData).engine,'station');
+    assert.equal(++headInFlight,1,'Head inspection requests never overlap');
+    const position=++headInspections;
+    if(heldInspection?.position===position){heldInspection.arrived();await heldInspection.ready}
+    if(failHeadInspection){responseCode=503;body={detail:'Fixture acquisition failed'}}
+    else body={dataset_id:'fixture',sample_id:`fixture-head-${position}`,position,wt_index:1,category:'Hardware test',status:'NOK',defects:[],created_at:new Date().toISOString(),channels:headCameras.map(inspectedFrame)};
+    headInFlight--;
+  }
   else if(route.endsWith('/hardware/discover'))body={devices:[{serial:camera.serial,model:'Fixture camera',name:camera.name,transport:'GigE',ip:'',mac:''}]};
   else if(route.endsWith('/camera-1/connect')){inventory.connected[camera.id]={serial:camera.serial,connected:true,width:640,height:480,exposure_us:{value:100,min:1,max:10000,writable:true},gain:{value:0,min:0,max:48,writable:true}};body=inventory.connected[camera.id]}
   else if(route.endsWith('/camera-1/disconnect')){inventory.connected={};body={connected:false}}
@@ -57,13 +72,13 @@ async function fixture(event){
   else if(route.endsWith('/config/status-symbol-legend'))body={statuses:[],defects:[]};
   else if(route.endsWith('/storage/state'))body={active:false,saved_lenses:0,saved_images:0,event_count:0,position_counts:{},error_counts:{}};
   else if(route.endsWith('/auth/current'))body={username:'fixture',role,logged_in:true};
-  await tab.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:binary?'image/png':'application/json'}],body:binary?image:Buffer.from(JSON.stringify(body)).toString('base64')});
+  await tab.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode,responseHeaders:[{name:'Content-Type',value:binary?'image/png':'application/json'}],body:binary?image:Buffer.from(JSON.stringify(body)).toString('base64')});
 }
 async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.parse(localStorage.getItem('lens-ui-prefs-v13')||'{}');prefs.theme=${JSON.stringify(theme)};prefs.manualSkeleton=${classic};for(const key of ['customBg','customPanel','customHeader','customButton','customBorder','customText','customAccent'])prefs[key]='';prefs.componentStyles={};prefs.layerGradients={};prefs.themeProfiles={};window.dispatchEvent(new StorageEvent('storage',{key:'lens-ui-prefs-v13',newValue:JSON.stringify(prefs)}));})()`);await delay(200)}
 (async()=>{
   fs.mkdirSync(output,{recursive:true});
   image=(await sharp({create:{width:640,height:480,channels:3,background:'#808080'}}).png().toBuffer()).toString('base64');
-  chrome=spawn(process.env.CHROME_BINARY||'/usr/bin/google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:'ignore'});
+  chrome=spawn(process.env.CHROME_BINARY||'/usr/bin/google-chrome',['--headless=new',...(process.platform==='win32'?[]:['--no-sandbox']),'--disable-gpu','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:'ignore'});
   let port;for(let i=0;i<100;i++){try{port=Number(fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split('\n')[0]);break}catch{await delay(100)}}
   assert(port,'Owned Chrome fixture started');const version=await fetch(`http://127.0.0.1:${port}/json/version`).then(r=>r.json());browser=connect(version.webSocketDebuggerUrl);await browser.ready;
   const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});const targets=await fetch(`http://127.0.0.1:${port}/json`).then(r=>r.json());tab=connect(targets.find(item=>item.id===targetId).webSocketDebuggerUrl);await tab.ready;
@@ -111,8 +126,32 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
       if(width===1366){const shot=await tab.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(output,`hardware-head-${classic?'classic':'modern'}-${theme}.png`),Buffer.from(shot.data,'base64'));console.log('Head preview',theme,classic?'Classic':'Modern',metrics)}
     }
   }
+  const third=pauseHeadInspection(headInspections+3);
+  await click('Inspect in loop');
+  await third.started;
+  await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('2 completed')`,'loop progress');
+  assert.equal(await evaluate(`document.querySelectorAll('.hardwarePreviewGroup img').length`),4,'Last completed set stays visible during the next inspection');
+  await click('Stop loop');
+  await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('Stopping after')`,'stop waits for current inspection');
+  third.release();
+  await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('3 inspection(s) completed')`,'loop drained');
+  assert.equal(headInspections,4,'No inspection starts after Stop');
+  failHeadInspection=true;
+  await click('Inspect in loop');
+  await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('Fixture acquisition failed')`,'loop shows the first acquisition error');
+  assert.equal(headInspections,5,'A failed inspection ends the loop');
+  failHeadInspection=false;
+  const leaving=pauseHeadInspection(headInspections+1);
+  await click('Inspect in loop');
+  await leaving.started;
+  await click('General & storage','.settingsManualTabs');
+  await waitFor(`!document.querySelector('.hardwarePanel')`,'hardware panel closed');
+  leaving.release();
+  await click('Hardware','.settingsManualTabs');
+  await waitFor(`document.querySelector('.hardwareCaptureMode')?.textContent.includes('4/4 connected')`,'hardware panel reopened');
+  assert.equal(headInspections,6,'Leaving Hardware prevents another inspection');
   await click('Disconnect head');await waitFor(`document.querySelector('.hardwareCaptureMode').textContent.includes('0/4 connected')`,'head disconnected');
   await click('Controllers');await click('Add device');await click('Save assignments');await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('saved')`,'controller inventory persistence');assert.equal(inventory.config.peripherals.length,1);assert(!inventory.config.peripherals[0].enabled);
   assert.deepEqual(errors,[],'No browser runtime or fixture interception errors');
-  console.log('Hardware UI passed: single-camera and four-camera commissioning, explicit draft profile, grouped Snap/inspection, four appearance variants, 3 desktop sizes, disconnect, controller inventory; every HTTP API request intercepted.');
+  console.log('Hardware UI passed: single-camera and four-camera commissioning, grouped inspection, loop start/stop and acquisition error, four appearance variants, 3 desktop sizes, controller inventory; every HTTP API request intercepted.');
 })().catch(async error=>{console.error(error.stack||error);console.error('Browser errors:',errors.map(item=>item.slice(0,500)));if(tab){try{console.error(await evaluate(`({url:location.href,text:document.body.innerText.slice(0,1200)})`))}catch{}}process.exitCode=1}).finally(async()=>{if(tab)tab.close();if(browser){try{await browser.send('Browser.close')}catch{}browser.close()}if(chrome&&chrome.exitCode===null){const ended=new Promise(resolve=>chrome.once('exit',resolve));chrome.kill('SIGTERM');await ended}try{fs.rmSync(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100})}catch{console.warn('Owned temporary Chrome profile retained while renderer exits:',profile)}});

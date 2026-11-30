@@ -69,6 +69,8 @@ jobs:
           node scripts/check-request-origin.cjs
           node scripts/check-backend-transport.cjs
           node scripts/check-portable-config.cjs
+          node --check scripts/check-hardware-ui.cjs
+          npm run typecheck -- --incremental false
       - name: Install desktop tooling
         working-directory: DESKTOP
         run: npm ci

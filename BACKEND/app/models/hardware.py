@@ -88,10 +88,12 @@ class ImageFrame(BaseModel):
 
 
 class HeadCapture(BaseModel):
-    """A complete commissioning set, not a hardware-synchronized exposure."""
+    """A complete commissioning set."""
 
     head: int
     capture_id: str
-    acquisition_mode: Literal["sequential-test-snapshot"] = "sequential-test-snapshot"
+    acquisition_mode: Literal[
+        "sequential-test-snapshot", "diffuse-triggered-test-snapshot"
+    ] = "sequential-test-snapshot"
     capture_span_ms: float
     frames: list[ImageFrame]
