@@ -53,3 +53,5 @@
 !NATIVE/windows-x64/lens_halcon_dsm_bridge.dll
 !NATIVE/linux-x64/liblens_halcon_dsm_bridge.so
 !FRONTEND/NEW/config/ui-preferences.json
+
+.zip
