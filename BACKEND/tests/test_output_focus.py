@@ -22,7 +22,9 @@ class StorageAndFocusTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.base = Path(temporary.name)
+        # Windows TEMP may use RUNNER~1, while output validation resolves it to
+        # runneradmin. Compare canonical paths, not different names for one folder.
+        self.base = Path(temporary.name).resolve()
         self.station = self.base / "station"
         self.output = self.base / "selected storage"
         self.enterContext(patch.object(settings, "storage_root", str(self.station)))
@@ -78,3 +80,13 @@ class StorageAndFocusTests(unittest.TestCase):
     def test_relative_storage_location_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "absolute storage location"):
             validate_output_directory("relative/path")
+
+    def test_output_directory_alias_resolves_to_the_same_storage(self):
+        alias = self.base / "storage alias"
+        try:
+            alias.symlink_to(self.output, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"Directory symlinks are unavailable: {error}")
+        self.assertEqual(
+            validate_output_directory(str(alias)), str(self.output.resolve())
+        )
