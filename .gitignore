@@ -54,4 +54,5 @@
 !NATIVE/linux-x64/liblens_halcon_dsm_bridge.so
 !FRONTEND/NEW/config/ui-preferences.json
 
-.zip
+# Local application archives are not source or build inputs.
+*.zip
