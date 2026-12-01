@@ -24,6 +24,7 @@ from app.recording.journal import _flush_pending
 from app.recording.queue import RecordingQueue
 from app.services import statistics_service
 from app.services import system_state as state
+from app.services.output_storage import output_folder
 from app.services.storage_schedule import current_slot
 from app.services.tray_layout import get_tray_layout
 
@@ -267,7 +268,9 @@ def _warn(message: str):
 
 def validate_start():
     f = state.IMAGE_FILTERS
-    if not f.storage_path.strip() or f.storage_path.strip().lower().startswith("c:"):
+    if not state.SYSTEM_SETTINGS.output_directory and (
+        not f.storage_path.strip() or f.storage_path.strip().lower().startswith("c:")
+    ):
         raise ValueError("Choose a server storage path outside the C: drive")
     if not any(1 <= p <= get_tray_layout()["images_per_tray"] for p in f.positions):
         raise ValueError("Select at least one current tray position")
@@ -282,7 +285,11 @@ def validate_start():
 
 
 def _target_root(*, create: bool = True) -> Path:
-    raw = Path(state.IMAGE_FILTERS.storage_path).expanduser()
+    raw = (
+        output_folder("Image Storage")
+        if state.SYSTEM_SETTINGS.output_directory
+        else Path(state.IMAGE_FILTERS.storage_path).expanduser()
+    )
     if not raw.is_absolute():
         prefix = Path(settings.storage_root)
         # The default ./storage/optimization already contains STORAGE_ROOT.

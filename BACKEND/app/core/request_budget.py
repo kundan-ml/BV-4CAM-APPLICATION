@@ -53,12 +53,14 @@ class RequestBudgetMiddleware:
         space_checked_at = -16 * 1024 * 1024
         owns_import = False
         path = scope.get("path", "")
-        large_import = path.endswith(
-            ("/inspect/frame", "/datasets/upload-folder", "/datasets/upload-zip")
+        lens_upload = path.endswith(("/inspect/frame", "/setup/focus/import-snapshot"))
+        dataset_upload = path.endswith(
+            ("/datasets/upload-folder", "/datasets/upload-zip")
         )
-        if path.endswith("/inspect/frame"):
+        large_import = lens_upload or dataset_upload
+        if lens_upload:
             maximum = settings.max_frame_mb * 1024 * 1024 + 65536
-        elif path.endswith(("/datasets/upload-folder", "/datasets/upload-zip")):
+        elif dataset_upload:
             maximum = (
                 settings.max_upload_mb * 1024 * 1024 + settings.max_upload_files * 8192
             )

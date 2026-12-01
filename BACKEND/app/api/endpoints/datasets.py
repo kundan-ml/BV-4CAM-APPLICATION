@@ -144,7 +144,9 @@ def original_image(dataset_id: str, sample_id: str, channel: str):
         raise HTTPException(404, "Channel not found")
     rec = s.images[channel]
     suffix = Path(rec.absolute_path).suffix.lower()
-    media_type = "image/tiff" if suffix in {".tif", ".tiff"} else "image/bmp"
+    media_type = {".tif": "image/tiff", ".tiff": "image/tiff", ".png": "image/png"}.get(
+        suffix, "image/bmp"
+    )
     return FileResponse(rec.absolute_path, media_type=media_type, filename=rec.filename)
 
 

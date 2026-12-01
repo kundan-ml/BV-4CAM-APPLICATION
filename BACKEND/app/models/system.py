@@ -28,6 +28,7 @@ class SystemSettings(BaseModel):
     plc_port: int = Field(default=801, ge=1, le=65535)
     autologoff_minutes: int = Field(default=30, ge=1, le=120)
     spc_image_path: str = "./storage/spc"
+    output_directory: str = Field(default="", max_length=2048)
     csv_memory_interval_minutes: int = Field(default=10, ge=1, le=1440)
     csv_memory_enabled: bool = True
     csv_retention_minutes: int = Field(default=10080, ge=0)
@@ -61,6 +62,13 @@ class SystemSettings(BaseModel):
         if not value or "\x00" in value:
             raise ValueError("SPC image path must not be empty")
         return value
+
+    @field_validator("output_directory")
+    @classmethod
+    def validate_output_path_text(cls, value: str):
+        if "\x00" in value:
+            raise ValueError("Storage location contains an invalid character")
+        return value.strip()
 
 
 class VersionInfo(BaseModel):

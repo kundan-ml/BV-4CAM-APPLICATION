@@ -70,7 +70,7 @@
     {
       "path": "data/halcon/algorithms/DSM_BV.hdev",
       "source_path": "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdev",
-      "sha256": "7d7c4969ece360913d1184dcb0efc4e96c5ac35fdbcab843143e7629816a8d03"
+      "sha256": "e8bbcd95666279aeb1adaa9428f983dbc0357ec03f1c3aa1414e1203bedce5ab"
     },
     {
       "path": "data/halcon/algorithms/DSM_BV.hdpl",

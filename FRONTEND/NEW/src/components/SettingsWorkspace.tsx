@@ -1,12 +1,15 @@
 'use client';
 
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {BrainCircuit,Cable,Clock3,Database,HardDrive,Layers3,Loader2,Network,Save,ScanLine,Settings2,ShieldCheck,X} from 'lucide-react';
+import {useRouter} from 'next/navigation';
+import {BrainCircuit,Cable,Clock3,Database,FolderOpen,HardDrive,Layers3,Loader2,Network,Play,Save,ScanLine,Settings2,ShieldCheck,X} from 'lucide-react';
 import {api,type MachineSettings} from '@/lib/api';
+import {hardwareApi} from '@/lib/hardware';
 import type {SystemInfo} from '@/types';
 import {hasServiceAccess} from '@/lib/permissions';
 import {MLConfigurationEditor} from './MLConfigurationEditor';
 import {HardwarePanel} from './HardwarePanel';
+import {BackendFolderPicker} from './FilterPickerDialog';
 import type {MLModelType} from '@/lib/ml-model-settings';
 import '@/app/settings-manual.css';
 
@@ -20,7 +23,7 @@ type SettingsDraft={
   plc_port:string;
   triggerbox_ip:string;
   autologoff_minutes:string;
-  spc_image_path:string;
+  output_directory:string;
   csv_memory_interval_minutes:string;
   csv_memory_enabled:boolean;
   csv_retention_minutes:string;
@@ -37,7 +40,7 @@ function toDraft(settings:SystemSettingsPayload):SettingsDraft{
     plc_port:String(settings.plc_port),
     triggerbox_ip:settings.triggerbox_ip,
     autologoff_minutes:String(settings.autologoff_minutes),
-    spc_image_path:settings.spc_image_path,
+    output_directory:settings.output_directory||'',
     csv_memory_interval_minutes:String(settings.csv_memory_interval_minutes),
     csv_memory_enabled:settings.csv_memory_enabled,
     csv_retention_minutes:String(settings.csv_retention_minutes),
@@ -64,7 +67,6 @@ function validate(draft:SettingsDraft,original:SettingsDraft):string|null{
   if(!draft.triggerbox_ip.trim())return 'Enter the trigger box IP address.';
   if(draft.triggerbox_ip!==original.triggerbox_ip&&!validDottedAddress(draft.triggerbox_ip,4))return 'Trigger box IP must contain four numbers from 0 to 255.';
   if(!validWholeNumber(draft.autologoff_minutes,1,120))return 'Auto-logoff must be from 1 to 120 minutes.';
-  if(!draft.spc_image_path.trim())return 'Enter the SPC image path.';
   if(!validWholeNumber(draft.csv_memory_interval_minutes,1,1440))return 'CSV interval must be from 1 to 1440 minutes.';
   if(!validWholeNumber(draft.csv_retention_minutes,0))return 'CSV delete-after must be zero or more minutes.';
   if(!validWholeNumber(draft.camera_trigger_pulse_distance_ms,1))return 'Trigger spacing must be a positive whole number of milliseconds.';
@@ -73,6 +75,7 @@ function validate(draft:SettingsDraft,original:SettingsDraft):string|null{
 }
 
 export function SettingsWorkspace({onClose}:{onClose:()=>void}){
+  const router=useRouter();
   const[system,setSystem]=useState<SystemInfo|null>(null);
   const[settings,setSettings]=useState<SystemSettingsPayload|null>(null);
   const[draft,setDraft]=useState<SettingsDraft|null>(null);
@@ -83,6 +86,11 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   const[notice,setNotice]=useState('');
   const[tab,setTab]=useState<'general'|'timing'|'inspection'|'hardware'>('general');
   const[configOpen,setConfigOpen]=useState(false);
+  const[hardwareAutomaticBlock,setHardwareAutomaticBlock]=useState('');
+  const[folderPicker,setFolderPicker]=useState(false);
+  const[folders,setFolders]=useState<Awaited<ReturnType<typeof api.localFolders>>|null>(null);
+  const[folderBusy,setFolderBusy]=useState(false);
+  const[folderError,setFolderError]=useState('');
   const dialogRef=useRef<HTMLElement>(null);
   const closeRef=useRef<HTMLButtonElement>(null);
   const openerRef=useRef<HTMLElement|null>(null);
@@ -150,6 +158,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
       'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
     )||[]).filter(element=>element.getClientRects().length>0&&!element.closest('[inert]'));
     const onKey=(event:KeyboardEvent)=>{
+      if(event.target instanceof Element&&event.target.closest('.filterPickerDialog,.cameraWorkbench'))return;
       if(event.key==='Escape'){
         event.preventDefault();
         event.stopPropagation();
@@ -171,6 +180,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
       }
     };
     const onFocusIn=(event:FocusEvent)=>{
+      if(event.target instanceof Element&&event.target.closest('.filterPickerDialog,.cameraWorkbench'))return;
       if(event.target instanceof Node&&!dialogRef.current?.contains(event.target))closeRef.current?.focus({preventScroll:true});
     };
     document.addEventListener('keydown',onKey,true);
@@ -188,6 +198,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   // Machine settings follow the manual's Service/Admin permission. UI appearance
   // customization remains governed independently by UIProvider's Superuser gate.
   const authorized=!!system?.session.logged_in&&hasServiceAccess(role);
+  const canStartAutomatic=!!system?.session.logged_in&&role!=='NoUser'&&setup;
   const editable=authorized&&setup;
   const dirty=!!draft&&!!original&&JSON.stringify(draft)!==JSON.stringify(original);
 
@@ -195,6 +206,15 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
     setDraft(current=>current?{...current,[key]:value}:current);
     setError('');
     setNotice('');
+  }
+
+  async function browseOutput(path?:string){
+    setFolderPicker(true);
+    setFolderBusy(true);
+    setFolderError('');
+    try{setFolders(await api.localFolders(path))}
+    catch(cause){setFolderError((cause as Error).message)}
+    finally{setFolderBusy(false)}
   }
 
   async function enableEditing(){
@@ -215,6 +235,26 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
       setNotice('Setup mode enabled. Choose the inspection model, then press Apply.');
     }catch(cause){
       setError(cause instanceof Error?cause.message:'Unable to enable editing.');
+    }finally{setSaving(false)}
+  }
+
+  async function startAutomatic(){
+    if(!canStartAutomatic||saving||loading||configOpen)return;
+    const blocker=hardwareAutomaticBlock||(dirty?'Apply your settings before starting Automatic.':'');
+    if(blocker){
+      setError(blocker);
+      setNotice('');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try{
+      await hardwareApi.startAutomatic();
+      onClose();
+      router.push('/dashboard');
+    }catch(cause){
+      setError(cause instanceof Error?cause.message:'Unable to start Automatic.');
     }finally{setSaving(false)}
   }
 
@@ -253,7 +293,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         ...(changedKeys.includes('plc_port')?{plc_port:Number(draft.plc_port)}:{}),
         ...(changedKeys.includes('triggerbox_ip')?{triggerbox_ip:draft.triggerbox_ip.trim()}:{}),
         ...(changedKeys.includes('autologoff_minutes')?{autologoff_minutes:Number(draft.autologoff_minutes)}:{}),
-        ...(changedKeys.includes('spc_image_path')?{spc_image_path:draft.spc_image_path.trim()}:{}),
+        ...(changedKeys.includes('output_directory')?{output_directory:draft.output_directory.trim()}:{}),
         ...(changedKeys.includes('csv_memory_interval_minutes')?{csv_memory_interval_minutes:Number(draft.csv_memory_interval_minutes)}:{}),
         ...(changedKeys.includes('csv_memory_enabled')?{csv_memory_enabled:draft.csv_memory_enabled}:{}),
         ...(changedKeys.includes('csv_retention_minutes')?{csv_retention_minutes:Number(draft.csv_retention_minutes)}:{}),
@@ -290,6 +330,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         <span><small>ACCESS</small><b>{role||'Unavailable'}</b></span>
         <span className="settingsContextNote"><ShieldCheck aria-hidden="true"/>{editable?'Editing enabled':readOnlyMessage}</span>
         {authorized&&!setup&&<button type="button" className="settingsEnableEditing" onClick={()=>void enableEditing()} disabled={saving||loading}>{saving?<Loader2 className="settingsSpinner"/>:<Settings2/>}Switch to Setup</button>}
+        {canStartAutomatic&&<button type="button" className="settingsEnableEditing" onClick={()=>void startAutomatic()} disabled={saving||loading||configOpen}>{saving?<Loader2 className="settingsSpinner"/>:<Play/>}Start Automatic</button>}
       </div>
 
       {loading?<div className="settingsLoading"><Loader2 className="settingsSpinner"/><span>Loading system settings…</span></div>:!draft?<div className="settingsLoading settingsLoadError"><span>{error||'System settings are unavailable.'}</span><button type="button" onClick={()=>void load()}>Retry</button></div>:<form className="settingsForm" onSubmit={event=>void apply(event)}>
@@ -319,8 +360,12 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
           </section>
 
           <section className="settingsSection settingsSpc" aria-labelledby="settings-spc-title">
-            <div className="settingsSectionHeading"><span><HardDrive/></span><div><small>04 / STORAGE</small><h3 id="settings-spc-title">SPC images</h3></div></div>
-            <label>Save path<input value={draft.spc_image_path} onChange={event=>patch('spc_image_path',event.target.value)} disabled={!editable||saving} autoComplete="off" spellCheck={false} placeholder="./storage/spc"/></label>
+            <div className="settingsSectionHeading"><span><HardDrive/></span><div><small>04 / STORAGE</small><h3 id="settings-spc-title">Storage location</h3></div></div>
+            <div className="settingsOutputFolder">
+              <label>Output folder<input value={draft.output_directory} onChange={event=>patch('output_directory',event.target.value)} disabled={!editable||saving} autoComplete="off" spellCheck={false} placeholder="Absolute path on the inspection PC"/></label>
+              <button type="button" aria-label="Browse for the storage location" disabled={!editable||saving} onClick={()=>void browseOutput(draft.output_directory||undefined)}><FolderOpen/></button>
+            </div>
+            <p>Inspection images, snapshots, image storage, reports and desktop downloads.</p>
             <fieldset className="settingsImageFormat" disabled={!editable||saving}>
               <legend>Image output format <small>All illuminations</small></legend>
               <label className={draft.image_format==='BMP'?'selected':''}><input type="radio" name="settings-image-format" value="BMP" checked={draft.image_format==='BMP'} onChange={()=>patch('image_format','BMP')}/><b>BMP</b><span>Bitmap</span></label>
@@ -339,7 +384,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
           </section>
         </div>
         {tab==='timing'&&<TimingPanel draft={draft} capacity={system?.settings.wt_capacity||16} disabled={!editable||saving} patch={patch}/>}
-        {tab==='hardware'&&<HardwarePanel editable={editable&&!saving}/>}
+        {tab==='hardware'&&<HardwarePanel editable={editable&&!saving} onAutomaticBlockChange={setHardwareAutomaticBlock}/>}
         {tab==='inspection'&&configOpen&&<MLConfigurationEditor modelType={draft.ml_model_type} editable={editable&&!saving} onClose={()=>setConfigOpen(false)}/>}
         {tab==='inspection'&&!configOpen&&<div className="settingsInspectionFields">
           <div className="settingsInspectionHeading"><small>INSPECTION ENGINE</small><h3>Choose how each lens is inspected</h3><p>Applies to folder inspections, individual lenses and camera frame requests.</p></div>
@@ -363,13 +408,15 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         </div>}
 
         <footer className="settingsFooter">
-          <p className={tab!=='hardware'&&error?'is-error':notice?'is-success':''} role="status" aria-live="polite">{tab==='hardware'?'Use Save assignments or Apply to camera above.':error||notice||(dirty?'Unsaved changes':editable?'Ready to edit':readOnlyMessage||'Read-only')}</p>
+          <p className={error?'is-error':notice?'is-success':''} role="status" aria-live="polite">{error||(tab==='hardware'?'Use Save assignments or Apply to camera above.':notice||(dirty?'Unsaved changes':editable?'Ready to edit':readOnlyMessage||'Read-only'))}</p>
           <span className="settingsOutboxNote" title={tab==='hardware'?'Assignments are saved locally. Physical writes require an explicit camera action.':'Apply preserves active settings and writes a complete Settings.json with the saving user and timestamp to Outbox/Machine.'}>{tab==='hardware'?'Local PC · manual commissioning':'JSON + audited Outbox'}</span>
           <button type="button" className="settingsCancel" onClick={onClose}>{tab==='hardware'?'Close':'Cancel'}</button>
           {tab!=='hardware'&&<button type="submit" className="settingsApply" disabled={!editable||!dirty||saving||configOpen}>{saving?<Loader2 className="settingsSpinner"/>:<Save/>}Apply</button>}
         </footer>
       </form>}
     </section>
+    {folderPicker&&<BackendFolderPicker title="Choose a storage location" folders={folders} busy={folderBusy} error={folderError}
+      onNavigate={path=>void browseOutput(path)} onSelect={path=>{patch('output_directory',path);setFolderPicker(false)}} onClose={()=>setFolderPicker(false)}/>}
   </div>;
 }
 

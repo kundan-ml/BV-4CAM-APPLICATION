@@ -144,12 +144,13 @@ def capabilities():
 
 
 @router.post("/system/mode")
-def set_mode(req: ModeRequest):
+async def set_mode(req: ModeRequest):
     from app.core.camera_operations import camera_inspection_active
 
     if camera_inspection_active():
         raise HTTPException(
-            409, "Wait for the camera inspection to finish before changing mode"
+            409,
+            "Stop automatic inspection on the Dashboard or wait for the camera test to finish",
         )
     if req.mode == "SETUP":
         _require("Operator")
@@ -163,6 +164,11 @@ def get_settings():
     return state.SYSTEM_SETTINGS
 
 
+@router.get("/system/output-location")
+def get_output_location():
+    return {"path": state.SYSTEM_SETTINGS.output_directory}
+
+
 @router.put("/system/settings", response_model=SystemSettings)
 def put_settings(req: SystemSettings):
     _require_setup()
@@ -173,23 +179,37 @@ def put_settings(req: SystemSettings):
         raise HTTPException(
             409, "Wait for the camera inspection to finish before changing settings"
         )
-    if (req.inspection_model_type, req.ml_model_type) != (
+    changing_model = (req.inspection_model_type, req.ml_model_type) != (
         state.SYSTEM_SETTINGS.inspection_model_type,
         state.SYSTEM_SETTINGS.ml_model_type,
-    ):
+    )
+    changing_output = req.output_directory != state.SYSTEM_SETTINGS.output_directory
+    if changing_model or changing_output:
         from app.services.jobs import JOBS, TASKS
 
         if any(job.status in {"running", "queued"} for job in JOBS.values()) or any(
             not task.done() for task in TASKS.values()
         ):
             raise HTTPException(
-                409, "Finish or stop the current inspection before changing model type"
+                409,
+                "Finish or stop the current inspection before changing the model or storage location",
             )
-        if req.inspection_model_type in {"ml", "both"}:
+        if changing_model and req.inspection_model_type in {"ml", "both"}:
             try:
                 validate_ml_available(req.ml_model_type)
             except (OSError, ValueError) as error:
                 raise HTTPException(422, str(error)) from error
+    if changing_output:
+        from app.services.output_storage import validate_output_directory
+
+        if state.STORAGE_RUNTIME.active or state.STORAGE_RUNTIME.schedule_key:
+            raise HTTPException(409, "Stop image storage before changing its location")
+        try:
+            req.output_directory = validate_output_directory(req.output_directory)
+        except (ValueError, OSError) as error:
+            raise HTTPException(
+                422, f"Cannot use the storage location: {error}"
+            ) from error
     try:
         persist_settings(settings.storage_path, req, state.current_session())
     except OSError as exc:

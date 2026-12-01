@@ -13,6 +13,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const errors=[],mutations=[];
 let chrome,browser,tab,image,sequence=0,role='Service';
 let headInspections=0,headInFlight=0,heldInspection=null,failHeadInspection=false;
+let focusCaptures=0;
 const camera={id:'camera-1',name:'Camera 1',serial:'25510735',channel:'n',head:1,enabled:true};
 const headCameras=[camera,{...camera,id:'camera-2',name:'Camera 2',serial:'25502117',channel:'h'},{...camera,id:'camera-3',name:'Camera 3',serial:'25634402',channel:'p'},{...camera,id:'camera-4',name:'Camera 4',serial:'25502118',channel:'d'}];
 const cameraState=item=>({serial:item.serial,connected:true,width:640,height:480,exposure_us:{value:100,min:1,max:10000,writable:true},gain:{value:0,min:0,max:48,writable:true}});
@@ -39,7 +40,7 @@ async function fixture(event){
   let body={};
   let binary=false;
   let responseCode=200;
-  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware'),'Only hardware fixture mutations are expected')}
+  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/setup/focus/live/1'),'Only hardware/focus fixture mutations are expected')}
   if(route.endsWith('/hardware')){if(method==='PUT')inventory.config=JSON.parse(event.request.postData);body=inventory}
   else if(route.endsWith('/hardware/profiles'))body={profiles:[{id:'fixture-head',name:'4-camera setup · Head 1',cameras:headCameras,network_reference:[]}]};
   else if(route.endsWith('/heads/1/connect')){inventory.connected=Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]));body=inventory}
@@ -72,6 +73,14 @@ async function fixture(event){
   else if(route.endsWith('/config/status-symbol-legend'))body={statuses:[],defects:[]};
   else if(route.endsWith('/storage/state'))body={active:false,saved_lenses:0,saved_images:0,event_count:0,position_counts:{},error_counts:{}};
   else if(route.endsWith('/auth/current'))body={username:'fixture',role,logged_in:true};
+  else if(route.endsWith('/setup/focus/cameras'))body={config:{cameras:inventory.config.cameras},connected:inventory.connected};
+  else if(route.endsWith('/setup/focus-config'))body={limits:[],valid:true};
+  else if(route.endsWith('/setup/focus/live/1')){
+    focusCaptures++;
+    const selected=JSON.parse(event.request.postData).camera_id;
+    const cameras=selected?headCameras.filter(item=>item.id===selected):headCameras;
+    body={frames:cameras.map(capturedFrame),results:cameras.map(item=>({channel:item.channel,tab:'general',status:'green',metrics:[]}))};
+  }
   await tab.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode,responseHeaders:[{name:'Content-Type',value:binary?'image/png':'application/json'}],body:binary?image:Buffer.from(JSON.stringify(body)).toString('base64')});
 }
 async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.parse(localStorage.getItem('lens-ui-prefs-v13')||'{}');prefs.theme=${JSON.stringify(theme)};prefs.manualSkeleton=${classic};for(const key of ['customBg','customPanel','customHeader','customButton','customBorder','customText','customAccent'])prefs[key]='';prefs.componentStyles={};prefs.layerGradients={};prefs.themeProfiles={};window.dispatchEvent(new StorageEvent('storage',{key:'lens-ui-prefs-v13',newValue:JSON.stringify(prefs)}));})()`);await delay(200)}
@@ -152,6 +161,25 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
   assert.equal(headInspections,6,'Leaving Hardware prevents another inspection');
   await click('Disconnect head');await waitFor(`document.querySelector('.hardwareCaptureMode').textContent.includes('0/4 connected')`,'head disconnected');
   await click('Controllers');await click('Add device');await click('Save assignments');await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('saved')`,'controller inventory persistence');assert.equal(inventory.config.peripherals.length,1);assert(!inventory.config.peripherals[0].enabled);
+  await click('Close','.settingsFooter');
+  await evaluate(`window.dispatchEvent(new Event('lens-open-focus'))`);
+  await waitFor(`document.querySelector('.focusWorkbench')`,'Focus Check popup');
+  await waitFor(`[...document.querySelectorAll('.focusWorkbench button')].some(button=>button.textContent.trim()==='Connect head'&&!button.disabled)`,'Focus configuration loaded');
+  await click('Connect head','.focusWorkbench');
+  await waitFor(`[...document.querySelectorAll('.focusToolbar button')].some(button=>button.textContent.trim()==='Snap'&&!button.disabled)`,'Focus head ready');
+  await click('Snap','.focusWorkbench');
+  await waitFor(`document.querySelectorAll('.focusCameraGrid img').length===4&&[...document.querySelectorAll('.focusCameraGrid img')].every(img=>img.naturalWidth===640)`,'Focus live images');
+  assert.equal(focusCaptures,1,'One focus snapshot uses one complete capture');
+  for(const name of ['Camera System','General','Lens','Focus + Resolution','Lighting']){
+    await click(name,'.focusTabs');
+    await delay(100);
+    const metrics=await evaluate(`(()=>{const panel=document.querySelector('.focusWorkbench');return {overflow:panel.scrollWidth>panel.clientWidth+1,footerInside:panel.querySelector('.focusFooter').getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1}})()`);
+    assert(!metrics.overflow,`${name}: no horizontal overflow`);
+    assert(metrics.footerInside,`${name}: footer remains visible`);
+  }
+  await evaluate(`document.querySelector('[aria-label="Close Focus Check"]').click()`);
+  await waitFor(`!document.querySelector('.focusWorkbench')`,'Focus popup closed');
+  console.log('Focus UI passed: connect head, four mocked live images, all five tabs and visible footer; no real camera requests.');
   assert.deepEqual(errors,[],'No browser runtime or fixture interception errors');
   console.log('Hardware UI passed: single-camera and four-camera commissioning, grouped inspection, loop start/stop and acquisition error, four appearance variants, 3 desktop sizes, controller inventory; every HTTP API request intercepted.');
 })().catch(async error=>{console.error(error.stack||error);console.error('Browser errors:',errors.map(item=>item.slice(0,500)));if(tab){try{console.error(await evaluate(`({url:location.href,text:document.body.innerText.slice(0,1200)})`))}catch{}}process.exitCode=1}).finally(async()=>{if(tab)tab.close();if(browser){try{await browser.send('Browser.close')}catch{}browser.close()}if(chrome&&chrome.exitCode===null){const ended=new Promise(resolve=>chrome.once('exit',resolve));chrome.kill('SIGTERM');await ended}try{fs.rmSync(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100})}catch{console.warn('Owned temporary Chrome profile retained while renderer exits:',profile)}});

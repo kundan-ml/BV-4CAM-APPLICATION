@@ -46,10 +46,13 @@ def scan_dataset(
     root = root.expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise FileNotFoundError(f"Dataset folder does not exist: {root}")
+    suffixes = (
+        _SUPPORTED_IMAGE_SUFFIXES | {".png"}
+        if source_type == "setup-upload"
+        else _SUPPORTED_IMAGE_SUFFIXES
+    )
     image_files = sorted(
-        p
-        for p in root.rglob("*")
-        if p.is_file() and p.suffix.lower() in _SUPPORTED_IMAGE_SUFFIXES
+        p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in suffixes
     )
     grouped: dict[tuple[str, str], SampleRecord] = {}
     category_counter: Counter[str] = Counter()

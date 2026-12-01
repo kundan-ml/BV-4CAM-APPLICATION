@@ -1,16 +1,19 @@
 'use client';
 
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {Camera,Cable,Check,Download,Loader2,Plug,Plus,RefreshCw,Save,ScanLine,Square,Trash2,Unplug} from 'lucide-react';
-import {hardwareApi,type CameraDevice,type HardwareConfig,type HardwareInventory,type Illumination,type PeripheralAssignment} from '@/lib/hardware';
+import {Camera,Cable,Download,Loader2,Maximize2,Plug,Plus,RefreshCw,Save,ScanLine,Square,Trash2,Unplug} from 'lucide-react';
+import {hardwareApi,type CameraDevice,type CameraState,type HardwareConfig,type HardwareInventory,type Illumination,type PeripheralAssignment} from '@/lib/hardware';
 import type {InspectionResult} from '@/types';
+import {CameraParameterEditor} from './CameraParameterEditor';
+import {CameraLiveView} from './CameraLiveView';
+import {useCameraGrab} from './useCameraGrab';
 import '@/app/hardware.css';
 
 const CHANNELS:{key:Illumination;name:string}[]=[{key:'h',name:'Telecentric'},{key:'d',name:'Dark Field'},{key:'n',name:'Diffuse Bright Field'},{key:'p',name:'Phase Contrast'}];
 const EMPTY:HardwareConfig={cameras:[],peripherals:[]};
 type Preview={url:string;width:number;height:number;label:string;status?:string;time?:number};
 
-export function HardwarePanel({editable}:{editable:boolean}){
+export function HardwarePanel({editable,onAutomaticBlockChange}:{editable:boolean;onAutomaticBlockChange:(message:string)=>void}){
   const[inventory,setInventory]=useState<HardwareInventory|null>(null);
   const[draft,setDraft]=useState<HardwareConfig>(EMPTY);
   const[devices,setDevices]=useState<CameraDevice[]>([]);
@@ -22,8 +25,7 @@ export function HardwarePanel({editable}:{editable:boolean}){
   const[preview,setPreview]=useState<Preview|null>(null);
   const[headPreview,setHeadPreview]=useState<Preview[]>([]);
   const[captureMode,setCaptureMode]=useState<'camera'|'head'>('camera');
-  const[exposure,setExposure]=useState('');
-  const[gain,setGain]=useState('');
+  const[zoomOpen,setZoomOpen]=useState(false);
   const[engine,setEngine]=useState<'ml'|'station'>('ml');
   const[loopStatus,setLoopStatus]=useState<'idle'|'running'|'stopping'>('idle');
   const inspectionLoop=useRef<AbortController|null>(null);
@@ -32,7 +34,13 @@ export function HardwarePanel({editable}:{editable:boolean}){
   const connection=inventory?.connected[selected];
   const connected=connection?.connected===true;
   const hasConnections=Object.keys(inventory?.connected||{}).length>0;
-  const disabled=!editable||!!busy;
+  const live=useCameraGrab(async()=>{
+    if(!camera||!connected||!editable)return;
+    const frame=await hardwareApi.capture(camera.id);
+    setPreview({url:hardwareApi.previewUrl(frame),width:frame.width,height:frame.height,label:`${frame.channel.toUpperCase()} · ${frame.serial}`});
+  },reason=>setError(reason.message));
+  const liveBusy=live.grabbing||live.snapping||live.changing;
+  const disabled=!editable||!!busy||liveBusy;
   const actionsDisabled=disabled||dirty||!camera?.enabled;
   const head=camera?.head||1;
   const headCameras=draft.cameras.filter(item=>item.enabled&&item.head===head);
@@ -41,6 +49,17 @@ export function HardwarePanel({editable}:{editable:boolean}){
   const captureReady=captureMode==='head'?headConnected:connected;
   const headHasConnections=headCameras.some(item=>inventory?.connected[item.id]);
 
+  useEffect(()=>{
+    onAutomaticBlockChange(
+      zoomOpen?'Close camera tuning before starting Automatic.':
+      liveBusy?'Stop the live preview before starting Automatic.':
+      loopStatus!=='idle'?'Stop the camera test loop before starting Automatic.':
+      busy?'Wait for the hardware operation to finish before starting Automatic.':
+      dirty?'Save the hardware assignments before starting Automatic.':'',
+    );
+    return()=>onAutomaticBlockChange('');
+  },[busy,dirty,liveBusy,loopStatus,onAutomaticBlockChange,zoomOpen]);
+
   const load=useCallback(async()=>{
     const next=await hardwareApi.inventory();
     setInventory(next);setDraft(next.config);
@@ -48,8 +67,9 @@ export function HardwarePanel({editable}:{editable:boolean}){
     return next;
   },[]);
   useEffect(()=>{let active=true;hardwareApi.inventory().then(next=>{if(active){setInventory(next);setDraft(next.config);setSelected(next.config.cameras[0]?.id||'');const firstHead=next.config.cameras[0]?.head;const count=next.config.cameras.filter(item=>item.enabled&&item.head===firstHead).length;if(count===4){setCaptureMode('head');setEngine('station')}}}).catch(reason=>{if(active)setError(reason instanceof Error?reason.message:'Cannot read hardware configuration')});return()=>{active=false}},[]);
-  useEffect(()=>{setExposure(connection?.exposure_us?String(connection.exposure_us.value):'');setGain(connection?.gain?String(connection.gain.value):'');setPreview(null);setHeadPreview([])},[selected,connection]);
+  useEffect(()=>{setPreview(null);setHeadPreview([])},[selected]);
   useEffect(()=>()=>{inspectionLoop.current?.abort()},[]);
+  useEffect(()=>{if(!editable||!connected)live.stop()},[editable,connected]);
   useEffect(()=>{
     if(!editable&&inspectionLoop.current){
       inspectionLoop.current.abort();
@@ -63,6 +83,9 @@ export function HardwarePanel({editable}:{editable:boolean}){
     try{await operation()}catch(reason){setError(reason instanceof Error?reason.message:'Hardware operation failed')}finally{setBusy('')}
   }
   function updateCamera(patch:Partial<NonNullable<typeof camera>>){setDraft(value=>({...value,cameras:value.cameras.map(item=>item.id===selected?{...item,...patch}:item)}))}
+  function updateConnection(id:string,value:CameraState){
+    setInventory(current=>current?{...current,connected:{...current.connected,[id]:value}}:current);
+  }
   function addCamera(serial=''){
     if(disabled||hasConnections||draft.cameras.length>=16)return;
     const device=devices.find(item=>item.serial===serial);
@@ -140,7 +163,7 @@ export function HardwarePanel({editable}:{editable:boolean}){
   return <section className="hardwarePanel" aria-label="Hardware commissioning">
     <div className="hardwareToolbar">
       <div><small>LOCAL STATION / OFFLINE</small><h3><Cable/>Hardware</h3></div>
-      <div className="hardwarePageTabs" aria-label="Hardware categories"><button type="button" aria-pressed={page==='cameras'} onClick={()=>setPage('cameras')}>Cameras</button><button type="button" aria-pressed={page==='peripherals'} disabled={loopStatus!=='idle'} onClick={()=>setPage('peripherals')}>Controllers</button></div>
+        <div className="hardwarePageTabs" aria-label="Hardware categories"><button type="button" aria-pressed={page==='cameras'} onClick={()=>setPage('cameras')}>Cameras</button><button type="button" aria-pressed={page==='peripherals'} disabled={loopStatus!=='idle'||liveBusy} onClick={()=>setPage('peripherals')}>Controllers</button></div>
       <button type="button" disabled={disabled||dirty} onClick={()=>void run('Refreshing',async()=>{await load()})} aria-label="Refresh hardware"><RefreshCw/></button>
       <button type="button" disabled={disabled||hasConnections||!dirty} className="hardwarePrimary" onClick={()=>void run('Saving',async()=>{const next=await hardwareApi.save(draft);setInventory(next);setDraft(next.config);setNotice('Hardware assignments saved on this PC.')})}><Save/>Save assignments</button>
     </div>
@@ -153,7 +176,7 @@ export function HardwarePanel({editable}:{editable:boolean}){
         <button type="button" disabled={disabled||hasConnections} onClick={()=>void run('Loading setup',loadProfile)}>Load 4-camera setup</button>
         <span>{devices.length} found · {Object.keys(inventory?.connected||{}).length} connected</span>
       </div>
-      <div className="hardwareCameraStrip" aria-label="Assigned cameras">{draft.cameras.map(item=><button type="button" key={item.id} aria-pressed={selected===item.id} disabled={!!busy} onClick={()=>setSelected(item.id)}><i className={inventory?.connected[item.id]?.connected?'is-connected':''}/><b>{item.name}</b><small>H{item.head} · {item.channel.toUpperCase()}</small></button>)}{!draft.cameras.length&&<span>Discover a camera or add its serial number to get started.</span>}</div>
+      <div className="hardwareCameraStrip" aria-label="Assigned cameras">{draft.cameras.map(item=><button type="button" key={item.id} aria-pressed={selected===item.id} disabled={!!busy||liveBusy} onClick={()=>setSelected(item.id)}><i className={inventory?.connected[item.id]?.connected?'is-connected':''}/><b>{item.name}</b><small>H{item.head} · {item.channel.toUpperCase()}</small></button>)}{!draft.cameras.length&&<span>Discover a camera or add its serial number to get started.</span>}</div>
       <div className="hardwareBody">
         <div className="hardwareControls">
           {camera?<>
@@ -165,18 +188,23 @@ export function HardwarePanel({editable}:{editable:boolean}){
               <label>Head<select value={camera.head} onChange={event=>updateCamera({head:Number(event.target.value)})}>{[1,2,3,4].map(head=><option key={head} value={head}>Head {head}</option>)}</select></label>
             </fieldset>:<p className="hardwareConnectedAssignment">{camera.serial} · Head {camera.head}<b>{CHANNELS.find(item=>item.key===camera.channel)?.name} ({camera.channel})</b></p>}
             <div className="hardwareConnection"><button type="button" className="hardwarePrimary" disabled={actionsDisabled||(captureMode==='head'?(!headComplete||headConnected):connected)} onClick={()=>void run('Connecting',async()=>{await refreshConnections(()=>captureMode==='head'?hardwareApi.connectHead(head):hardwareApi.connect(camera.id));setNotice('Connected for test snapshots. No PLC trigger is sent. Close pylon Viewer if a camera is in use.')})}><Plug/>{captureMode==='head'?'Connect head':'Connect'}</button><button type="button" disabled={disabled||(captureMode==='head'?!headHasConnections:!connection)} onClick={()=>void run('Disconnecting',async()=>{await refreshConnections(()=>captureMode==='head'?hardwareApi.disconnectHead(head):hardwareApi.disconnect(camera.id));setPreview(null);setHeadPreview([]);setNotice('Camera connection(s) released.')})}><Unplug/>{captureMode==='head'?'Disconnect head':'Disconnect'}</button></div>
-            {connected&&<fieldset className="hardwareParameters" disabled={actionsDisabled||!connected}>
-              <legend>Live camera parameters</legend>
-              <label>Exposure · µs<input type="number" aria-label="Camera exposure microseconds" value={exposure} min={connection?.exposure_us?.min} max={connection?.exposure_us?.max} step="any" disabled={!connection?.exposure_us?.writable} onChange={event=>setExposure(event.target.value)}/><small>{connection?.exposure_us?`${connection.exposure_us.min}–${connection.exposure_us.max}`:'Unavailable'}</small></label>
-              <label>Gain<input type="number" aria-label="Camera gain" value={gain} min={connection?.gain?.min} max={connection?.gain?.max} step="any" disabled={!connection?.gain?.writable} onChange={event=>setGain(event.target.value)}/><small>{connection?.gain?`${connection.gain.min}–${connection.gain.max}`:'Unavailable'}</small></label>
-              <button type="button" disabled={actionsDisabled||!connected||(!exposure&&!gain)||(!connection?.exposure_us?.writable&&!connection?.gain?.writable)} onClick={()=>void run('Applying parameters',async()=>{await hardwareApi.configure(camera.id,{...(connection?.exposure_us?.writable&&exposure!==''?{exposure_us:Number(exposure)}:{}),...(connection?.gain?.writable&&gain!==''?{gain:Number(gain)}:{})});await load();setNotice('Parameters applied to the connected camera. Camera bounds are validated.')})}><Check/>Apply to camera</button>
-            </fieldset>}
+            {connection?.connected&&<CameraParameterEditor camera={connection} editable={editable&&!busy&&!dirty&&camera.enabled} busy={live.changing} compact={captureMode==='head'}
+              onApply={parameters=>void live.change(async()=>{
+                setError('');
+                updateConnection(camera.id,await hardwareApi.configure(camera.id,parameters));
+                setNotice('Parameters applied to the connected camera.');
+              })}/>}
           </>:<div className="hardwareEmpty"><Camera/><b>Select a camera</b><span>Camera 1 → Diffuse Bright Field (n)</span></div>}
         </div>
         <div className="hardwarePreviewColumn">
           <div className="hardwareCaptureMode" aria-label="Capture mode"><button type="button" aria-pressed={captureMode==='head'} disabled={disabled} onClick={()=>{setCaptureMode('head');setEngine('station');setPreview(null);setHeadPreview([])}}>4-camera head</button><button type="button" aria-pressed={captureMode==='camera'} disabled={disabled} onClick={()=>{setCaptureMode('camera');setEngine('ml');setPreview(null);setHeadPreview([])}}>Single camera</button><span>Head {head} · {headCameras.filter(item=>inventory?.connected[item.id]?.connected).length}/4 connected</span></div>
           <div className="hardwarePreview" aria-label="Camera image preview">{headPreview.length>0?<div className="hardwarePreviewGroup">{headPreview.map(frame=><figure key={frame.url} title={`${frame.label} · ${frame.width} × ${frame.height}`}><img src={frame.url} alt={`${frame.label} full camera image`} onError={()=>{setError('Head preview expired or is unavailable. Capture a fresh set.');setHeadPreview([])}}/><figcaption className="hardwarePreviewLabel">{frame.label}</figcaption>{frame.status&&<b className={`hardwareVerdict is-${frame.status.toLowerCase()}`}>{frame.status}</b>}</figure>)}</div>:preview?<><img src={preview.url} alt={`${preview.label} full camera image`} onError={()=>{setError('Camera preview expired or is unavailable. Capture again.');setPreview(null)}}/><span className="hardwarePreviewLabel">{preview.label} · {preview.width} × {preview.height}</span>{preview.status&&<b className={`hardwareVerdict is-${preview.status.toLowerCase()}`}>{preview.status}</b>}</>:<div className="hardwareEmpty"><Camera/><b>{captureMode==='head'?'Four illuminations · one lens':'Camera preview'}</b><span>{captureMode==='head'?'h · Telecentric / d · Dark Field / n · Diffuse / p · Phase':'Full image · no crop · no history until inspection'}</span></div>}{busy&&(loopStatus==='idle'||!headPreview.length)&&<div className="hardwareWorking"><Loader2/>{busy}…</div>}</div>
           <div className="hardwareCaptureActions">
+            <button type="button" disabled={actionsDisabled||!connected} onClick={()=>setZoomOpen(true)}><Maximize2/>Zoom and tune camera</button>
+            {captureMode==='camera'&&<button type="button" disabled={!live.grabbing&&(actionsDisabled||!connected)} onClick={()=>{
+              if(live.grabbing){live.stop();return}
+              setError('');setNotice('');void live.start();
+            }}><Camera/>{live.grabbing?'Stop grab':'Grab preview'}</button>}
             <button type="button" disabled={actionsDisabled||!captureReady} onClick={()=>void run('Capturing',snap)}><Camera/>{captureMode==='head'?'Snap head':'Snap'}</button>
             <select aria-label="Camera test engine" value={engine} disabled={disabled} onChange={event=>setEngine(event.target.value as 'ml'|'station')}><option value="ml">Selected ML model</option><option value="station">Station engine · HALCON / ML / Both</option></select>
             <button type="button" className="hardwarePrimary" disabled={actionsDisabled||!captureReady} onClick={()=>void run('Inspecting',inspect)}><ScanLine/>{captureMode==='head'?'Inspect head':'Snap & inspect'}</button>
@@ -197,6 +225,8 @@ export function HardwarePanel({editable}:{editable:boolean}){
       {!draft.peripherals.length&&<div className="hardwareEmpty"><Cable/><b>PLC · trigger box · lighting</b><span>No controllers assigned. No hardware commands are sent.</span></div>}
       <div className="hardwarePeripheralList">{draft.peripherals.map(item=><div className="hardwarePeripheral" key={item.id}><label>Name<input value={item.name} disabled={disabled} onChange={event=>changePeripheral(item.id,{name:event.target.value})}/></label><label>Device type<select value={item.kind} disabled={disabled} onChange={event=>changePeripheral(item.id,{kind:event.target.value as PeripheralAssignment['kind']})}><option value="plc">PLC</option><option value="lighting">Lighting controller</option><option value="trigger">Trigger box</option></select></label><label>Address / AMS Net ID<input value={item.address} disabled={disabled} onChange={event=>changePeripheral(item.id,{address:event.target.value})}/></label><label>Protocol / model<input value={item.protocol} disabled={disabled} onChange={event=>changePeripheral(item.id,{protocol:event.target.value})}/></label><span className="hardwarePending">Adapter required</span><button type="button" disabled={disabled} aria-label={`Remove ${item.name}`} onClick={()=>setDraft(value=>({...value,peripherals:value.peripherals.filter(device=>device.id!==item.id)}))}><Trash2/></button></div>)}</div>
     </div>}
-    <div className={`hardwareMessage ${error?'is-error':''}`} role="status" aria-live="polite">{error||notice||(busy?`${busy}…`:dirty?'Save assignments before connecting.':!editable?'Setup + Service / Administrator access required.':'Close pylon Viewer’s camera connection before connecting here. No PLC or LED output is enabled.')}</div>
+    <div className={`hardwareMessage ${error?'is-error':''}`} role="status" aria-live="polite">{error||notice||(live.grabbing?'Grabbing fresh camera frames.':busy?`${busy}…`:dirty?'Save assignments before connecting.':!editable?'Setup + Service / Administrator access required.':'Close pylon Viewer’s camera connection before connecting here. No PLC or LED output is enabled.')}</div>
+    {zoomOpen&&camera&&connection?.connected&&<CameraLiveView camera={camera} connection={connection} editable={!actionsDisabled}
+      preview={captureMode==='camera'?preview?.url:undefined} onUpdate={value=>updateConnection(camera.id,value)} onClose={()=>setZoomOpen(false)}/>}
   </section>;
 }

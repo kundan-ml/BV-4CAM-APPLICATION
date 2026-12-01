@@ -16,6 +16,12 @@ class FocusCheckRequest(BaseModel):
     tab: Literal["general", "lens", "focus-resolution", "lighting"] = "general"
 
 
+class LiveFocusRequest(BaseModel):
+    camera_id: str | None = Field(default=None, max_length=48)
+    tab: Literal["general", "lens", "focus-resolution", "lighting"] = "general"
+    timeout_ms: int = Field(default=3000, ge=100, le=10000)
+
+
 class MetricLimit(BaseModel):
     key: str
     label: str

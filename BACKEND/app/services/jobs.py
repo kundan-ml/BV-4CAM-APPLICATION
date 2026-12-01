@@ -27,6 +27,7 @@ from app.persistence.results import (
     read_results,
     result_path,
 )
+from app.services import system_state
 from app.services.catalog import load_manifest, manifest_path
 from app.services.frame_inspection import (
     frame_transaction,
@@ -34,6 +35,7 @@ from app.services.frame_inspection import (
     run_recording_step,
 )
 from app.services.halcon_adapter import inspect_sample
+from app.services.output_storage import save_inspection_images
 from app.services.storage_service import enqueue_store
 from app.services.system_state import add_log
 
@@ -82,7 +84,8 @@ def check_job_admission() -> None:
 
     if camera_inspection_active():
         raise HTTPException(
-            409, "Wait for the current camera test inspection to finish"
+            409,
+            "Stop automatic inspection or wait for the current camera test to finish",
         )
     if _CACHE_ERROR and _overflow_jobs():
         raise HTTPException(
@@ -432,6 +435,10 @@ async def run_job(
                 await publish(
                     job_id, {"type": "progress", "job": job.model_dump(mode="json")}
                 )
+                if system_state.SYSTEM_SETTINGS.output_directory:
+                    await run_worker(
+                        WorkLane.IO, save_inspection_images, manifest.id, sample
+                    )
                 started = time.perf_counter()
                 inspection_failed = False
                 try:

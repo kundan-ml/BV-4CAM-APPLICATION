@@ -1,11 +1,13 @@
 """Decode once, then dispatch independent, replaceable measurement functions."""
 
+from typing import BinaryIO
+
 from PIL import Image
 
 from app.algorithms.focus import brightness, contrast, sharpness
 
 
-def image_metrics(path: str) -> dict[str, float]:
+def image_metrics(path: str | BinaryIO) -> dict[str, float]:
     with Image.open(path) as source:
         gray = (
             source.convert("I").point(lambda value: value / 256).convert("L")

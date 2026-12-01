@@ -14,10 +14,10 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.core.config import settings
 from app.models.datasets import DatasetManifest, SampleRecord
 from app.services import system_state as state
 from app.services.focus_checks import TAB_KEYS, evaluate, validate_config
+from app.services.output_storage import output_folder
 from app.services.registration_service import current as current_registration
 
 
@@ -107,7 +107,7 @@ def make_data_package(
     if not 1 <= camera_head <= 64:
         raise ValueError("Camera head must be between 1 and 64")
     validate_config(state.FOCUS_CONFIG)
-    root = settings.storage_path / "data_packages"
+    root = output_folder("Focus Reports", "data_packages")
     root.mkdir(parents=True, exist_ok=True)
     stamp = f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}_{uuid.uuid4().hex[:8]}"
     target = (

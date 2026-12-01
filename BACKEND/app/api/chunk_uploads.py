@@ -56,7 +56,7 @@ def _save(folder: Path, state: dict) -> None:
     temporary.replace(folder / "session.json")
 
 
-def _relative(raw: str) -> str:
+def _relative(raw: str, *, setup: bool = False) -> str:
     # Portable paths: Windows drive/ADS syntax and case-insensitive collisions
     # must not write outside the private stage or overwrite another camera file.
     normalized = raw.replace("\\", "/")
@@ -71,7 +71,8 @@ def _relative(raw: str) -> str:
         for part in parts
     ):
         raise HTTPException(400, "Unsafe image path")
-    if PurePosixPath(normalized).suffix.lower() not in {".bmp", ".tif", ".tiff"}:
+    suffixes = {".bmp", ".tif", ".tiff", ".png"} if setup else {".bmp", ".tif", ".tiff"}
+    if PurePosixPath(normalized).suffix.lower() not in suffixes:
         raise HTTPException(400, "Only BMP, TIF, and TIFF images are supported")
     return normalized
 
@@ -156,8 +157,8 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
         offset: int = Query(ge=0),
     ):
         folder = _session(upload_id)
-        relative = _relative(path)
-        await run_upload(_read, folder)
+        state = await run_upload(_read, folder)
+        relative = _relative(path, setup=state["purpose"] == "setup")
         body = await _body(request)
         async with _LOCKS[int(upload_id[:8], 16) % len(_LOCKS)]:
             return await run_upload(

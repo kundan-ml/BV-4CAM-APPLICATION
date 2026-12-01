@@ -3876,6 +3876,33 @@ html[data-workspace="modern"] .uploadModalWindow .modalBadge {
   color: #ffd273
 }
 
+.dashboardModeControls {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 100%;
+}
+
+.dashboardModeControls .referenceMode {
+  text-align: left;
+}
+
+.dashboardSetupButton {
+  font: inherit;
+  font-size: 11px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  margin: 0 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.modeReadout {
+  cursor: default;
+}
+
 .referenceConnection {
   width: 170px;
   padding: 0 16px;
@@ -5716,7 +5743,7 @@ html[data-workspace="modern"] .uploadModalWindow .modalBadge {
   transition: border-color .16s ease, background .16s ease, transform .16s ease
 }
 
-.inspectionModeToggle:hover {
+.inspectionModeToggle:not(.modeReadout):hover {
   border-color: var(--status-ok);
   background: color-mix(in srgb, var(--status-ok) 17%, var(--control-panel));
   transform: translateY(-1px)
@@ -5728,9 +5755,20 @@ html[data-workspace="modern"] .uploadModalWindow .modalBadge {
   color: var(--status-warn)
 }
 
-.inspectionModeToggle.manual:hover {
+.inspectionModeToggle.manual:not(.modeReadout):hover {
   border-color: var(--status-warn);
   background: color-mix(in srgb, var(--status-warn) 16%, var(--control-panel))
+}
+
+.inspectionModeSetup {
+  width:100%;
+  margin-top:5px;
+  padding:5px 8px;
+  border:1px solid var(--control-border);
+  border-radius:5px;
+  background:var(--control-button);
+  color:var(--control-text);
+  font-size:10px;
 }
 
 .inspectionModeToggle svg {

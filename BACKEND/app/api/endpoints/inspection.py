@@ -16,7 +16,7 @@ from app.core.identifiers import validate_dataset_id
 from app.core.workers import WorkLane, run_worker
 from app.models.inspection import JobState, RunInspectionRequest, SampleInspection
 from app.persistence.job_archive import cancel_archived_job
-from app.services import storage_service
+from app.services import storage_service, system_state
 from app.services.bv_scripts import available_scripts, validate_requested_script
 from app.services.dataset_uploads import copy_frame_upload
 from app.services.frame_inspection import (
@@ -38,6 +38,11 @@ from app.services.jobs import (
     new_job,
     publish_single_inspection,
     start_job,
+)
+from app.services.output_storage import (
+    output_folder,
+    save_image_set,
+    save_inspection_images,
 )
 
 router = APIRouter()
@@ -77,12 +82,20 @@ async def inspect_frame(
                 remaining -= copied
             paths[channel] = str(target)
         async with frame_transaction():
+            frame_id = uuid.uuid4().hex[:16]
             try:
+                if system_state.SYSTEM_SETTINGS.output_directory:
+                    await run_worker(
+                        WorkLane.IO,
+                        save_image_set,
+                        output_folder("Inspection Images") / frame_id,
+                        {channel: Path(path) for channel, path in paths.items()},
+                    )
                 result = await run_frame_step(inspect_frame_paths, paths)
             except ValueError as error:
                 raise HTTPException(422, str(error)) from error
             response = {
-                "frame_id": uuid.uuid4().hex[:16],
+                "frame_id": frame_id,
                 "processed_at": datetime.now(timezone.utc),
                 **result,
             }
@@ -109,6 +122,8 @@ async def inspect_one(
         # A waiting request may have been admitted before an archive failure.
         check_job_admission()
         try:
+            if system_state.SYSTEM_SETTINGS.output_directory:
+                await run_worker(WorkLane.IO, save_inspection_images, dataset_id, s)
             rows = await run_frame_step(
                 inspect_sample, s, req.channels if req else None
             )

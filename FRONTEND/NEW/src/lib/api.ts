@@ -7,6 +7,7 @@ declare global{
 }
 /** Complete machine settings are preserved when PUT replaces the backend object. */
 export interface MachineSettings extends Record<string,unknown>{
+ output_directory?:string;
  inspection_model_type?:'rule-based'|'ml'|'both';
  ml_model_type?:MLModelType;
  plc_ams_net_id:string;plc_port:number;triggerbox_ip:string;autologoff_minutes:number;
@@ -93,7 +94,29 @@ export const api={
  storageState:()=>request<StorageRuntime>('/storage/state'),storageStart:()=>request<StorageRuntime>('/storage/start',{method:'POST'}),storageStop:()=>request<StorageRuntime>('/storage/stop',{method:'POST'}),
  focus:(did:string,sid:string,channel:string,tab='general')=>request<any>('/setup/focus-check',{method:'POST',body:JSON.stringify({dataset_id:did,sample_id:sid,channel,tab})}),getFocusConfig:()=>request<any>('/setup/focus-config'),saveFocusConfig:(v:any)=>request<any>('/setup/focus-config',{method:'PUT',body:JSON.stringify(v)}),
  uploadRegistrationImages:(images:Record<'h'|'d'|'p'|'n',File>,head:number)=>{const fd=new FormData();const base=`RegistrationHead${head}_${Date.now()}`;const cameraIndex:{h:number;d:number;n:number;p:number}={h:1,d:2,n:3,p:4};for(const channel of ['h','d','n','p'] as const){const source=images[channel];const extension=source.name.split('.').pop()?.toLowerCase();const normalized=extension==='bmp'?`${base}.${channel}.bmp`:`${base}#${cameraIndex[channel]}.${extension==='tiff'?'tiff':'tif'}`;fd.append('files',source,normalized);fd.append('relative_paths',normalized)}fd.append('name',`Registration · Camera Head ${head}`);fd.append('purpose','setup');return request<{id:string;sample_count:number;samples:Sample[]}>('/datasets/upload-folder',{method:'POST',body:fd})},
- uploadFocusImages:(images:Record<'h'|'d'|'p'|'n',File>,head:number)=>{const fd=new FormData();const base=`FocusHead${head}_${Date.now()}`;const cameraIndex:{h:number;d:number;n:number;p:number}={h:1,d:2,n:3,p:4};for(const channel of ['h','d','n','p'] as const){const source=images[channel];const extension=source.name.split('.').pop()?.toLowerCase();const normalized=extension==='bmp'?`${base}.${channel}.bmp`:`${base}#${cameraIndex[channel]}.${extension==='tiff'?'tiff':'tif'}`;fd.append('files',source,normalized);fd.append('relative_paths',normalized)}fd.append('name',`Focus Check · Camera Head ${head}`);fd.append('purpose','setup');return request<{id:string;sample_count:number;samples:Sample[]}>('/datasets/upload-folder',{method:'POST',body:fd})},
+ uploadFocusImages:(images:Partial<Record<'h'|'d'|'p'|'n',File>>,head:number)=>{
+   const fd=new FormData();
+   const base=`FocusHead${head}_${Date.now()}`;
+   const cameraIndex={h:1,d:2,n:3,p:4};
+   for(const channel of ['h','d','n','p'] as const){
+     const source=images[channel];
+     if(!source)continue;
+     const extension=source.name.split('.').pop()?.toLowerCase()||'';
+     const normalized=extension==='bmp'||extension==='png'
+       ? `${base}.${channel}.${extension}`
+       : `${base}#${cameraIndex[channel]}.${extension}`;
+     fd.append('files',source,normalized);
+     fd.append('relative_paths',normalized);
+   }
+   fd.append('name',`Focus Check · Camera Head ${head}`);
+   fd.append('purpose','setup');
+   return request<{id:string;samples:Sample[]}>('/datasets/upload-folder',{method:'POST',body:fd});
+ },
+ importFocusSnapshot:(file:File,head:number)=>{
+   const fd=new FormData();
+   fd.append('file',file);
+   return request<{id:string;samples:Sample[]}>(`/setup/focus/import-snapshot?camera_head=${head}`,{method:'POST',body:fd});
+ },
  registrationRun:(did:string,sid:string,head=1)=>request<RegistrationResult>('/registration/run',{method:'POST',body:JSON.stringify({dataset_id:did,sample_id:sid,camera_head:head})}),registrationCurrent:(head=1)=>request<Partial<RegistrationResult>>(`/registration/current?camera_head=${head}`),registrationOutbox:(head=1)=>request<{saved:string}>(`/registration/save-outbox?camera_head=${head}`,{method:'POST'}),registrationInbox:(head=1)=>request<{saved:string}>(`/registration/direct-inbox?camera_head=${head}&confirmed=true`,{method:'POST'}),
  bvScripts:()=>request<any>('/bv/scripts')
 };

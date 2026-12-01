@@ -25,7 +25,7 @@ import {ClassicHeader} from './ClassicHeader';
 import {ViewerThemeButton} from './ViewerThemeButton';
 import {ImageFilterWorkspace} from './ImageFilterWorkspace';
 import {RegistrationWorkspace} from './RegistrationWorkspace';
-import {FocusWorkspace} from './FocusWorkspace';
+import {FocusWorkspace,type FocusLensSource} from './FocusWorkspace';
 import {SettingsWorkspace} from './SettingsWorkspace';
 import {BvTestWorkspace} from './BvTestWorkspace';
 import {InfoWorkspace} from './InfoWorkspace';
@@ -59,6 +59,7 @@ function ShellInner({children}:{children:React.ReactNode}){
   const[imageFilterOpen,setImageFilterOpen]=useState(false);
   const[registrationOpen,setRegistrationOpen]=useState(false);
   const[focusOpen,setFocusOpen]=useState(false);
+  const[focusLens,setFocusLens]=useState<FocusLensSource>();
   const[settingsOpen,setSettingsOpen]=useState(false);
   const[bvTestOpen,setBvTestOpen]=useState(false);
   const bvTestActive=useRef(false);
@@ -66,16 +67,17 @@ function ShellInner({children}:{children:React.ReactNode}){
   const[system,setSystem]=useState<SystemInfo|null>(null);
   const[helpError,setHelpError]=useState('');
   const[now,setNow]=useState(()=>new Date());
-  const sharedChrome=path!=="/";
+  const sharedChrome=path!=="/"&&!(path==="/dashboard"&&prefs.manualSkeleton);
   const pageName=items.find(([href])=>href===path)?.[1]||'Lens Inspection';
   const reportBvActivity=useCallback((active:boolean)=>{bvTestActive.current=active},[]);
-  const openPopup=useCallback((kind:'imageFilter'|'registration'|'focus'|'settings'|'bvTest'|'info')=>{
+  const openPopup=useCallback((kind:'imageFilter'|'registration'|'focus'|'settings'|'bvTest'|'info',lens?:FocusLensSource)=>{
     if(!loggedIn)return;
     if(bvTestActive.current&&kind!=='bvTest')return;
     setCustomize(false);
     setImageFilterOpen(kind==='imageFilter');
     setRegistrationOpen(kind==='registration');
     setFocusOpen(kind==='focus');
+    setFocusLens(kind==='focus'?lens:undefined);
     setSettingsOpen(kind==='settings');
     setBvTestOpen(kind==='bvTest');
     setInfoOpen(kind==='info');
@@ -87,7 +89,14 @@ function ShellInner({children}:{children:React.ReactNode}){
     if(!loggedIn){setPalette(false);setImageFilterOpen(false);setRegistrationOpen(false);setFocusOpen(false);setSettingsOpen(false);setBvTestOpen(false);setInfoOpen(false);}
   },[loggedIn,canCustomize]);
 
-  useEffect(()=>{if(!sharedChrome)return;void api.system().then(setSystem).catch(()=>{});const timer=window.setInterval(()=>setNow(new Date()),1000);return()=>window.clearInterval(timer)},[sharedChrome,path]);
+  useEffect(()=>{
+    if(!sharedChrome)return;
+    const refresh=()=>{void api.system().then(setSystem).catch(()=>{})};
+    refresh();
+    const timer=window.setInterval(()=>setNow(new Date()),1000);
+    window.addEventListener('lens-system-changed',refresh);
+    return()=>{window.clearInterval(timer);window.removeEventListener('lens-system-changed',refresh)};
+  },[sharedChrome,path]);
 
   useEffect(()=>{
     function key(e:KeyboardEvent){
@@ -112,7 +121,7 @@ function ShellInner({children}:{children:React.ReactNode}){
     function command(){if(loggedIn)setPalette(true)}
     function imageFilter(){openPopup('imageFilter')}
     function registration(){openPopup('registration')}
-    function focus(){openPopup('focus')}
+    function focus(event:Event){openPopup('focus',event instanceof CustomEvent?event.detail:undefined)}
     function settings(){openPopup('settings')}
     function bvTest(){openPopup('bvTest')}
     function info(){openPopup('info')}
@@ -191,8 +200,9 @@ function ShellInner({children}:{children:React.ReactNode}){
     </aside>}
 
     <main className={`appMain ${sharedChrome?'withSharedChrome':''}`}>
-      {prefs.manualSkeleton&&path!=="/"&&<ClassicHeader
+      {prefs.manualSkeleton&&sharedChrome&&<ClassicHeader
         onSwitchUser={()=>window.location.assign('/?login=1')}
+        onInspection={path==='/dashboard'?()=>router.push('/'):undefined}
         onImageFilter={()=>openPopup('imageFilter')}
         onRegistration={()=>openPopup('registration')}
         onFocus={()=>openPopup('focus')}
@@ -218,7 +228,7 @@ function ShellInner({children}:{children:React.ReactNode}){
     {helpError&&<button className="inspectionHelpNotice" role="alert" onClick={()=>setHelpError('')}>{helpError}</button>}
     {imageFilterOpen&&<ImageFilterWorkspace modal onClose={()=>setImageFilterOpen(false)}/>}
     {registrationOpen&&<RegistrationWorkspace onClose={()=>setRegistrationOpen(false)}/>}
-    {focusOpen&&<FocusWorkspace onClose={()=>setFocusOpen(false)}/>}
+    {focusOpen&&<FocusWorkspace initialLens={focusLens} onClose={()=>setFocusOpen(false)}/>}
     {settingsOpen&&<SettingsWorkspace onClose={()=>setSettingsOpen(false)}/>}
     {bvTestOpen&&<BvTestWorkspace onActivityChange={reportBvActivity} onClose={()=>{if(!bvTestActive.current)setBvTestOpen(false)}}/>}
     {infoOpen&&<InfoWorkspace onClose={()=>setInfoOpen(false)}/>}

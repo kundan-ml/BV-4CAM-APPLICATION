@@ -8,6 +8,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useRouter } from "next/navigation";
 import {
   Archive,
   Camera,
@@ -37,6 +38,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { API, api, previewUrl, sampleThumbnailUrl, thumbnailUrl } from "@/lib/api";
+import { hardwareApi, type AutomaticCameraRun } from "@/lib/hardware";
 import { lensSnapshotArchive } from "@/lib/lens-snapshot";
 import { warmPreviews } from "@/lib/preview-cache";
 import { inferenceTimingDescription, averageInferenceMs, formatInferenceMs, inferenceElapsedMs, INFERENCE_TIMING_DESCRIPTION } from "@/lib/inference-timing";
@@ -117,6 +119,7 @@ export function InspectionDashboard({
 }: {
   inspectionMode?: boolean;
 }) {
+  const router = useRouter();
   const { prefs, patch, canCustomize, canExitApplication, loggedIn, authReady } = useUI();
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
@@ -139,6 +142,8 @@ export function InspectionDashboard({
   const [displayFilter,setDisplayFilter]=useState<DisplayFilter|null>(null);
   const appliedDisplayPolicyRef=useRef('');
   const [modeBusy,setModeBusy]=useState(false);
+  const [automaticRun,setAutomaticRun]=useState<AutomaticCameraRun|null>(null);
+  const modeActionVersion=useRef(0);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [loadedImageSize, setLoadedImageSize] = useState<{key:string;width:number;height:number} | null>(null);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
@@ -234,28 +239,79 @@ export function InspectionDashboard({
   useEffect(()=>{const refresh=()=>{void refreshSystem()};window.addEventListener('lens-system-changed',refresh);window.addEventListener('lens-system-settings-changed',refresh);return()=>{window.removeEventListener('lens-system-changed',refresh);window.removeEventListener('lens-system-settings-changed',refresh)}},[refreshSystem]);
   useEffect(()=>{const refresh=()=>{void api.statusSymbolLegend().then(setStatusLegend).catch(()=>{})};const storage=(event:StorageEvent)=>{if(event.key==='lens-status-legend-version')refresh()};window.addEventListener('lens-status-legend-changed',refresh);window.addEventListener('storage',storage);window.addEventListener('focus',refresh);return()=>{window.removeEventListener('lens-status-legend-changed',refresh);window.removeEventListener('storage',storage);window.removeEventListener('focus',refresh)}},[]);
   useEffect(()=>{const refresh=()=>{void api.getFilters().then(value=>{const filters=displayFilterFrom(value);setDisplayFilter(filters);setCustomDefectIcons(new Set(filters?.error_classes||[]))}).catch(()=>{})};const storage=(event:StorageEvent)=>{if(event.key==='lens-image-filter-version')refresh()};window.addEventListener('lens-image-filter-changed',refresh);window.addEventListener('storage',storage);return()=>{window.removeEventListener('lens-image-filter-changed',refresh);window.removeEventListener('storage',storage)}},[]);
-  async function changeOperationMode(next?: "AUTO" | "MANUAL") {
-    if(modeBusy)return;
-    const target = next || (operationMode === "AUTO" ? "MANUAL" : "AUTO");
-    if(target==='MANUAL'&&(!info?.session.logged_in||info.session.role==='NoUser')){setToast('Sign in with Operator or higher permission to enter setup mode.');return}
+  const applyAutomaticRun = useCallback((run: AutomaticCameraRun) => {
+    setAutomaticRun(run);
+    const mode = run.mode === "SETUP" ? "MANUAL" : "AUTO";
+    setOperationMode(mode);
+    if (localStorage.getItem("lens-operation-mode") !== mode) {
+      localStorage.setItem("lens-operation-mode", mode);
+      window.dispatchEvent(new Event("lens-system-changed"));
+    }
+  }, []);
+  useEffect(() => {
+    if (!loggedIn) {
+      setAutomaticRun(null);
+      return;
+    }
+    let disposed = false;
+    let timer: number | undefined;
+    async function poll() {
+      const version = modeActionVersion.current;
+      try {
+        const run = await hardwareApi.automaticStatus();
+        if (!disposed && version === modeActionVersion.current) applyAutomaticRun(run);
+      } catch {
+        // A lost status request can be retried without changing the station.
+      } finally {
+        if (!disposed) timer = window.setTimeout(poll, 1000);
+      }
+    }
+    void poll();
+    return () => {disposed = true; window.clearTimeout(timer)};
+  }, [loggedIn, applyAutomaticRun]);
+  useEffect(() => {
+    if (!inspectionMode && automaticRun?.error) setToast(automaticRun.error);
+  }, [inspectionMode, automaticRun?.error]);
+
+  const automaticActive = automaticRun?.status === "starting" || automaticRun?.status === "running";
+  const automaticStopping = automaticRun?.status === "stopping";
+  async function changeOperationMode(setup = false) {
+    if (inspectionMode || !loggedIn || !automaticRun || modeBusy || automaticStopping) return;
+    modeActionVersion.current++;
     setModeBusy(true);
+    setToast("");
     try {
-      await api.setMode(target === "AUTO" ? "AUTO" : "SETUP");
-      setOperationMode(target);
-      localStorage.setItem("lens-operation-mode", target);
-      await refreshSystem();
-      // An explicit switch to Automatic also starts the currently loaded lot.
-      // run() retains the login, empty-dataset and active-job safeguards.
-      if (target === "AUTO" && datasetId && samples.length) {
+      if (setup) {
+        await api.setMode("SETUP");
+        applyAutomaticRun(await hardwareApi.automaticStatus());
+      } else if (automaticActive) {
+        applyAutomaticRun(await hardwareApi.stopAutomatic());
+      } else {
+        const run = await hardwareApi.startAutomatic();
         setHold(false);
         setHeldResult(null);
         setFollowLiveTray(true);
-        await run(datasetId, samples.length);
+        applyAutomaticRun(run);
       }
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Unable to change operating mode");
-    }finally{setModeBusy(false)}
+    } finally {
+      modeActionVersion.current++;
+      setModeBusy(false);
+    }
   }
+  const modeControl = inspectionMode ? undefined : {
+    action: automaticStopping ? "Stopping Automatic" : automaticActive ? "Stop Automatic" : "Start Automatic",
+    detail: automaticRun?.status === "starting" ? "Connecting cameras" :
+      automaticRun?.status === "running" ? `Head ${automaticRun.head} · ${automaticRun.completed} inspected` :
+      automaticStopping ? "Finishing current inspection" :
+      automaticRun?.status === "failed" ? "Camera inspection stopped" :
+      operationMode === "MANUAL" ? "Setup operation" : "Camera inspection idle",
+    busy: modeBusy || automaticStopping || !automaticRun,
+    onClick: () => void changeOperationMode(),
+    onSetup: operationMode === "AUTO" && !automaticActive && !automaticStopping
+      ? () => void changeOperationMode(true) : undefined,
+  };
   async function rebuildGlobalHistory(allDatasets: DatasetSummary[], selectNewest = true, reuseMetadata = false) {
     const historyVersion = ++historyVersionRef.current;
     const ordered = [...allDatasets].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
@@ -860,7 +916,15 @@ export function InspectionDashboard({
     const selectedSample=sample, selectedDataset=datasetId;
     try {
       setToast("Preparing all illumination images…");
-      const zip=await lensSnapshotArchive(selectedSample,async illumination=>{
+      const zip=info?.settings.output_directory ? await (async()=>{
+        const response=await fetch(`${API}/actions/lens-snapshot`,{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({dataset_id:selectedDataset,sample_id:selectedSample.id}),
+          signal:AbortSignal.timeout(120000),
+        });
+        if(!response.ok)throw new Error(`Lens snapshot could not be saved (HTTP ${response.status}).`);
+        return response.blob();
+      })() : await lensSnapshotArchive(selectedSample,async illumination=>{
         await api.snapshot(selectedDataset,selectedSample.id,illumination);
         const response=await fetch(`${API}/datasets/${encodeURIComponent(selectedDataset)}/image/${encodeURIComponent(selectedSample.id)}/${illumination}`,{signal:AbortSignal.timeout(120000)});
         if(!response.ok)throw new Error(`Could not download ${channelLabels[illumination] || illumination} (HTTP ${response.status}).`);
@@ -876,6 +940,10 @@ export function InspectionDashboard({
     } finally {
       setSnapshotBusy(false);
     }
+  }
+  function openLensInFocus() {
+    if(!datasetId||!sample||!loggedIn)return;
+    window.dispatchEvent(new CustomEvent('lens-open-focus',{detail:{datasetId,sample}}));
   }
   async function archiveCurrentWt() {
     if (!datasetId || !sample) return;
@@ -1189,7 +1257,7 @@ export function InspectionDashboard({
           ? "noDetails"
           : "";
 
-  if (inspectionMode && prefs.manualSkeleton)
+  if (prefs.manualSkeleton)
     return (
       <div
         className={`premiumDashboardPage oakWorkstationPage inspectionReferencePage ${prefs.manualSkeleton ? "pdfSkeletonMode" : ""} ${!prefs.showHistory ? "studioHideHistory" : ""} ${!prefs.showDetails ? "studioHideDetails" : ""} ${!prefs.showWorkspace ? "studioHideWorkspace" : ""}`}
@@ -1197,6 +1265,8 @@ export function InspectionDashboard({
         {prefs.manualSkeleton ? (
           <ClassicHeader
             onSwitchUser={()=>{setLoginView("login");setLoginError("");setLoginUser("");setLoginPassword("");setLoginOpen(true)}}
+            onDashboard={inspectionMode?()=>router.push('/dashboard'):undefined}
+            onInspection={!inspectionMode?()=>router.push('/'):undefined}
             onImageFilter={()=>window.dispatchEvent(new Event("lens-open-image-filter"))}
             onRegistration={()=>window.dispatchEvent(new Event("lens-open-registration"))}
             onFocus={()=>window.dispatchEvent(new Event("lens-open-focus"))}
@@ -1213,8 +1283,6 @@ export function InspectionDashboard({
             workstation
             info={info}
             operationMode={operationMode}
-            modeBusy={modeBusy}
-            onOperationMode={() => changeOperationMode()}
             onRefresh={refreshSystem}
             onUpload={() => loggedIn&&setLoader(true)}
             onLayout={() =>
@@ -1353,22 +1421,23 @@ export function InspectionDashboard({
               </div>
               <div className="inspectionControlBlock">
                 <h2>Current Business mode</h2>
-                <button
-                  className={`inspectionModeToggle ${operationMode.toLowerCase()}`}
-                  onClick={() => changeOperationMode()}
-                  disabled={modeBusy||(operationMode==='AUTO'&&(!info?.session.logged_in||info.session.role==='NoUser'))}
-                  aria-label={`Switch to ${operationMode === "AUTO" ? "Manual" : "Automatic"} operation`}
-                >
+                {modeControl ? <>
+                  <button className={`inspectionModeToggle ${operationMode.toLowerCase()}`} disabled={modeControl.busy||!loggedIn} aria-label={modeControl.action} onClick={modeControl.onClick}>
+                    {automaticActive||automaticStopping?<Square/>:<Play/>}
+                    <span><b>{modeControl.action}</b><small>{modeControl.detail}</small></span>
+                  </button>
+                  {modeControl.onSetup&&<button className="inspectionModeSetup" disabled={modeControl.busy||!loggedIn} onClick={modeControl.onSetup}>Switch to Setup</button>}
+                </> : <div className={`inspectionModeToggle modeReadout ${operationMode.toLowerCase()}`}>
                   {operationMode === "AUTO" ? <Play /> : <Pause />}
                   <span>
                     <b>{operationMode === "AUTO" ? "Automatic operation" : "Setup operation"}</b>
                     <small>
                       {operationMode === "AUTO"
-                        ? isRunning ? "Inspection cycle active" : "Ready for production"
-                        : "Operator control active"}
+                        ? isRunning || automaticActive ? "Inspection cycle active" : "Ready for production"
+                        : loggedIn ? "Start Automatic in Settings or Dashboard" : "Sign in to change mode"}
                     </small>
                   </span>
-                </button>
+                </div>}
 
                 {/* <button className="inspectionRunButton" onClick={run} disabled={isRunning||!samples.length}>{isRunning?<Loader2 className="spin"/>:<Play/>}{isRunning?`Running ${job?.completed||0}/${job?.total||samples.length}`:'Run All'}</button>
          <button className="inspectionStopButton" onClick={stop} disabled={!job||!['queued','running'].includes(job.status)}><Square/>Stop inspection</button> */}
@@ -1549,6 +1618,7 @@ export function InspectionDashboard({
                   <Camera />
                   Lens snapshot
                 </button>
+                <button onClick={openLensInFocus} disabled={!sample||!loggedIn}><Target />Focus Check</button>
                 <button onClick={inspectSelected} disabled={!sample || busy}>
                   <Target />
                   Inspect selected
@@ -1837,8 +1907,7 @@ export function InspectionDashboard({
         workstation
         info={info}
         operationMode={operationMode}
-        modeBusy={modeBusy}
-        onOperationMode={() => changeOperationMode()}
+        modeControl={modeControl}
         onRefresh={refreshSystem}
         onUpload={() => loggedIn&&setLoader(true)}
         onTrendLine={() => {if(loggedIn)setTrendPopupOpen(true)}}
@@ -2072,6 +2141,7 @@ export function InspectionDashboard({
                     <Camera />
                     Capture Image
                   </button>
+                  <button onClick={openLensInFocus} disabled={!sample||!loggedIn}><Target />Focus Check</button>
                   <button onClick={archiveCurrentWt} disabled={!sample}>
                     <FolderArchive />
                     Archive Lens

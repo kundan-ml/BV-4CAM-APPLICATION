@@ -13,6 +13,17 @@ from app.hardware.contracts import CapturedImage as CapturedImage
 
 MAX_FRAME_BYTES = 64 * 1024 * 1024
 MAX_PIXELS = 32_000_000
+CAMERA_FEATURES = {
+    "exposure_us": ("ExposureTime", "ExposureTimeAbs"),
+    "gain": ("Gain", "GainRaw"),
+    "black_level": ("BlackLevel", "BlackLevelRaw"),
+    "width": ("Width",),
+    "height": ("Height",),
+    "offset_x": ("OffsetX",),
+    "offset_y": ("OffsetY",),
+    "line_debouncer_time_us": ("LineDebouncerTime", "LineDebouncerTimeAbs"),
+    "reverse_x": ("ReverseX",),
+}
 
 
 class PylonCameraDriver:
@@ -80,24 +91,49 @@ class PylonCameraDriver:
                 continue
         return None
 
-    def _parameter(self, camera, names):
-        node = self._node(camera, names)
+    def _parameter(self, node):
         if node is None:
             return None
+        value = node.GetValue()
+        boolean = isinstance(value, bool)
+        increment = 1 if boolean else node.GetInc() if isinstance(value, int) else None
         return {
-            "value": float(node.GetValue()),
-            "min": float(node.GetMin()),
-            "max": float(node.GetMax()),
+            "value": float(value),
+            "min": 0 if boolean else float(node.GetMin()),
+            "max": 1 if boolean else float(node.GetMax()),
+            "step": increment,
             "writable": bool(self._genicam.IsWritable(node)),
         }
 
+    def _parameter_node(self, session, serial, key):
+        camera = self._camera(serial)
+        node = self._node(camera, CAMERA_FEATURES[key])
+        if key == "line_debouncer_time_us":
+            selector = self._node(camera, ("LineSelector",))
+            if selector is not None and selector.GetValue() != "Line1":
+                if not self._genicam.IsWritable(selector):
+                    return None
+                try:
+                    self._temporary_feature(session, serial, "LineSelector", "Line1")
+                except Exception:
+                    return None
+                node = self._node(camera, CAMERA_FEATURES[key])
+        return node
+
     def status(self, serial: str) -> dict:
         camera = self._camera(serial)
+        parameters = {}
+        for key in CAMERA_FEATURES:
+            with ExitStack() as session:
+                parameters[key] = self._parameter(
+                    self._parameter_node(session, serial, key)
+                )
         return {
             "serial": serial,
             "connected": True,
-            "exposure_us": self._parameter(camera, ("ExposureTime", "ExposureTimeAbs")),
-            "gain": self._parameter(camera, ("Gain", "GainRaw")),
+            "exposure_us": parameters["exposure_us"],
+            "gain": parameters["gain"],
+            "parameters": parameters,
             "width": int(camera.Width.GetValue()),
             "height": int(camera.Height.GetValue()),
         }
@@ -144,39 +180,48 @@ class PylonCameraDriver:
             raise
 
     def configure(
-        self, serial: str, exposure_us: float | None, gain: float | None
+        self, serial: str, exposure_us: float | None, gain: float | None, **parameters
     ) -> dict:
-        camera = self._camera(serial)
+        with ExitStack() as session:
+            self._apply_parameters(
+                session,
+                serial,
+                {"exposure_us": exposure_us, "gain": gain, **parameters},
+            )
+        return self.status(serial)
+
+    def _apply_parameters(self, session, serial, parameters):
         changes = []
-        for value, names in (
-            (exposure_us, ("ExposureTime", "ExposureTimeAbs")),
-            (gain, ("Gain", "GainRaw")),
-        ):
+        for key, value in parameters.items():
             if value is None:
                 continue
-            node = self._node(camera, names)
+            names = CAMERA_FEATURES[key]
+            node = self._parameter_node(session, serial, key)
             if node is None or not self._genicam.IsWritable(node):
                 raise CameraError(
                     f"{names[0]} is unavailable or read-only on this camera"
                 )
+            previous = node.GetValue()
+            if isinstance(previous, bool):
+                changes.append((node, previous, bool(value)))
+                continue
             if not isfinite(value) or not node.GetMin() <= value <= node.GetMax():
                 raise CameraError(
                     f"{names[0]} must be between {node.GetMin()} and {node.GetMax()}"
                 )
             # Validate every field before the first hardware write.
-            previous = node.GetValue()
             if isinstance(previous, int):
                 if value != int(value):
                     raise CameraError(f"{names[0]} requires a whole number")
                 increment = int(node.GetInc())
                 if increment > 0 and (int(value) - int(node.GetMin())) % increment:
                     raise CameraError(f"{names[0]} requires increments of {increment}")
-            changes.append((node, previous, value))
+            changes.append((node, previous, type(previous)(value)))
         applied = []
         try:
             for node, previous, value in changes:
                 applied.append((node, previous))
-                node.SetValue(int(value) if isinstance(previous, int) else value)
+                node.SetValue(value)
         except Exception as error:
             rollback_failed = False
             for node, previous in reversed(applied):
@@ -190,7 +235,6 @@ class PylonCameraDriver:
                     "Camera parameter update failed; rollback incomplete. Camera disconnected; verify settings before reconnecting."
                 ) from error
             raise CameraError(f"Camera rejected parameter update: {error}") from error
-        return self.status(serial)
 
     def _feature(self, serial, name):
         node = self._node(self._camera(serial), (name,))

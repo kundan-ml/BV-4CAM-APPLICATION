@@ -286,7 +286,7 @@ class ApiContractTests(unittest.TestCase):
                 ):
                     environment.pop(key)
             environment["LENS_DATA_DIR"] = directory
-            # Strip only the explicitly added model configuration API/fields.
+            # Strip only the explicitly added APIs and fields.
             # All pre-existing routes and contracts must keep the original hash.
             script = """
 import hashlib,json
@@ -298,13 +298,14 @@ for path in list(s['paths']):
         s['paths'].pop(path)
 for name in hardware_schemas:
     s['components']['schemas'].pop(name)
-for field in ('inspection_model_type','ml_model_type'):
+for field in ('inspection_model_type','ml_model_type','output_directory'):
     s['components']['schemas']['SystemSettings']['properties'].pop(field)
 s['components']['schemas']['DefectPrediction']['properties'].pop('source_engine')
+s['components']['schemas']['CameraSlot']['properties'].pop('reverse_x')
 s['paths'].pop('/api/v1/config/ml-models/{model_type}')
-for path in ('/api/v1/auth/desktop-exit-ticket','/api/v1/auth/desktop-exit/validate'):
+for path in ('/api/v1/auth/desktop-exit-ticket','/api/v1/auth/desktop-exit/validate','/api/v1/system/output-location','/api/v1/actions/lens-snapshot','/api/v1/setup/focus/import-snapshot','/api/v1/setup/focus/cameras','/api/v1/setup/focus/live/{head}'):
     s['paths'].pop(path)
-for name in ('ClassificationClass','ClassificationConfig','MLConfig','ModelConfiguration-Input','ModelConfiguration-Output'):
+for name in ('ClassificationClass','ClassificationConfig','MLConfig','ModelConfiguration-Input','ModelConfiguration-Output','LensSnapshotRequest','Body_import_lens_snapshot_api_v1_setup_focus_import_snapshot_post','LiveFocusRequest'):
     s['components']['schemas'].pop(name)
 print(hashlib.sha256(json.dumps(s,sort_keys=True,separators=(',',':')).encode()).hexdigest())
 """

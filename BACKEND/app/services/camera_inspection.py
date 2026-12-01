@@ -47,7 +47,10 @@ def prepare_capture(metadata, image, head, target: Path):
 
 
 def prepare_capture_set(
-    frames: list[tuple[ImageFrame, CapturedImage, Path]], head: int
+    frames: list[tuple[ImageFrame, CapturedImage, Path]],
+    head: int,
+    *,
+    automatic: bool = False,
 ) -> tuple[DatasetManifest, SampleRecord]:
     """Stage all actual illuminations as one lens, advancing position only once."""
     if not frames or len({metadata.channel for metadata, _, _ in frames}) != len(
@@ -89,7 +92,7 @@ def prepare_capture_set(
         id=sample_id,
         position=position,
         wt_index=1,
-        category="Hardware test",
+        category="Automatic camera inspection" if automatic else "Hardware test",
         base_name=filename.removesuffix(".png"),
         metadata=FilenameMetadata(
             machine=f"Camera {frames[0][0].serial}"

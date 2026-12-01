@@ -37,6 +37,7 @@ class CameraSlot(BaseModel):
     offset_x: int = Field(default=0, ge=0, le=2455)
     offset_y: int = Field(default=0, ge=0, le=2057)
     line_debouncer_time_us: int = Field(default=0, ge=0, le=100)
+    reverse_x: bool = False
     led_channel: int = Field(default=1, ge=1, le=16)
     pulse_width_us: int = Field(default=100, ge=0, le=200000)
     current_a: float = Field(default=0.45, ge=0, le=4, allow_inf_nan=False)

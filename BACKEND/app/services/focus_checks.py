@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import BinaryIO
 
 from app.algorithms.focus.measurements import image_metrics
 from app.core.roles import ROLE_RANK
@@ -84,7 +85,7 @@ def configuration_payload(config: FocusConfig) -> dict:
 
 
 def evaluate(
-    path: str,
+    path: str | BinaryIO,
     channel: str,
     tab: str,
     config: FocusConfig,

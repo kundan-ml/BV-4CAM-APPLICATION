@@ -41,9 +41,9 @@ def parse_inspection_filename(filename: str) -> tuple[str, str, FilenameMetadata
             FilenameMetadata(),
         )
     lower = filename.lower()
-    if lower.endswith(".bmp"):
-        without_bmp = filename[:-4]
-        if "." in without_bmp:
-            base, channel = without_bmp.rsplit(".", 1)
+    if lower.endswith((".bmp", ".png")):
+        stem = filename[:-4]
+        if "." in stem:
+            base, channel = stem.rsplit(".", 1)
             return base, channel.lower(), FilenameMetadata()
     return Path(filename).stem, "default", FilenameMetadata()

@@ -397,9 +397,14 @@ try:
     assert emulated, 'No explicit emulator device; no physical camera will be opened'
     serial=emulated[0]['serial']
     state=driver.connect(serial)
-    updated=driver.configure(serial, 500.0, None)
+    width=state['parameters']['width']
+    target_width=int(width['value'])-width['step']
+    updated=driver.configure(serial, 500.0, None, width=target_width, reverse_x=True)
     assert updated['exposure_us']['value']==500.0
+    assert updated['parameters']['reverse_x']['value']==1
+    assert updated['parameters']['width']['value']==target_width
     frame=driver.capture(serial)
+    assert frame.width==target_width
     assert Image.open(BytesIO(frame.png)).size==(frame.width,frame.height)
     camera=driver._camera(serial)
     sdk=driver._sdk()
@@ -679,7 +684,7 @@ class CameraApiTests(unittest.TestCase):
         self.stack.enter_context(
             patch.object(settings, "storage_root", self.temporary.name)
         )
-        from app.api.endpoints import hardware
+        from app.api.endpoints import focus, hardware
         from app.services import jobs, system_state
 
         self.routes = hardware
@@ -708,6 +713,7 @@ class CameraApiTests(unittest.TestCase):
         )
         app = FastAPI()
         app.include_router(hardware.router)
+        app.include_router(focus.router)
         self.client = self.stack.enter_context(TestClient(app))
         self.addCleanup(shutdown_workers)
 
@@ -740,6 +746,32 @@ class CameraApiTests(unittest.TestCase):
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(Image.open(io.BytesIO(preview.content)).size, (20, 12))
         self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
+
+    def test_focus_snap_evaluates_connected_camera_and_head_without_history(self):
+        self.station.save(four_camera_config())
+        self.station.connect_head(1)
+        camera = next(item for item in self.station.config().cameras if item.channel == "n")
+        self.identity = UserSession(username="operator", role="Operator", logged_in=True)
+        self.assertEqual(self.client.get("/setup/focus/cameras").status_code, 200)
+        for request, expected in [("general", {"n"}), ("lens", {"h", "d", "n", "p"})]:
+            body = {"tab": request}
+            if request == "general":
+                body["camera_id"] = camera.id
+            response = self.client.post("/setup/focus/live/1", json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertEqual({row["channel"] for row in result["frames"]}, expected)
+            self.assertEqual({row["channel"] for row in result["results"]}, expected)
+            for row in result["results"]:
+                self.assertEqual(row["raw"]["brightness"], 120)
+            for frame in result["frames"]:
+                preview = self.client.get(f"/hardware/cameras/{frame['camera_id']}/preview?sequence={frame['sequence']}")
+                self.assertEqual(preview.status_code, 200)
+        self.assertEqual(self.client.post("/setup/focus/live/2", json={"tab": "general", "camera_id": camera.id}).status_code, 422)
+        with patch.object(self.state, "MODE", "AUTO"):
+            self.assertEqual(self.client.post("/setup/focus/live/1", json={"tab": "general"}).status_code, 409)
+        self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
+        self.assertFalse((Path(self.temporary.name) / "uploads").exists())
 
     def test_head_profile_and_snap_keep_history_unchanged(self):
         response = self.client.get("/hardware/profiles")
@@ -864,6 +896,75 @@ class CameraApiTests(unittest.TestCase):
         inspect.assert_not_called()
         self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
         self.assertEqual(list(Path(self.temporary.name).glob("uploads/*/*.png")), [])
+
+    def test_automatic_inspection_drains_current_frame_and_publishes_fresh_results(self):
+        from app.core.camera_operations import AutomaticCameraRun
+        from app.engines.registry import engines
+        from app.services import jobs
+
+        self.station.save(four_camera_config())
+        self.identity = UserSession(username="operator", role="Operator", logged_in=True)
+        runtime = AutomaticCameraRun()
+        entered, release = threading.Event(), threading.Event()
+        batches = []
+
+        def infer(sources):
+            batches.append(dict(sources))
+            if len(batches) == 2:
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError("fixture release")
+            return {"status": "NOK", "defects": [], "measurements": {}}
+
+        model = Mock()
+        model.inspect_lens.side_effect = infer
+        with (
+            patch.object(self.routes, "automatic_camera", runtime),
+            patch("app.core.camera_operations.automatic_camera", runtime),
+            patch.object(engines, "get", return_value=model),
+            patch.object(self.routes.storage_service, "enqueue_store"),
+        ):
+            started = self.client.post("/hardware/automatic")
+            self.assertEqual(started.status_code, 202, started.text)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(self.client.post("/hardware/automatic").status_code, 409)
+                running = self.client.get("/hardware/automatic").json()
+                self.assertEqual((running["mode"], running["completed"]), ("AUTO", 1))
+                stopped = self.client.delete("/hardware/automatic")
+                self.assertEqual(stopped.json()["status"], "stopping")
+            finally:
+                release.set()
+                self.client.portal.call(runtime.shutdown)
+            finished = self.client.get("/hardware/automatic").json()
+        self.assertEqual((finished["status"], finished["mode"], finished["completed"]), ("idle", "SETUP", 2))
+        self.assertEqual(len(batches), 2)
+        self.assertEqual(set(batches[0]), {"h", "d", "n", "p"})
+        self.assertTrue(set(batches[0].values()).isdisjoint(batches[1].values()))
+        live_results = jobs.live_snapshot()["results"][-2:]
+        self.assertEqual([row["position"] for row in live_results], [1, 2])
+        self.assertTrue(all(row["category"] == "Automatic camera inspection" for row in live_results))
+
+    def test_automatic_start_requires_operator_and_complete_assignments(self):
+        from app.core.camera_operations import AutomaticCameraRun
+
+        self.identity = UserSession()
+        self.assertEqual(self.client.post("/hardware/automatic").status_code, 403)
+        self.assertEqual(self.client.delete("/hardware/automatic").status_code, 403)
+        self.identity = UserSession(username="operator", role="Operator", logged_in=True)
+        runtime = AutomaticCameraRun()
+
+        async def finish():
+            await runtime.task
+
+        with patch.object(self.routes, "automatic_camera", runtime):
+            started = self.client.post("/hardware/automatic")
+            self.assertEqual(started.status_code, 202, started.text)
+            self.client.portal.call(finish)
+            failed = self.client.get("/hardware/automatic").json()
+        self.assertEqual((failed["status"], failed["mode"], failed["completed"]), ("failed", "SETUP", 0))
+        self.assertIn("four enabled camera assignments", failed["error"])
+        self.assertFalse(self.station.connected)
 
     def test_group_staging_failure_cleans_every_preallocated_source(self):
         from app.services import camera_inspection

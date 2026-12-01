@@ -264,6 +264,21 @@ not embedded in installers. [TensorFlow installation guidance](https://www.tenso
 describes platform/GPU limitations. Existing accounts, history and defaults are
 not overwritten by adding this model.
 
+## Storage location and Focus Check
+
+In **Setup**, open **Settings → General & storage** and set **Output folder**
+to an absolute path on the inspection PC. New inspection originals, lens
+snapshot ZIPs, image-storage recordings, Focus exports and desktop downloads
+use subfolders there. The station keeps its accounts and result catalogs in its
+existing data directory. Existing images stay readable at their saved paths.
+
+Use **Focus Check** on the selected lens, or **Open snapshot ZIP** in Focus.
+Focus also accepts individual BMP, TIFF and camera PNG images, and can snap
+a connected head in Setup. Run a check on the available illuminations. A
+Service or Administrator can edit shared or per-camera evaluation limits
+and apply exposure and gain to connected cameras in Setup. Calibrated jig
+measurements require the station's ImageComparingTool procedure and calibration.
+
 ## Offline hardware commissioning
 
 The camera and backend run on the **same Windows/Linux PC**. Open **Settings →
@@ -337,6 +352,17 @@ acquisition/encoding span. PLC/trigger integration and timing validation are
 still required for a moving production line. A four-image preview set must fit
 the shared 96 MiB cache, otherwise capture fails explicitly without partial output.
 HALCON remains subject to a valid installation, bridge and licence on the camera PC.
+
+### Automatic camera inspection
+
+Sign in, open **Dashboard**, and select **Start Automatic**. The backend connects
+the lowest-numbered head with four enabled illumination assignments. It captures a
+fresh four-camera set for each inspection using the selected station engine and
+publishes each completed lens to the live dashboard and WT History. The run
+continues when you leave the Dashboard. **Stop Automatic** finishes the current
+inspection and switches the station to Setup. A capture or engine error stops the
+run and appears on the Dashboard. The landing page displays the operating mode.
+
 Rebuild the Windows application to include these source changes; no existing
 installer is modified by editing this checkout.
 

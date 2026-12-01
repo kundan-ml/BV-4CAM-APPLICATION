@@ -85,9 +85,18 @@ class HardwareStation:
 
     def configure(self, camera_id, parameters):
         camera = self.assignment(camera_id)
-        status = self.driver.configure(
-            camera.serial, parameters.exposure_us, parameters.gain
-        )
+        try:
+            status = self.driver.configure(
+                camera.serial,
+                parameters.exposure_us,
+                parameters.gain,
+                **parameters.model_dump(
+                    exclude={"exposure_us", "gain"}, exclude_none=True
+                ),
+            )
+        except Exception:
+            self._refresh_connections([camera])
+            raise
         self.connected[camera_id] = status
         return status
 
@@ -132,6 +141,21 @@ class HardwareStation:
                 f"Head {head} connection failed: {error}{detail}"
             ) from error
         return self.snapshot()
+
+    def connect_automatic_head(self) -> int:
+        assignments = self.config().cameras
+        for head in range(1, 5):
+            channels = {
+                item.channel
+                for item in assignments
+                if item.enabled and item.head == head
+            }
+            if channels == {"h", "d", "n", "p"}:
+                self.connect_head(head)
+                return head
+        raise CameraError(
+            "Save four enabled camera assignments for one head in Settings → Hardware"
+        )
 
     def disconnect_head(self, head: int) -> dict:
         errors = []
@@ -197,6 +221,14 @@ class HardwareStation:
         metadata = self._frame_metadata(camera, image)
         self._publish_previews([(metadata, image)])
         return metadata, image
+
+    def capture_focus(self, head: int, camera_id: str | None, timeout_ms: int):
+        if camera_id is not None:
+            if self.assignment(camera_id).head != head:
+                raise CameraError("The selected camera belongs to another head")
+            return [self.capture(camera_id, timeout_ms)]
+        capture, images = self.capture_head(head, timeout_ms)
+        return list(zip(capture.frames, images, strict=True))
 
     def capture_head(
         self, head: int, timeout_ms: int = 3000

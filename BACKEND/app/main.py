@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.core.browser_lifecycle import router as browser_router
 from app.core.browser_lifecycle import tabs
+from app.core.camera_operations import automatic_camera
 from app.core.config import settings
 from app.core.request_budget import RequestBudgetMiddleware
 from app.core.workers import WorkLane, run_worker, shutdown_workers
@@ -50,6 +51,7 @@ async def shutdown_inspection_runtime():
     """A failed model cleanup must not skip recording drain or executor teardown."""
     failures = []
     for callback in (
+        automatic_camera.shutdown,
         stop_jobs,
         lambda: run_worker(WorkLane.CAMERA, close_hardware),
         lambda: asyncio.to_thread(engines.close),

@@ -88,3 +88,7 @@
 @media(max-width:650px){.settingsManualWindow{height:100dvh}.settingsManualTabs{padding:0 8px}.settingsManualTabs button{padding:0 8px}.settingsManualTabs>span{font-size:8px}.settingsManualWindow .settingsFields{grid-template-rows:auto}.settingsTimingFields{grid-template-columns:1fr;align-content:start}.settingsTimingInputs{min-height:280px}.settingsTimingPreview{min-height:400px}.settingsTimingNotice{margin-top:4px}}
 @media(max-width:430px){.settingsManualTabs>span{display:none}.settingsImageFormat label span{font-size:9px}.settingsTimeoutRows.many-positions{grid-template-columns:1fr}}
 @media(max-height:560px) and (min-width:651px){.settingsManualWindow .settingsFields{grid-template-rows:auto;align-content:start}.settingsTimingInputs{min-height:340px}.settingsTimingPreview{min-height:380px}}
+.settingsOutputFolder{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:5px;align-items:end}
+.settingsOutputFolder button{display:grid;place-items:center;min-height:34px;border:1px solid var(--border);border-radius:5px;background:var(--surface-elevated);color:var(--text-primary)}
+.settingsOutputFolder button:disabled{opacity:.5}
+.settingsOutputFolder button svg{width:16px;height:16px}

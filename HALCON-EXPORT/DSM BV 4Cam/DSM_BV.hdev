@@ -1448,6 +1448,22 @@
 <c></c>
 <c></c>
 <c>*----------------------------Particle Inclusion---------------------------------*</c>
+<c>* The particle and surface checks need one nonempty lens region in each channel used for Dark Field scaling.</c>
+<l>if (Enable_ParticleInclusion or Enable_SurfaceImperfection)</l>
+<l>    count_obj (AccurateLensLocationDF, DarkFieldRegionCount)</l>
+<l>    count_obj (RoughLensLocation, ReferenceRegionCount)</l>
+<l>    HasLensGeometry := false</l>
+<l>    if (DarkFieldRegionCount = 1 and ReferenceRegionCount = 1)</l>
+<l>        area_center (AccurateLensLocationDF, DarkFieldArea, DarkFieldRow, DarkFieldColumn)</l>
+<l>        area_center (RoughLensLocation, ReferenceArea, ReferenceRow, ReferenceColumn)</l>
+<l>        HasLensGeometry := DarkFieldArea &gt; 0 and ReferenceArea &gt; 0</l>
+<l>    endif</l>
+<l>    if (not HasLensGeometry)</l>
+<l>        IsPass := false</l>
+<l>        ResultString := ResultString + '\nFail: Lens Geometry Unavailable for Dark Field Inspection'</l>
+<l>        return ()</l>
+<l>    endif</l>
+<l>endif</l>
 <c>**Parameters</c>
 <l>DarkPI_Diameter_min     := 7.5</l>
 <l>DarkPI_MeanGrayBF_max   := 155</l>

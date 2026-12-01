@@ -6,8 +6,11 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi import Path as PathParameter
 
 from app.api.dependencies import _require, _require_setup
-from app.core.camera_operations import camera_inspection, camera_inspection_active
-from app.core.config import settings
+from app.core.camera_operations import (
+    automatic_camera,
+    camera_inspection,
+    camera_inspection_active,
+)
 from app.core.workers import WorkLane, run_worker
 from app.engines.selection import selected_ml_engine
 from app.hardware.profiles import commissioning_profiles
@@ -38,6 +41,7 @@ from app.services.jobs import (
     manual_baseline,
     publish_single_inspection,
 )
+from app.services.output_storage import output_folder
 
 router = APIRouter(prefix="/hardware", tags=["Hardware commissioning"])
 
@@ -49,7 +53,8 @@ def require_idle():
         or any(not task.done() for task in TASKS.values())
     ):
         raise HTTPException(
-            409, "Wait for inspection to finish before testing or changing hardware"
+            409,
+            "Stop automatic inspection or wait for the current inspection to finish",
         )
 
 
@@ -190,6 +195,59 @@ async def inspect_head(
     return await _inspect_capture(req, head=head)
 
 
+@router.get("/automatic")
+async def automatic_inspection_status():
+    _require("Operator")
+    return {**automatic_camera.snapshot(), "mode": state.MODE}
+
+
+@router.post("/automatic", status_code=202)
+async def start_automatic_inspection():
+    _require("Operator")
+    require_idle()
+    check_job_admission()
+    automatic_camera.start(_run_automatic_inspection)
+    return await automatic_inspection_status()
+
+
+@router.delete("/automatic", status_code=202)
+async def stop_automatic_inspection():
+    _require("Operator")
+    if automatic_camera.active:
+        automatic_camera.stopping = True
+    return await automatic_inspection_status()
+
+
+async def _run_automatic_inspection():
+    req = HeadInspectionRequest()
+    try:
+        if automatic_camera.stopping:
+            return
+        head = await call_camera("connect_automatic_head")
+        automatic_camera.head = head
+        if automatic_camera.stopping:
+            return
+        state.MODE = "AUTO"
+        state.add_log("info", f"Head {head}: automatic camera inspection started")
+        while not automatic_camera.stopping:
+            await _inspect_camera_frame(req, head=head, automatic=True)
+            automatic_camera.completed += 1
+            await compact_completed_jobs()
+    except Exception as error:
+        automatic_camera.error = (
+            str(error.detail) if isinstance(error, HTTPException) else str(error)
+        )
+        state.add_log(
+            "error", f"Automatic camera inspection stopped: {automatic_camera.error}"
+        )
+    finally:
+        if automatic_camera.stopping:
+            state.MODE = "SETUP"
+            state.add_log(
+                "info", "Automatic camera inspection stopped. Mode changed to SETUP"
+            )
+
+
 async def _inspect_capture(
     req: CameraInspectionRequest,
     *,
@@ -201,89 +259,103 @@ async def _inspect_capture(
     require_idle()
     check_job_admission()
     with camera_inspection():
-        async with frame_transaction():
-            group = None
-            if head is None:
-                metadata, image = await call_camera(
-                    "capture", camera_id, req.timeout_ms
-                )
-                assignment = await call_camera("assignment", camera_id)
-                head = assignment.head
-                frames = [(metadata, image)]
-            else:
-                group, images = await call_camera("capture_head", head, req.timeout_ms)
-                frames = list(zip(group.frames, images, strict=True))
-            engine = selected_ml_engine() if req.engine == "ml" else None
-            frame_id = uuid.uuid4().hex[:12]
-            root = settings.storage_path / "uploads" / frame_id
-            sources = [
-                (
-                    metadata,
-                    image,
-                    root / f"Camera{metadata.serial}_{frame_id}.{metadata.channel}.png",
-                )
-                for metadata, image in frames
-            ]
-            keep_source = False
-            try:
-                manifest, sample = await run_frame_step(
-                    captures.prepare_capture_set, sources, head
-                )
-                rows = await run_frame_step(
-                    inspect_sample,
-                    sample,
-                    engine_name=engine,
-                    allow_partial=group is None,
-                )
-                by_channel = {metadata.channel: metadata for metadata, _ in frames}
-                for row in rows:
-                    metadata = by_channel[row.channel]
-                    row.measurements["width_px"] = metadata.width
-                    row.measurements["height_px"] = metadata.height
-                    row.measurements["camera_serial"] = metadata.serial
-                    row.measurements["captured_at"] = metadata.captured_at
-                    if group is not None:
-                        row.measurements.update(
-                            capture_group=group.capture_id,
-                            capture_span_ms=group.capture_span_ms,
-                            acquisition_mode=group.acquisition_mode,
-                            inspection_scope="four-illumination-test",
-                        )
-                result = captures.inspection_result(manifest, sample, rows)
-                baseline = await manual_baseline(manifest)
-                # Accepted durable writes can finish after cancellation. Once
-                # they begin, never remove a source possibly referenced by them.
-                keep_source = True
-                await run_frame_step(
-                    captures.commit_capture, manifest, sample, result, head
-                )
-                await run_recording_step(
-                    storage_service.enqueue_store, manifest, sample, result
-                )
-                publish_single_inspection(manifest, result, baseline)
-            except HTTPException:
-                raise
-            except Exception as error:
-                state.add_log("error", f"Camera inspection failed: {error}")
-                if isinstance(error, ValueError):
-                    raise HTTPException(422, str(error)) from error
-                raise HTTPException(
-                    503, f"Camera inspection failed: {error}"
-                ) from error
-            finally:
-                if not keep_source:
-                    # The request owns these private filenames even if cancelled
-                    # while its accepted IO step is finishing on another thread.
-                    for _, _, path in sources:
-                        await run_worker(WorkLane.IO, path.unlink, missing_ok=True)
-            state.add_log(
-                "info",
-                f"Head {head} · {','.join(by_channel)} · P{result.position} · {result.status} · "
-                + (
-                    "sequential four-camera test"
-                    if group
-                    else "available-illumination test"
-                ),
-            )
+        result = await _inspect_camera_frame(req, camera_id=camera_id, head=head)
     await compact_completed_jobs()
+    return result
+
+
+async def _inspect_camera_frame(
+    req: CameraInspectionRequest,
+    *,
+    camera_id: str | None = None,
+    head: int | None = None,
+    automatic: bool = False,
+) -> SampleInspection:
+    async with frame_transaction():
+        group = None
+        if head is None:
+            metadata, image = await call_camera("capture", camera_id, req.timeout_ms)
+            assignment = await call_camera("assignment", camera_id)
+            head = assignment.head
+            frames = [(metadata, image)]
+        else:
+            group, images = await call_camera("capture_head", head, req.timeout_ms)
+            frames = list(zip(group.frames, images, strict=True))
+        engine = selected_ml_engine() if req.engine == "ml" else None
+        frame_id = uuid.uuid4().hex[:12]
+        root = output_folder("Inspection Images", "uploads") / frame_id
+        sources = [
+            (
+                metadata,
+                image,
+                root / f"Camera{metadata.serial}_{frame_id}.{metadata.channel}.png",
+            )
+            for metadata, image in frames
+        ]
+        keep_source = False
+        try:
+            manifest, sample = await run_frame_step(
+                captures.prepare_capture_set, sources, head, automatic=automatic
+            )
+            keep_source = bool(state.SYSTEM_SETTINGS.output_directory)
+            rows = await run_frame_step(
+                inspect_sample,
+                sample,
+                engine_name=engine,
+                allow_partial=group is None,
+            )
+            by_channel = {metadata.channel: metadata for metadata, _ in frames}
+            for row in rows:
+                metadata = by_channel[row.channel]
+                row.measurements["width_px"] = metadata.width
+                row.measurements["height_px"] = metadata.height
+                row.measurements["camera_serial"] = metadata.serial
+                row.measurements["captured_at"] = metadata.captured_at
+                if group is not None:
+                    row.measurements.update(
+                        capture_group=group.capture_id,
+                        capture_span_ms=group.capture_span_ms,
+                        acquisition_mode=group.acquisition_mode,
+                        inspection_scope=(
+                            "automatic-four-illumination"
+                            if automatic
+                            else "four-illumination-test"
+                        ),
+                    )
+            result = captures.inspection_result(manifest, sample, rows)
+            baseline = await manual_baseline(manifest)
+            # Accepted durable writes can finish after cancellation. Once
+            # they begin, never remove a source possibly referenced by them.
+            keep_source = True
+            await run_frame_step(
+                captures.commit_capture, manifest, sample, result, head
+            )
+            await run_recording_step(
+                storage_service.enqueue_store, manifest, sample, result
+            )
+            publish_single_inspection(manifest, result, baseline)
+        except HTTPException:
+            raise
+        except Exception as error:
+            state.add_log("error", f"Camera inspection failed: {error}")
+            if isinstance(error, ValueError):
+                raise HTTPException(422, str(error)) from error
+            raise HTTPException(503, f"Camera inspection failed: {error}") from error
+        finally:
+            if not keep_source:
+                # The request owns these private filenames even if cancelled
+                # while its accepted IO step is finishing on another thread.
+                for _, _, path in sources:
+                    await run_worker(WorkLane.IO, path.unlink, missing_ok=True)
+        state.add_log(
+            "info",
+            f"Head {head} · {','.join(by_channel)} · P{result.position} · {result.status} · "
+            + (
+                "automatic four-camera inspection"
+                if automatic
+                else "four-camera test"
+                if group
+                else "available-illumination test"
+            ),
+        )
     return result

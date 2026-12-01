@@ -362,6 +362,29 @@ fn close_request(url: &tauri::Url) -> bool {
 }
 
 fn record_download(webview: tauri::Webview, event: tauri::webview::DownloadEvent<'_>) -> bool {
+    if let tauri::webview::DownloadEvent::Requested { destination, .. } = event {
+        let services = webview.app_handle().state::<Arc<Services>>();
+        let port = services.backend_port.load(Ordering::Acquire);
+        return match workspace::download_destination(port, destination) {
+            Ok(Some(path)) => {
+                *destination = path;
+                true
+            }
+            Ok(None) => true,
+            Err(error) => {
+                if let Ok(root) = data_directory(webview.app_handle()) {
+                    if let Ok(mut log) = OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(root.join("logs/desktop.log"))
+                    {
+                        let _ = writeln!(log, "Download failed: {error}");
+                    }
+                }
+                false
+            }
+        };
+    }
     if let tauri::webview::DownloadEvent::Finished { path, success, .. } = event {
         if let Ok(root) = data_directory(webview.app_handle()) {
             if let Ok(mut log) = OpenOptions::new()

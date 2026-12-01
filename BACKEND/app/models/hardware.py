@@ -53,11 +53,20 @@ class CameraParameters(BaseModel):
         default=None, gt=0, le=10_000_000, allow_inf_nan=False
     )
     gain: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
+    black_level: float | None = Field(default=None, allow_inf_nan=False)
+    width: int | None = Field(default=None, ge=1)
+    height: int | None = Field(default=None, ge=1)
+    offset_x: int | None = Field(default=None, ge=0)
+    offset_y: int | None = Field(default=None, ge=0)
+    line_debouncer_time_us: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    reverse_x: bool | None = None
 
     @model_validator(mode="after")
     def require_parameter(self):
-        if self.exposure_us is None and self.gain is None:
-            raise ValueError("Provide exposure or gain to update the camera")
+        if not self.model_dump(exclude_none=True):
+            raise ValueError("Provide at least one camera parameter")
         return self
 
 
