@@ -17,6 +17,8 @@ import '@/app/settings-manual.css';
 type SystemSettingsPayload=MachineSettings;
 
 type SettingsDraft={
+  inspection_pipeline:('detection'|'classification'|'rule-based')[];
+  pipeline_execution:'all'|'filter';
   inspection_model_type:'rule-based'|'ml'|'both';
   ml_model_type:MLModelType;
   plc_ams_net_id:string;
@@ -34,6 +36,8 @@ type SettingsDraft={
 
 function toDraft(settings:SystemSettingsPayload):SettingsDraft{
   return {
+    inspection_pipeline:settings.inspection_pipeline|| (settings.inspection_model_type==='both'?[settings.ml_model_type||'detection','rule-based']:settings.inspection_model_type==='ml'?[settings.ml_model_type||'detection']:['rule-based']),
+    pipeline_execution:settings.pipeline_execution||'all',
     inspection_model_type:settings.inspection_model_type||'rule-based',
     ml_model_type:settings.ml_model_type||'detection',
     plc_ams_net_id:settings.plc_ams_net_id,
@@ -61,6 +65,7 @@ function validDottedAddress(value:string,partCount:number){
 }
 
 function validate(draft:SettingsDraft,original:SettingsDraft):string|null{
+  if(!draft.inspection_pipeline.length)return 'Select at least one inspection model.';
   if(!draft.plc_ams_net_id.trim())return 'Enter the PLC AMS-Net ID.';
   if(draft.plc_ams_net_id!==original.plc_ams_net_id&&!validDottedAddress(draft.plc_ams_net_id,6))return 'PLC AMS-Net ID must contain six numbers from 0 to 255.';
   if(!validWholeNumber(draft.plc_port,1,65535))return 'PLC port must be from 1 to 65535.';
@@ -86,6 +91,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   const[notice,setNotice]=useState('');
   const[tab,setTab]=useState<'general'|'timing'|'inspection'|'hardware'>('general');
   const[configOpen,setConfigOpen]=useState(false);
+  const[configurationModel,setConfigurationModel]=useState<MLModelType>('detection');
   const[hardwareAutomaticBlock,setHardwareAutomaticBlock]=useState('');
   const[folderPicker,setFolderPicker]=useState(false);
   const[folders,setFolders]=useState<Awaited<ReturnType<typeof api.localFolders>>|null>(null);
@@ -278,15 +284,20 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         setError('Switch to Setup mode and sign in as Service or Administrator to apply machine settings.');
         return;
       }
-      const changedKeys=(Object.keys(draft) as (keyof SettingsDraft)[]).filter(key=>draft[key]!==original[key]);
+      const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+      const changedKeys=(Object.keys(draft) as (keyof SettingsDraft)[]).filter(key=>!same(draft[key],original[key]));
       const latestDraft=toDraft(latestSettings);
-      const conflictingKey=changedKeys.find(key=>latestDraft[key]!==original[key]&&latestDraft[key]!==draft[key]);
+      const conflictingKey=changedKeys.find(key=>!same(latestDraft[key],original[key])&&!same(latestDraft[key],draft[key]));
       if(conflictingKey){
         setError('This setting changed in another session. Reopen Settings to review the latest value.');
         return;
       }
       const payload:SystemSettingsPayload={
         ...latestSettings,
+        ...(changedKeys.includes('inspection_pipeline')||changedKeys.includes('pipeline_execution')?{
+          inspection_pipeline:changedKeys.includes('inspection_pipeline')?draft.inspection_pipeline:latestDraft.inspection_pipeline,
+          pipeline_execution:changedKeys.includes('pipeline_execution')?draft.pipeline_execution:latestDraft.pipeline_execution,
+        }:{}),
         ...(changedKeys.includes('inspection_model_type')?{inspection_model_type:draft.inspection_model_type}:{}),
         ...(changedKeys.includes('ml_model_type')?{ml_model_type:draft.ml_model_type}:{}),
         ...(changedKeys.includes('plc_ams_net_id')?{plc_ams_net_id:draft.plc_ams_net_id.trim()}:{}),
@@ -385,25 +396,29 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         </div>
         {tab==='timing'&&<TimingPanel draft={draft} capacity={system?.settings.wt_capacity||16} disabled={!editable||saving} patch={patch}/>}
         {tab==='hardware'&&<HardwarePanel editable={editable&&!saving} onAutomaticBlockChange={setHardwareAutomaticBlock}/>}
-        {tab==='inspection'&&configOpen&&<MLConfigurationEditor modelType={draft.ml_model_type} editable={editable&&!saving} onClose={()=>setConfigOpen(false)}/>}
+        {tab==='inspection'&&configOpen&&<MLConfigurationEditor modelType={configurationModel} editable={editable&&!saving} onClose={()=>setConfigOpen(false)}/>}
         {tab==='inspection'&&!configOpen&&<div className="settingsInspectionFields">
           <div className="settingsInspectionHeading"><small>INSPECTION ENGINE</small><h3>Choose how each lens is inspected</h3><p>Applies to folder inspections, individual lenses and camera frame requests.</p></div>
           <fieldset className="settingsModelOptions" disabled={!editable||saving}>
-            <legend className="sr-only">Inspection model type</legend>
+            <legend className="sr-only">Select inspection models</legend>
             {([
               {value:'rule-based',label:'Rule-based',detail:'HALCON rules and measurements',Icon:ScanLine},
-              {value:'ml',label:'ML',detail:draft.ml_model_type==='classification'?'TensorFlow · Image classification':'Epoch-26 · YOLO detection',Icon:BrainCircuit},
-              {value:'both',label:'Both',detail:'HALCON + ML on the same lens',Icon:Layers3},
-            ] as const).map(({value,label,detail,Icon})=><label key={value} className={`settingsModelOption ${draft.inspection_model_type===value?'selected':''}`}>
-              <input type="radio" name="inspection-model-type" value={value} checked={draft.inspection_model_type===value} onChange={()=>patch('inspection_model_type',value)}/>
+              {value:'detection',label:'ML detection',detail:'YOLO · Defect detection and regions',Icon:BrainCircuit},
+              {value:'classification',label:'Classification',detail:'TensorFlow · Lens classification',Icon:Layers3},
+            ] as const).map(({value,label,detail,Icon})=><label key={value} className={`settingsModelOption ${draft.inspection_pipeline.includes(value)?'selected':''}`}>
+              <input type="checkbox" aria-label={`Enable ${label}`} value={value} checked={draft.inspection_pipeline.includes(value)} disabled={draft.inspection_pipeline.length===1&&draft.inspection_pipeline.includes(value)} onChange={()=>patch('inspection_pipeline',draft.inspection_pipeline.includes(value)?draft.inspection_pipeline.filter(stage=>stage!==value):[...draft.inspection_pipeline,value])}/>
               <Icon aria-hidden="true"/><b>{label}</b><span>{detail}</span><i aria-hidden="true"/>
             </label>)}
           </fieldset>
+          <section className="settingsPipeline" aria-label="Inspection ranking">
+            <div className="settingsPipelineHeading"><b>Execution order</b><select aria-label="Pipeline execution" value={draft.pipeline_execution} disabled={!editable||saving} onChange={event=>patch('pipeline_execution',event.target.value as 'all'|'filter')}><option value="all">Run all selected models</option><option value="filter">Filter chain · stop on NOK</option></select></div>
+            <ol>{draft.inspection_pipeline.map((stage,index)=><li key={stage}><span className="settingsPipelineRank">{index+1}</span><strong>{stage==='detection'?'ML detection':stage==='classification'?'Classification':'Rule-based · HALCON'}</strong><button type="button" aria-label={`Move ${stage} earlier`} disabled={!editable||saving||index===0} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index-1],order[index]]=[order[index],order[index-1]];patch('inspection_pipeline',order)}}>↑</button><button type="button" aria-label={`Move ${stage} later`} disabled={!editable||saving||index===draft.inspection_pipeline.length-1} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index],order[index+1]]=[order[index+1],order[index]];patch('inspection_pipeline',order)}}>↓</button></li>)}</ol>
+          </section>
           <div className="settingsMLModelPicker">
-            <label>ML model<select aria-label="ML model" value={draft.ml_model_type} onChange={event=>patch('ml_model_type',event.target.value as MLModelType)} disabled={!editable||saving}><option value="detection">YOLO detection · Epoch 26</option><option value="classification">TensorFlow classification · Checkpoint 0055</option></select></label>
+            <label>Model configuration<select aria-label="ML model" value={configurationModel} onChange={event=>setConfigurationModel(event.target.value as MLModelType)} disabled={!authorized||saving}><option value="detection">YOLO detection</option><option value="classification">TensorFlow classification</option></select></label>
             <button type="button" onClick={()=>setConfigOpen(true)} disabled={!authorized||saving}><Settings2/>Configure model</button>
           </div>
-          <div className="settingsInspectionNote"><ShieldCheck/><p>{draft.inspection_model_type==='both'?'HALCON and the selected ML model inspect the same lens. Any NOK makes the lens NOK; warnings are retained.':draft.inspection_model_type==='ml'?(draft.ml_model_type==='classification'?'Telecentric (h) image classification; no bounding boxes. Confirm trained class order and manage thresholds/verdicts in Configure model.':'Uses per-class thresholds and PASS/FAIL categories. No detections produce a warning, never an automatic pass.'):'Uses your existing HALCON algorithm without changing its inspection rules.'}</p></div>
+          <div className="settingsInspectionNote"><ShieldCheck/><p>{draft.pipeline_execution==='filter'?'Models run top to bottom. A NOK rejects the lens and skips later models. Warnings continue and remain in the final result.':'Every selected model runs in the listed order. Any NOK makes the lens NOK; warnings are retained.'} Model failures stop inspection; they never count as OK.</p></div>
           <small className="settingsInspectionConfig">Select a model and press Apply to activate. Configure model manages paths, runtime, illuminations, thresholds and verdicts.</small>
         </div>}
 

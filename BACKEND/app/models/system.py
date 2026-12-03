@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.common import Role
 
@@ -16,6 +16,33 @@ class ModeRequest(BaseModel):
 class SystemSettings(BaseModel):
     inspection_model_type: Literal["rule-based", "ml", "both"] = "rule-based"
     ml_model_type: Literal["detection", "classification"] = "detection"
+    inspection_pipeline: (
+        list[Literal["detection", "classification", "rule-based"]] | None
+    ) = Field(default=None, min_length=1, max_length=3)
+    pipeline_execution: Literal["all", "filter"] = "all"
+
+    @field_validator("inspection_pipeline")
+    @classmethod
+    def unique_pipeline(cls, value):
+        if value is not None and len(value) != len(set(value)):
+            raise ValueError("Select each inspection model only once")
+        return value
+
+    @model_validator(mode="after")
+    def compatible_pipeline_selection(self):
+        if self.inspection_pipeline:
+            ml = [item for item in self.inspection_pipeline if item != "rule-based"]
+            self.inspection_model_type = (
+                "both"
+                if ml and "rule-based" in self.inspection_pipeline
+                else "ml"
+                if ml
+                else "rule-based"
+            )
+            if ml:
+                self.ml_model_type = ml[0]
+        return self
+
     station_name: str = "Station 2"
     line_name: str = "GDL6BV2"
     installation_name: str = "Lens Inspection Lab"

@@ -143,7 +143,9 @@ def check_configuration(config: Settings, *, backend_only: bool = False) -> list
         from app.core.inspection_mode import saved_inspection_settings
         from app.engines.selection import validate_selected_ml
         try:
-            validate_selected_ml(saved_inspection_settings(config).get("ml_model_type", "detection"))
+            saved = saved_inspection_settings(config)
+            for model in saved.get("inspection_pipeline") or [saved.get("ml_model_type", "detection")]:
+                validate_selected_ml(model)
         except (OSError, ValueError) as error:
             errors.append(str(error))
         return errors

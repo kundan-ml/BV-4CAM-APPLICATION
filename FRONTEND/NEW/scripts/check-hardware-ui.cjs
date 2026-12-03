@@ -40,7 +40,7 @@ async function fixture(event){
   let body={};
   let binary=false;
   let responseCode=200;
-  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/setup/focus/live/1'),'Only hardware/focus fixture mutations are expected')}
+  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings'),'Only hardware/focus/settings fixture mutations are expected')}
   if(route.endsWith('/hardware')){if(method==='PUT')inventory.config=JSON.parse(event.request.postData);body=inventory}
   else if(route.endsWith('/hardware/profiles'))body={profiles:[{id:'fixture-head',name:'4-camera setup · Head 1',cameras:headCameras,network_reference:[]}]};
   else if(route.endsWith('/heads/1/connect')){inventory.connected=Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]));body=inventory}
@@ -63,7 +63,7 @@ async function fixture(event){
   else if(route.endsWith('/preview')||route==='/api/image')binary=true;
   else if(route.endsWith('/camera-1/inspect')){assert.equal(JSON.parse(event.request.postData).engine,'ml');body={dataset_id:'fixture',sample_id:'fixture',position:1,wt_index:1,category:'Hardware test',status:'NOK',defects:[],created_at:new Date().toISOString(),channels:[{channel:'n',image_path:'fixture',status:'NOK',defects:[],measurements:{width_px:640,height_px:480,inspection_scope:'available-illumination-test'},engine:'fixture-ml',elapsed_ms:12.4}]}}
   else if(route.endsWith('/system/info'))body={app:'Fixture',version:'3',mode:'SETUP',bridge:'fixture-offline',settings:config,session:{username:'fixture',role,logged_in:true}};
-  else if(route.endsWith('/system/settings'))body=config;
+  else if(route.endsWith('/system/settings')){if(method==='PUT')Object.assign(config,JSON.parse(event.request.postData));body=config}
   else if(route==='/api/ui-config/access')body={canCustomize:false,loggedIn:true,role};
   else if(route==='/api/ui-config')body={manualSkeleton:true,theme:'graphite'};
   else if(route.endsWith('/inspection/live'))body={type:'snapshot',stream_id:'fixture',sequence:0,current_job_id:null,job:null,results:[]};
@@ -97,7 +97,25 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
   await tab.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.WebSocket=class extends EventTarget{static OPEN=1;static CLOSED=3;constructor(){super();this.readyState=3}close(){}send(){}}`});
   await tab.send('Emulation.setDeviceMetricsOverride',{width:1366,height:768,deviceScaleFactor:1,mobile:false});
   await tab.send('Page.navigate',{url:`${base}/?settings=1`});
-  await waitFor(`document.querySelector('.settingsManualTabs')`,'settings dialog');await click('Hardware','.settingsManualTabs');
+  await waitFor(`document.querySelector('.settingsManualTabs')`,'settings dialog');
+  if(process.argv.includes('--pipeline-only')){
+    await click('Inspection model','.settingsManualTabs');
+    for(const name of ['Enable Classification','Enable Rule-based'])await evaluate(`document.querySelector('[aria-label="${name}"]').click()`);
+    await evaluate(`document.querySelector('[aria-label="Move classification earlier"]').click()`);
+    await evaluate(`(()=>{const select=document.querySelector('[aria-label="Pipeline execution"]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'filter');select.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+    await click('Apply','.settingsFooter');await waitFor(`document.querySelector('.settingsFooter').textContent.includes('Settings applied and saved')`,'pipeline saved');
+    assert.deepEqual(config.inspection_pipeline,['classification','detection','rule-based']);assert.equal(config.pipeline_execution,'filter');
+    for(const theme of ['graphite','premium-white']){await appearance(theme,true);const shot=await tab.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(output,`pipeline-${theme}.png`),Buffer.from(shot.data,'base64'))}
+    await evaluate(`document.querySelector('[aria-label="Enable ML detection"]').click()`);
+    await click('Apply','.settingsFooter');await waitFor(`document.querySelector('.settingsFooter').textContent.includes('Settings applied and saved')`,'two stages saved');assert.deepEqual(config.inspection_pipeline,['classification','rule-based']);
+    await evaluate(`document.querySelector('[aria-label="Enable Rule-based"]').click()`);
+    await click('Apply','.settingsFooter');await waitFor(`document.querySelector('.settingsFooter').textContent.includes('Settings applied and saved')`,'single stage saved');assert.deepEqual(config.inspection_pipeline,['classification']);
+    assert(await evaluate(`document.querySelector('[aria-label="Enable Classification"]').disabled`),'At least one model must remain selected');
+    await click('Cancel','.settingsFooter');await evaluate(`window.dispatchEvent(new Event('lens-open-settings'))`);await waitFor(`document.querySelector('.settingsManualTabs')`,'settings reopened');await click('Inspection model','.settingsManualTabs');
+    assert.equal(await evaluate(`document.querySelectorAll('.settingsPipeline li').length`),1);assert.deepEqual(errors,[]);
+    console.log('PASS pipeline UI: choose one/two/three models, reorder, filter mode, save/reopen and dark/light previews.');return;
+  }
+  await click('Hardware','.settingsManualTabs');
   await waitFor(`document.querySelector('.hardwareControlHeading')`,'assigned camera');
   await click('Discover');await waitFor(`document.querySelector('.hardwareMessage').textContent.includes('discovered')`,'discovery');
   await click('Connect');await waitFor(`document.querySelector('.hardwareControlHeading').textContent.includes('Connected')`,'connected state');

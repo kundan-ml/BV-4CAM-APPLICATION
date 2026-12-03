@@ -21,4 +21,16 @@ def saved_inspection_settings(config) -> dict:
 
 
 def ml_only(config) -> bool:
-    return saved_inspection_settings(config).get("inspection_model_type") == "ml"
+    saved = saved_inspection_settings(config)
+    pipeline = saved.get("inspection_pipeline")
+    if pipeline is not None:
+        return (
+            isinstance(pipeline, list)
+            and 1 <= len(pipeline) <= 2
+            and all(
+                isinstance(item, str) and item in {"detection", "classification"}
+                for item in pipeline
+            )
+            and len(set(pipeline)) == len(pipeline)
+        )
+    return saved.get("inspection_model_type") == "ml"

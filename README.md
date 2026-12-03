@@ -1,5 +1,29 @@
 # BV 4CAM — Final Application
 
+## Storage location and model ranking
+
+New Windows installations ask for the workstation data folder in setup. Linux
+packages ask on first launch (AppImage users need `zenity`). This folder holds
+the configuration, account/history database, uploads, previews, snapshots,
+inspection image copies, recordings, reports and logs. Only a small
+`storage-location.txt` locator remains in the OS application-data directory.
+An unavailable chosen drive stops startup instead of silently saving elsewhere.
+Updates preserve the existing location and data; relocating old data requires a
+separate, backed-up migration. `LENS_DATA_DIR` and existing portable deployments
+remain supported. New installs seed exports to the selected data folder;
+existing customized export destinations are not overwritten.
+
+In **Settings → Inspection model**, select any one, two or all three of
+ML detection, classification and HALCON rule-based inspection. Use the arrow
+buttons to order selected models, then Apply. **Run all** executes every stage
+sequentially. **Filter chain** stops at the first NOK and reports later stages
+as skipped. WARN continues and is preserved; engine errors fail inspection,
+never pass a lens. Both modes preserve defects and record each executed stage's
+timing. Settings cannot change during active inspection. A pipeline containing
+HALCON still requires its authorized runtime; both ML families validate their
+own configured local model files. Existing deployments without explicit
+pipeline settings retain their previous single/parallel-combined behavior.
+
 Packaged builds include a small `halcon-worker` resource directory containing
 the isolated native worker and its Python runtime. Always install/copy the
 complete package; replacing only `lens-service.exe` is insufficient. Native

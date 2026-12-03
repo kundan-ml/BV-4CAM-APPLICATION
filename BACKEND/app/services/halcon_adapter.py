@@ -15,6 +15,7 @@ from app.engines.halcon import HalconEngine
 from app.engines.halcon_process import HalconWorkerBridge
 from app.engines.native_halcon import NativeDsmHalconBridge as NativeDsmHalconBridge
 from app.engines.native_halcon import UnavailableHalconBridge
+from app.engines.pipeline import PipelineEngine
 from app.engines.registry import engines
 from app.engines.selection import selected_ml_engine
 from app.engines.yolov8 import YoloV8Engine
@@ -44,6 +45,7 @@ engines.register("halcon", lambda: HalconEngine(lambda: BRIDGE))
 engines.register("yolov8", YoloV8Engine)
 engines.register("classification", ClassificationEngine)
 engines.register("both", CombinedEngine)
+engines.register("pipeline", PipelineEngine)
 
 
 def close_native_bridge() -> None:
@@ -75,6 +77,7 @@ def inspect_frame_paths(
     """One lens, actual paths, one engine transaction; never substitute cameras."""
     selected = (
         engine_name
+        or ("pipeline" if state.SYSTEM_SETTINGS.inspection_pipeline else None)
         or {"rule-based": "halcon", "ml": selected_ml_engine(), "both": "both"}[
             state.SYSTEM_SETTINGS.inspection_model_type
         ]
@@ -83,8 +86,17 @@ def inspect_frame_paths(
     if not images or unknown:
         raise ValueError("Provide at least one recognized illumination (h, d, n or p)")
     missing = [channel for channel in CHANNELS if channel not in images]
-    partial_ml = allow_partial and selected in {"yolov8", "classification"}
-    if missing and selected not in {"yolov8", "classification"}:
+    ml_only_pipeline = selected == "pipeline" and "rule-based" not in (
+        state.SYSTEM_SETTINGS.inspection_pipeline or []
+    )
+    partial_ml = allow_partial and (
+        selected in {"yolov8", "classification"} or ml_only_pipeline
+    )
+    if (
+        missing
+        and selected not in {"yolov8", "classification"}
+        and not ml_only_pipeline
+    ):
         raise ValueError(
             "DSM inspection requires all four illuminations; missing: "
             + ", ".join(missing)
@@ -93,9 +105,14 @@ def inspect_frame_paths(
     for channel, path in paths.items():
         if not Path(path).is_file():
             raise ValueError(f"The {channel} illumination image does not exist: {path}")
-    if selected == "both":
+    if selected in {"both", "pipeline"}:
         # CombinedEngine coordinates the two dedicated engine lanes itself.
-        raw = engines.get(selected).inspect_lens(paths)
+        engine = engines.get(selected)
+        raw = (
+            engine.inspect_available(paths)
+            if partial_ml
+            else engine.inspect_lens(paths)
+        )
     else:
         lane = EngineLane.RULE_BASED if selected == "halcon" else EngineLane.ML
 

@@ -35,7 +35,12 @@ def health():
     inspection_error = worker_status["cleanup_error"]
     if mode in {"ml", "both"}:
         try:
-            validate_ml_available()
+            if state.SYSTEM_SETTINGS.inspection_pipeline:
+                for model in state.SYSTEM_SETTINGS.inspection_pipeline:
+                    if model != "rule-based":
+                        validate_ml_available(model)
+            else:
+                validate_ml_available()
         except (OSError, ValueError) as error:
             inspection_error = str(error)
     return {
@@ -179,9 +184,16 @@ def put_settings(req: SystemSettings):
         raise HTTPException(
             409, "Wait for the camera inspection to finish before changing settings"
         )
-    changing_model = (req.inspection_model_type, req.ml_model_type) != (
+    changing_model = (
+        req.inspection_model_type,
+        req.ml_model_type,
+        req.inspection_pipeline,
+        req.pipeline_execution,
+    ) != (
         state.SYSTEM_SETTINGS.inspection_model_type,
         state.SYSTEM_SETTINGS.ml_model_type,
+        state.SYSTEM_SETTINGS.inspection_pipeline,
+        state.SYSTEM_SETTINGS.pipeline_execution,
     )
     changing_output = req.output_directory != state.SYSTEM_SETTINGS.output_directory
     if changing_model or changing_output:
@@ -196,7 +208,9 @@ def put_settings(req: SystemSettings):
             )
         if changing_model and req.inspection_model_type in {"ml", "both"}:
             try:
-                validate_ml_available(req.ml_model_type)
+                for model in req.inspection_pipeline or [req.ml_model_type]:
+                    if model != "rule-based":
+                        validate_ml_available(model)
             except (OSError, ValueError) as error:
                 raise HTTPException(422, str(error)) from error
     if changing_output:

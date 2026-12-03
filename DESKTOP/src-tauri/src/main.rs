@@ -2,6 +2,7 @@
 
 mod development;
 mod kiosk;
+mod storage_location;
 mod viewport;
 mod workspace;
 
@@ -95,7 +96,14 @@ fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error:
             }
         }
         None if beside.join("config.json").is_file() => beside,
-        None => app.path().app_local_data_dir()?.join("data"),
+        None => {
+            let metadata = app.path().app_local_data_dir()?;
+            storage_location::resolve(
+                &metadata,
+                &metadata.join("data"),
+                storage_location::choose_directory,
+            )?
+        }
     };
     let new = !root.exists();
     fs::create_dir_all(&root)?;
@@ -112,6 +120,15 @@ fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error:
         return Err("Packaged default configuration is missing".into());
     }
     copy_missing(&defaults, &root)?;
+    // Seed fresh stations only. Preserve existing settings and existing exports.
+    let machine_settings = root.join("storage/system_settings.json");
+    if !machine_settings.exists() {
+        fs::create_dir_all(root.join("storage"))?;
+        let contents = serde_json::to_vec_pretty(&serde_json::json!({"output_directory": root}))?;
+        let mut file = OpenOptions::new().write(true).create_new(true).open(machine_settings)?;
+        file.write_all(&contents)?;
+        file.sync_all()?;
+    }
     fs::create_dir_all(root.join("halcon"))?;
     copy_missing(&resources.join("native"), &root.join("halcon"))?;
     fs::create_dir_all(root.join("logs"))?;

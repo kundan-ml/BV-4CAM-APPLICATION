@@ -7,6 +7,8 @@ declare global{
 }
 /** Complete machine settings are preserved when PUT replaces the backend object. */
 export interface MachineSettings extends Record<string,unknown>{
+ inspection_pipeline?:('detection'|'classification'|'rule-based')[]|null;
+ pipeline_execution?:'all'|'filter';
  output_directory?:string;
  inspection_model_type?:'rule-based'|'ml'|'both';
  ml_model_type?:MLModelType;

@@ -298,7 +298,7 @@ for path in list(s['paths']):
         s['paths'].pop(path)
 for name in hardware_schemas:
     s['components']['schemas'].pop(name)
-for field in ('inspection_model_type','ml_model_type','output_directory'):
+for field in ('inspection_model_type','ml_model_type','output_directory','inspection_pipeline','pipeline_execution'):
     s['components']['schemas']['SystemSettings']['properties'].pop(field)
 s['components']['schemas']['DefectPrediction']['properties'].pop('source_engine')
 s['components']['schemas']['CameraSlot']['properties'].pop('reverse_x')
