@@ -24,6 +24,48 @@ HALCON still requires its authorized runtime; both ML families validate their
 own configured local model files. Existing deployments without explicit
 pipeline settings retain their previous single/parallel-combined behavior.
 
+## Workstation tools
+
+**Settings → Workstation** adds the following local/offline tools:
+
+- **Pipeline recipes:** Administrator-created, portable JSON recipes save model
+  order and run-all/stop-on-NOK policy. Apply model edits first, save the current
+  sequence, then explicitly activate a recipe in Setup while inspection is idle.
+  Recipes do not copy weights, thresholds, camera settings or machine paths.
+- **Health & storage:** read-only five-second snapshots show configuration
+  readiness, inference execution/queue times, recording backlog/failures,
+  connected-camera count and configured disk destinations. A configured model
+  is not necessarily loaded or accuracy-validated. Service/Admin users in Setup
+  can test write access and retry retained failed recordings after correcting
+  the original destination. Retries never change the frozen destination or
+  count successfully stored lenses twice.
+  Retention planning previews older catalog/result/preview metadata only; it
+  protects recently reinspected datasets and does not delete shared source
+  images, recordings, snapshots or history. Automatic deletion is not enabled.
+- **History & reports:** filter recorded results by dataset, WT, result, defect,
+  engine and timezone-aware date interval. An incremental, rebuildable SQLite
+  read index leaves canonical JSONL result commits unchanged. CSV export covers
+  the applied filters, not just the visible page, and explicitly rejects incomplete
+  history or exports over 50,000 rows/16 MiB rather than silently truncating.
+- **Metadata backup:** Administrator-only, idle Setup creates a private ZIP of
+  supported configuration, account and inspection-history metadata. It is not an
+  image backup: raw images, previews, recordings, model weights, HALCON runtime
+  and licences are excluded. Validation verifies a package without replacing
+  workstation files. Full image backup and destructive restore remain separate
+  maintenance procedures.
+- **My password:** a signed-in user can change their own password using their
+  current password. Strong passwords are required; other sessions are revoked.
+  Account roles and existing default provisioning are not changed.
+
+The Current Lens header in both layouts has a **Model results and timings** action.
+New ordered-pipeline results retain each stage's verdict, execution and queue time,
+findings, skipped reason and configuration fingerprint. A configuration fingerprint
+is not a checksum of model weights; legacy records never gain invented timings.
+Support bundles contain allowlisted counters/version information, not raw logs,
+accounts, machine paths, images or licence contents. Real camera/PLC operation,
+accuracy, performance targets and full-shift endurance still require acceptance
+testing on the inspection workstation.
+
 Packaged builds include a small `halcon-worker` resource directory containing
 the isolated native worker and its Python runtime. Always install/copy the
 complete package; replacing only `lens-service.exe` is insufficient. Native

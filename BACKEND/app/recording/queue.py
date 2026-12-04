@@ -203,6 +203,26 @@ class RecordingQueue:
         with self._database() as db:
             return db.execute("SELECT COUNT(*) FROM recording_tasks").fetchone()[0]
 
+    def retry_failed(self) -> int:
+        """Re-arm retained failed requests without changing payloads or counters.
+
+        A successful export is counted and deleted in the same transaction;
+        failed tasks still own their original quota reservation and destination.
+        Concurrent retries cannot duplicate them because only 'failed' rows are
+        transitioned. The normal single writer performs the actual retry.
+        """
+        with self._condition:
+            # Check shutdown/dead-writer state before changing any journal rows.
+            self.start()
+            with self._database() as db:
+                retried = db.execute(
+                    "UPDATE recording_tasks SET status='pending',error=NULL "
+                    "WHERE status='failed'"
+                ).rowcount
+            if retried:
+                self._condition.notify_all()
+            return retried
+
     def close(self) -> None:
         """Stop accepting, finish queued exports; failed requests stay on disk."""
         with self._condition:

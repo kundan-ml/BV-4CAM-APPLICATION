@@ -14,6 +14,8 @@ const errors=[],mutations=[];
 let chrome,browser,tab,image,sequence=0,role='Service';
 let headInspections=0,headInFlight=0,heldInspection=null,failHeadInspection=false;
 let focusCaptures=0;
+const recipes=[];let recipeReads=0;
+const diagnostics={generated_at:new Date().toISOString(),application:{service:'BV 4CAM',backend_version:'3',python_version:'3.12',platform:'fixture',architecture:'x64',uptime_seconds:120},pipeline:{order:['detection'],execution:'all',ready:true,stages:[{model:'detection',selected:true,status:'ready',configuration_valid:true,model_file_present:true,runtime_available:true,channels:['n'],device:'cpu',revision:'fixture',message:'Configured. Loading is verified during real inference.'},{model:'classification',selected:false,status:'unavailable',configuration_valid:false,channels:['h'],message:'Model file not configured.'},{model:'rule-based',selected:false,status:'unverified',configuration_valid:true,channels:['h','d','n','p'],message:'Actual runtime validation is required.'}]},inference:{active_frames:0,resetting:false,cleanup_error:false,lanes:{ml:{workers:1,capacity:2,submitted:12,completed:12,failed:0,running:0,queued:0,waiting:0,last_execution_ms:25.2,last_queue_ms:0.3}}},recording:{active:true,scheduled:false,queue_available:true,pending_lenses:2,failed_lenses:1,queue_capacity:256,saved_lenses:10,saved_images:40,last_saved_at:new Date().toISOString()},storage:[{purpose:'data',path:'/fixture/data',exists:true,is_directory:true,writable:true,free_bytes:100*1024**3,total_bytes:256*1024**3,free_percent:39,reserve_bytes:1024**3,status:'ready',message:'Storage is available.'}],hardware:{camera_connections:4,production_trigger_ready:false,acquisition_mode:'manual commissioning'},warnings:[]};
 const camera={id:'camera-1',name:'Camera 1',serial:'25510735',channel:'n',head:1,enabled:true};
 const headCameras=[camera,{...camera,id:'camera-2',name:'Camera 2',serial:'25502117',channel:'h'},{...camera,id:'camera-3',name:'Camera 3',serial:'25634402',channel:'p'},{...camera,id:'camera-4',name:'Camera 4',serial:'25502118',channel:'d'}];
 const cameraState=item=>({serial:item.serial,connected:true,width:640,height:480,exposure_us:{value:100,min:1,max:10000,writable:true},gain:{value:0,min:0,max:48,writable:true}});
@@ -40,7 +42,7 @@ async function fixture(event){
   let body={};
   let binary=false;
   let responseCode=200;
-  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings'),'Only hardware/focus/settings fixture mutations are expected')}
+  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings')||(process.argv.includes('--workstation-only')&&(route.includes('/inspection-recipes')||route.startsWith('/api/backend/diagnostics/')||route.startsWith('/api/backend/maintenance/')||route.endsWith('/auth/password'))),'Only owned fixture mutations are expected')}
   if(route.endsWith('/hardware')){if(method==='PUT')inventory.config=JSON.parse(event.request.postData);body=inventory}
   else if(route.endsWith('/hardware/profiles'))body={profiles:[{id:'fixture-head',name:'4-camera setup · Head 1',cameras:headCameras,network_reference:[]}]};
   else if(route.endsWith('/heads/1/connect')){inventory.connected=Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]));body=inventory}
@@ -64,6 +66,21 @@ async function fixture(event){
   else if(route.endsWith('/camera-1/inspect')){assert.equal(JSON.parse(event.request.postData).engine,'ml');body={dataset_id:'fixture',sample_id:'fixture',position:1,wt_index:1,category:'Hardware test',status:'NOK',defects:[],created_at:new Date().toISOString(),channels:[{channel:'n',image_path:'fixture',status:'NOK',defects:[],measurements:{width_px:640,height_px:480,inspection_scope:'available-illumination-test'},engine:'fixture-ml',elapsed_ms:12.4}]}}
   else if(route.endsWith('/system/info'))body={app:'Fixture',version:'3',mode:'SETUP',bridge:'fixture-offline',settings:config,session:{username:'fixture',role,logged_in:true}};
   else if(route.endsWith('/system/settings')){if(method==='PUT')Object.assign(config,JSON.parse(event.request.postData));body=config}
+  else if(route.endsWith('/config/inspection-recipes')){
+    if(method==='POST'){const value={...JSON.parse(event.request.postData),id:'fixture-recipe',created_at:new Date().toISOString(),created_by:'fixture'};recipes.push(value);body=value}else{recipeReads++;body={recipes,maximum:100}}
+  }
+  else if(route.endsWith('/inspection-recipes/fixture-recipe/activate')){Object.assign(config,recipes[0].pipeline);body=config}
+  else if(route.endsWith('/inspection-recipes/fixture-recipe')&&method==='DELETE'){recipes.splice(0);body={deleted:'fixture-recipe'}}
+  else if(route.endsWith('/diagnostics/status'))body=diagnostics;
+  else if(route.endsWith('/diagnostics/storage/check'))body={checked_at:new Date().toISOString(),storage:diagnostics.storage.map(row=>({...row,write_tested:true}))};
+  else if(route.endsWith('/diagnostics/recording/retry'))body={retried_lenses:1,pending_lenses:3,failed_lenses:0};
+  else if(route.endsWith('/auth/password')){const value=JSON.parse(event.request.postData);assert.equal(value.current_password,'Fixture1!');assert.equal(value.new_password,'ChangedPass2!');body={changed:true}}
+  else if(route.endsWith('/inspection-history')){
+    const rejected=new URL(event.request.url).searchParams.get('status')==='NOK';
+    body={items:[{dataset_id:'fixture',sample_id:'lens-fixture-1',created_at:new Date().toISOString(),wt_index:1,position:1,status:rejected?'NOK':'OK',defect_names:rejected?['NonCircular']:[],engines:['detection'],elapsed_ms:25.2}],total:1,limit:50,offset:0,summary:{inspected:1,ok:rejected?0:1,nok:rejected?1:0,warn:0,defect_counts:rejected?{NonCircular:1}:{},invalid_rows:0,pending_rows:0,unreadable_files:0}};
+  }
+  else if(route.endsWith('/maintenance/backup/validate'))body={valid:true,format:'bv4cam-metadata-backup-v1',created_at:new Date().toISOString(),file_count:8,total_bytes:8192,contains_accounts:true,contains_history:true,restorable:false,exclusions:['raw images','licences'],warnings:['No files were restored.']};
+  else if(route.endsWith('/maintenance/retention'))body={mode:'preview-only',older_than_days:30,cutoff:new Date().toISOString(),eligible:[{dataset_id:'old-fixture',created_at:'2026-01-01T00:00:00Z',sample_count:16,image_count:64,result_count:16,managed_bytes:1024,external_inputs_retained:true}],dataset_count:1,managed_bytes:1024,warnings:['No files were deleted.'],invalid_catalogs:0};
   else if(route==='/api/ui-config/access')body={canCustomize:false,loggedIn:true,role};
   else if(route==='/api/ui-config')body={manualSkeleton:true,theme:'graphite'};
   else if(route.endsWith('/inspection/live'))body={type:'snapshot',stream_id:'fixture',sequence:0,current_job_id:null,job:null,results:[]};
@@ -98,6 +115,41 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
   await tab.send('Emulation.setDeviceMetricsOverride',{width:1366,height:768,deviceScaleFactor:1,mobile:false});
   await tab.send('Page.navigate',{url:`${base}/?settings=1`});
   await waitFor(`document.querySelector('.settingsManualTabs')`,'settings dialog');
+  if(process.argv.includes('--workstation-only')){
+    role='Administrator';await evaluate(`window.dispatchEvent(new Event('lens-system-changed'))`);await waitFor(`document.querySelector('.settingsContext').textContent.includes('Administrator')`,'admin refreshed');
+    await click('Workstation','.settingsManualTabs');await waitFor(`document.querySelector('.workstationRecipeForm')`,'recipe tools');
+    const input=async(selector,value)=>evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await input('.workstationRecipeForm input','Production check');await click('Save current','.workstationTools');await waitFor(`document.querySelector('.workstationRecipe h4')?.textContent==='Production check'`,'recipe saved');
+    await click('Activate','.workstationTools');await waitFor(`document.querySelector('.workstationStatus').textContent.includes('activated')`,'recipe activated');assert.deepEqual(config.inspection_pipeline,['detection']);
+    await click('Health & storage','.workstationToolTabs');await waitFor(`document.querySelector('.workstationMetrics')`,'diagnostics loaded');
+    assert.equal(await evaluate(`document.querySelectorAll('.workstationModelHealth article').length`),3);
+    await click('Test write access','.workstationTools');await waitFor(`document.querySelector('.workstationTools').textContent.includes('Write checks passed')`,'storage validated');
+    await click('Retry failed recordings','.workstationTools');await waitFor(`document.querySelector('.workstationTools').textContent.includes('queued for retry')`,'recordings retried');
+    await click('Preview older data','.workstationTools');await waitFor(`document.querySelector('.workstationRetentionItems')?.textContent.includes('old-fixture')`,'retention preview');
+    for(const classic of [true,false])for(const theme of ['graphite','premium-white']){
+      await appearance(theme,classic);
+      for(const [width,height] of [[1920,1080],[1366,768],[1280,720]]){
+        await tab.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await delay(120);
+        const metrics=await evaluate(`(()=>{const p=document.querySelector('.workstationTools'),d=document.querySelector('.settingsManualWindow');return {horizontal:document.documentElement.scrollWidth>innerWidth||p.scrollWidth>p.clientWidth+1,footerInside:d.querySelector('footer').getBoundingClientRect().bottom<=d.getBoundingClientRect().bottom+1}})()`);
+        assert(!metrics.horizontal,`${theme}/${classic}/${width} no horizontal overflow`);assert(metrics.footerInside,'Settings footer remains visible');
+        if(width===1366){const shot=await tab.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(output,`workstation-${classic?'classic':'modern'}-${theme}.png`),Buffer.from(shot.data,'base64'))}
+      }
+    }
+    await click('History & reports','.workstationToolTabs');await waitFor(`document.querySelector('.workstationHistoryTable tbody tr')`,'history loaded');
+    await evaluate(`(()=>{const select=document.querySelector('.workstationHistoryFilters select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'NOK');select.dispatchEvent(new Event('change',{bubbles:true}));})()`);await click('Search','.workstationTools');await waitFor(`document.querySelector('.workstationHistoryTable').textContent.includes('NonCircular')`,'filtered history');
+    assert.equal(await evaluate(`document.querySelector('.workstationHistoryTable tbody tr .workstationBadge').textContent`),'NOK');
+    await click('Metadata backup','.workstationToolTabs');await waitFor(`document.querySelector('.workstationBackupActions')`,'backup controls');
+    await evaluate(`(()=>{const transfer=new DataTransfer();transfer.items.add(new File(['fixture'],'backup.zip',{type:'application/zip'}));const input=document.querySelector('.workstationBackupActions input[type=file]');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);await waitFor(`document.querySelector('.workstationBackupValidation')`,'backup validated');
+    await click('My password','.workstationToolTabs');await input('input[autocomplete="current-password"]','Fixture1!');const fields=await evaluate(`document.querySelectorAll('input[autocomplete="new-password"]').length`);assert.equal(fields,2);
+    await input('input[autocomplete="new-password"]','ChangedPass2!');
+    await evaluate(`(()=>{const fields=document.querySelectorAll('input[autocomplete="new-password"]');const input=fields[1];Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'ChangedPass2!');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await click('Change password','.workstationTools');await waitFor(`document.querySelector('.workstationStatus').textContent.includes('Password changed')`,'password change acknowledged');
+    assert.equal(await evaluate(`document.querySelector('input[autocomplete="current-password"]').value`),'');
+    const readsBeforeOperator=recipeReads;role='Operator';await evaluate(`window.dispatchEvent(new Event('lens-system-changed'))`);await waitFor(`document.querySelector('.settingsContext').textContent.includes('Operator')`,'operator refreshed');
+    await click('General & storage','.settingsManualTabs');await click('Workstation','.settingsManualTabs');await waitFor(`document.querySelector('.workstationMetrics')`,'operator diagnostics');
+    assert(await evaluate(`[...document.querySelectorAll('.workstationToolTabs button')].find(button=>button.textContent==='Pipeline recipes').disabled`),'Operator recipe tab is disabled');assert.equal(recipeReads,readsBeforeOperator,'Operator does not request privileged recipe list');
+    assert.deepEqual(errors,[]);console.log('PASS workstation UI: recipes, activation, diagnostics, storage check, recording retry, history filters, backup validation, password change, both layouts/themes at 720p/768p/1080p.');return;
+  }
   if(process.argv.includes('--pipeline-only')){
     await click('Inspection model','.settingsManualTabs');
     for(const name of ['Enable Classification','Enable Rule-based'])await evaluate(`document.querySelector('[aria-label="${name}"]').click()`);

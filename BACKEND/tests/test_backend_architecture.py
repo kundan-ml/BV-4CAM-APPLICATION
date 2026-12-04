@@ -294,9 +294,11 @@ from app.main import app
 s=app.openapi()
 hardware_schemas={name for name in s['components']['schemas'] if name in ('CameraAssignment','PeripheralAssignment','HardwareConfig','CameraParameters','CaptureRequest','CameraInspectionRequest','HeadInspectionRequest')}
 for path in list(s['paths']):
-    if path.startswith('/api/v1/hardware'):
+    if path.startswith(('/api/v1/hardware','/api/v1/diagnostics','/api/v1/config/inspection-recipes','/api/v1/inspection-history','/api/v1/maintenance/')) or path=='/api/v1/auth/password':
         s['paths'].pop(path)
 for name in hardware_schemas:
+    s['components']['schemas'].pop(name)
+for name in ('ChangePasswordRequest','ApplicationDiagnostic','ModelDiagnostic','PipelineDiagnostic','WorkerLaneDiagnostic','InferenceDiagnostic','RecordingDiagnostic','StorageDiagnostic','HardwareDiagnostic','WorkstationDiagnostic','StorageValidation','RecordingRetry','InspectionRecipe','RecipeDeletion','RecipeExport-Input','RecipeExport-Output','RecipeInput','RecipeList','RecipePipeline','HistoryItem','HistoryPage','HistorySummary','MetadataBackupPreview','Body_validate_metadata_backup_api_v1_maintenance_backup_validate_post','RetentionDataset','RetentionPreview'):
     s['components']['schemas'].pop(name)
 for field in ('inspection_model_type','ml_model_type','output_directory','inspection_pipeline','pipeline_execution'):
     s['components']['schemas']['SystemSettings']['properties'].pop(field)

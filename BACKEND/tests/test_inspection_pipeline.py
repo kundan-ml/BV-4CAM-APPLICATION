@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,7 +10,7 @@ from app.core.engine_workers import EngineWorkers
 from app.core.inspection_mode import ml_only
 from app.engines import pipeline
 from app.models.system import SystemSettings
-from app.services import system_state
+from app.services import ml_settings, system_state
 
 
 class InspectionPipelineTests(unittest.TestCase):
@@ -16,12 +18,62 @@ class InspectionPipelineTests(unittest.TestCase):
         self.workers = EngineWorkers()
         self.enterContext(patch.object(pipeline, "engine_workers", self.workers))
         self.calls = []
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.snapshot_paths = {
+            stage: Path(directory) / f"{stage}.json"
+            for stage in ("detection", "classification")
+        }
+        for path in self.snapshot_paths.values():
+            path.write_text("fixture", encoding="utf-8")
+        pipeline._read_configuration_snapshot.cache_clear()
+        self.enterContext(
+            patch.object(
+                ml_settings,
+                "configuration_path",
+                side_effect=self.snapshot_paths.__getitem__,
+            )
+        )
+        self.configurations = {
+            "detection": {
+                "model_path": r"C:\private\weights\detector.pt",
+                "python_executable": r"C:\private\python.exe",
+                "channels": ["h", "d"],
+                "device": "auto",
+                "confidence": 0.2,
+            },
+            "classification": {
+                "model_path": r"C:\private\weights\classifier.keras",
+                "python_executable": r"C:\private\python.exe",
+                "channels": ["h"],
+                "device": "cpu",
+                "classes": [{"code": "A", "threshold": 0.5}],
+            },
+        }
+        self.read_config = self.enterContext(
+            patch.object(
+                ml_settings,
+                "read_configuration",
+                side_effect=lambda stage: SimpleNamespace(
+                    config=SimpleNamespace(
+                        model_dump=lambda **_: dict(self.configurations[stage])
+                    )
+                ),
+            )
+        )
 
     def tearDown(self):
         with self.workers.reset():
             pass
 
-    def run_pipeline(self, order, statuses, mode="all", partial=False):
+    def run_pipeline(
+        self,
+        order,
+        statuses,
+        mode="all",
+        partial=False,
+        measurements=None,
+        engine_field=True,
+    ):
         self.enterContext(
             patch.object(
                 system_state,
@@ -44,10 +96,15 @@ class InspectionPipelineTests(unittest.TestCase):
                     "defects": [{"name": name, "confidence": 0.9}]
                     if status == "NOK"
                     else [],
-                    "measurements": {},
+                    "measurements": (measurements or {}).get(name, {}),
+                    **({"engine": f"{name}-fixture-v1"} if engine_field else {}),
                 }
 
-            return SimpleNamespace(inspect_lens=inspect, inspect_available=inspect)
+            return SimpleNamespace(
+                inspect_lens=inspect,
+                inspect_available=inspect,
+                version=f"{name}-adapter-v1",
+            )
 
         self.enterContext(patch.object(pipeline.engines, "get", side_effect=engine))
         method = (
@@ -66,6 +123,98 @@ class InspectionPipelineTests(unittest.TestCase):
         self.assertEqual(result["status"], "NOK")
         self.assertEqual(result["defects"][0]["source_engine"], "ml")
         self.assertIn("rule-based_ms", result["measurements"])
+
+    def test_execution_trace_is_scalar_typed_and_does_not_expose_private_paths(self):
+        from app.services.halcon_adapter import _NativeFrameResult
+
+        result = self.run_pipeline(
+            ["detection", "classification", "rule-based"],
+            {"yolov8": "OK", "classification": "NOK", "halcon": "OK"},
+        )
+        trace = _NativeFrameResult.model_validate(result).measurements
+        self.assertEqual(trace["detection_execution"], "executed")
+        self.assertEqual(trace["classification_findings"], 1)
+        self.assertEqual(trace["detection_configured_model"], "detector.pt")
+        self.assertEqual(trace["classification_configured_model"], "classifier.keras")
+        self.assertEqual(trace["detection_engine"], "yolov8-fixture-v1")
+        self.assertEqual(trace["rule-based_configuration_state"], "unavailable")
+        self.assertEqual(len(trace["detection_configuration_sha256"]), 64)
+        self.assertEqual(len(trace["pipeline_configuration_sha256"]), 64)
+        self.assertNotIn("private", str(trace))
+        self.assertNotIn("python.exe", str(trace))
+        self.assertNotIn("loaded", str(trace))
+
+    def test_native_payload_without_engine_keeps_the_actual_adapter_version(self):
+        trace = self.run_pipeline(["rule-based"], {"halcon": "OK"}, engine_field=False)[
+            "measurements"
+        ]
+        self.assertEqual(trace["rule-based_engine"], "halcon-adapter-v1")
+
+    def test_fingerprint_is_stable_across_relocation_and_changes_with_threshold(self):
+        original = pipeline._configuration_snapshot("detection")
+        self.configurations["detection"]["model_path"] = "/another/place/detector.pt"
+        self.configurations["detection"]["python_executable"] = "/another/python"
+        self.snapshot_paths["detection"].write_text("moved", encoding="utf-8")
+        moved = pipeline._configuration_snapshot("detection")
+        self.assertEqual(original, moved)
+        self.configurations["detection"]["confidence"] = 0.3
+        self.snapshot_paths["detection"].write_text("changed", encoding="utf-8")
+        changed = pipeline._configuration_snapshot("detection")
+        self.assertNotEqual(
+            original["configuration_sha256"], changed["configuration_sha256"]
+        )
+
+    def test_unchanged_frames_reuse_configuration_digest_without_reopening_json(self):
+        first = pipeline._configuration_snapshot("classification")
+        again = pipeline._configuration_snapshot("classification")
+        self.assertEqual(first, again)
+        self.assertEqual(self.read_config.call_count, 1)
+        first["configured_model"] = "must-not-poison-cache.keras"
+        self.assertEqual(
+            pipeline._configuration_snapshot("classification")["configured_model"],
+            "classifier.keras",
+        )
+        self.snapshot_paths["classification"].write_text("new config", encoding="utf-8")
+        pipeline._configuration_snapshot("classification")
+        self.assertEqual(self.read_config.call_count, 2)
+
+    def test_filter_does_not_fabricate_skipped_verdicts_or_timings(self):
+        trace = self.run_pipeline(
+            ["detection", "classification", "rule-based"],
+            {"yolov8": "NOK"},
+            "filter",
+            measurements={
+                "yolov8": {"classification_status": "OK", "classification_ms": 0}
+            },
+        )["measurements"]
+        self.assertEqual(trace["classification_execution"], "skipped")
+        self.assertEqual(
+            trace["classification_skip_reason"], "Stopped after detection returned NOK"
+        )
+        self.assertNotIn("classification_status", trace)
+        self.assertNotIn("classification_ms", trace)
+        self.assertNotIn("rule-based_status", trace)
+        self.assertEqual(self.calls, ["yolov8"])
+
+    def test_reported_model_mismatch_does_not_claim_matching_configuration(self):
+        trace = self.run_pipeline(
+            ["detection"],
+            {"yolov8": "OK"},
+            measurements={"yolov8": {"ml_model": r"D:\other\different.pt"}},
+        )["measurements"]
+        self.assertEqual(trace["detection_model"], "different.pt")
+        self.assertEqual(trace["detection_configuration_state"], "model-mismatch")
+        self.assertNotIn("detection_configuration_sha256", trace)
+
+    def test_observability_failure_does_not_replace_engine_error_handling(self):
+        with patch.object(
+            ml_settings, "read_configuration", side_effect=OSError("private")
+        ):
+            result = self.run_pipeline(["detection"], {"yolov8": "OK"})
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(
+            result["measurements"]["detection_configuration_state"], "unavailable"
+        )
 
     def test_pipeline_defects_keep_the_existing_public_result_contract(self):
         from app.services.halcon_adapter import _NativeFrameResult
@@ -191,6 +340,7 @@ class InspectionPipelineTests(unittest.TestCase):
 
     def test_reordering_is_blocked_while_an_inspection_is_running(self):
         from fastapi import HTTPException
+
         from app.api.endpoints import system
 
         self.enterContext(

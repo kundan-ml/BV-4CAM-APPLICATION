@@ -412,6 +412,57 @@ class RecordingQueueTests(unittest.TestCase):
         self.storage.shutdown_recording()
         self.assertEqual(self.state.STORAGE_RUNTIME.saved_lenses, 1)
 
+    def test_explicit_retry_uses_same_destination_and_counts_each_lens_once(self):
+        self.storage.start()
+        queue = self.storage.start_recording_worker()
+        errors = []
+        queue.on_error = errors.append
+        queue.writer = lambda *_: (_ for _ in ()).throw(OSError("disk unavailable"))
+        self.storage.enqueue_store(self.manifest, self.sample, self.result)
+        self.wait_for(lambda: bool(errors))
+        with closing(sqlite3.connect(queue.path)) as database:
+            payload = database.execute(
+                "SELECT payload FROM recording_tasks"
+            ).fetchone()[0]
+        # A later filter/location change must never retarget the frozen request.
+        self.state.IMAGE_FILTERS.storage_path = "another-location"
+        entered, release = threading.Event(), threading.Event()
+
+        def successful_retry(request, stage):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("retry was not released")
+            export_lens(request, stage)
+
+        queue.writer = successful_retry
+        try:
+            self.assertEqual(self.storage.retry_failed_recordings(), 1)
+            self.assertTrue(entered.wait(1))
+            self.assertEqual(self.storage.retry_failed_recordings(), 0)
+            with closing(sqlite3.connect(queue.path)) as database:
+                self.assertEqual(
+                    database.execute("SELECT payload FROM recording_tasks").fetchone()[
+                        0
+                    ],
+                    payload,
+                )
+            self.assertEqual(self.state.STORAGE_RUNTIME.saved_lenses, 0)
+        finally:
+            release.set()
+        self.wait_for(lambda: queue.pending() == 0)
+        self.storage.shutdown_recording()
+        self.assertEqual(self.state.STORAGE_RUNTIME.saved_lenses, 1)
+        self.assertEqual(len(list((self.root / "output").rglob("raw/*"))), 4)
+        self.assertFalse((self.root / "another-location").exists())
+
+    def test_retry_after_queue_close_does_not_touch_database(self):
+        queue = RecordingQueue(
+            self.root / "closed.sqlite3", lambda _: None, lambda _: None
+        )
+        queue.close()
+        with self.assertRaisesRegex(RuntimeError, "shutting down"):
+            queue.retry_failed()
+
     def test_history_clear_rejects_queued_source_ownership(self):
         from fastapi import HTTPException
 

@@ -135,6 +135,16 @@ def shutdown_recording() -> None:
         _recording_queue = None
 
 
+def retry_failed_recordings() -> int:
+    """Explicit retry uses the existing writer and frozen durable requests."""
+    with _lock:
+        if _recording_queue is None:
+            raise RuntimeError(
+                "Recording worker is not running; restart the backend to recover queued saves"
+            )
+        return _recording_queue.retry_failed()
+
+
 def _record_statistics(manifest: DatasetManifest, result: SampleInspection) -> None:
     if manifest.source_type != "setup-upload":
         try:

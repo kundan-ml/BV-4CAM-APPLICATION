@@ -57,13 +57,19 @@ class RequestBudgetMiddleware:
         dataset_upload = path.endswith(
             ("/datasets/upload-folder", "/datasets/upload-zip")
         )
-        large_import = lens_upload or dataset_upload
+        backup_validation = path == "/api/v1/maintenance/backup/validate"
+        large_import = lens_upload or dataset_upload or backup_validation
         if lens_upload:
             maximum = settings.max_frame_mb * 1024 * 1024 + 65536
         elif dataset_upload:
             maximum = (
                 settings.max_upload_mb * 1024 * 1024 + settings.max_upload_files * 8192
             )
+        elif backup_validation:
+            # Exact metadata-backup route only; retain the normal 2 MiB budget
+            # for other configuration endpoints. Additional space is multipart
+            # envelope overhead, not a larger allowed ZIP file.
+            maximum = 128 * 1024 * 1024 + 65536
         else:
             maximum = 2 * 1024 * 1024
 
@@ -125,6 +131,11 @@ class RequestBudgetMiddleware:
                     scope.setdefault("state", {})["bv4cam_verified_user"] = user
                     if not user.logged_in or not has_role(user.role, "Operator"):
                         raise HTTPException(403, "Sign in to perform this action")
+                    if path.rstrip("/") in {
+                        "/api/v1/maintenance/backup",
+                        "/api/v1/maintenance/backup/validate",
+                    } and not has_role(user.role, "Administrator"):
+                        raise HTTPException(403, "Administrator permission required")
             if large_import:
                 if self.large_imports >= settings.max_concurrent_imports:
                     raise HTTPException(

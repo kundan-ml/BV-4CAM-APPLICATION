@@ -8,10 +8,15 @@ from app.api.dependencies import _require
 from app.core.config import settings
 from app.core.http_session import authorize_mutation, request_token
 from app.core.login_budget import login_budget
-from app.models.auth import CreateUserRequest, LoginRequest, UserSession
+from app.models.auth import (
+    ChangePasswordRequest,
+    CreateUserRequest,
+    LoginRequest,
+    UserSession,
+)
 from app.services import auth_sessions
 from app.services import system_state as state
-from app.services.user_store import authenticate, create_user
+from app.services.user_store import authenticate, change_password, create_user
 
 router = APIRouter(dependencies=[Depends(authorize_mutation)])
 
@@ -52,6 +57,32 @@ def add_user(req: CreateUserRequest):
         f"User {user['username']} created with role {user['role']} by {state.current_session().username}",
     )
     return user
+
+
+@router.post("/auth/password")
+def update_password(req: ChangePasswordRequest, request: Request, response: Response):
+    _require("Operator")
+    session = state.current_session()
+    login_budget.check(
+        session.username, request.client.host if request.client else "unknown"
+    )
+    token = request_token(request)
+    try:
+        change_password(
+            session.username,
+            req.current_password,
+            req.new_password,
+            keep_token_hash=auth_sessions.token_hash(token) if token else None,
+        )
+    except PermissionError as error:
+        raise HTTPException(401, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    response.headers["Cache-Control"] = "no-store"
+    state.add_log(
+        "info", f"Password changed by {session.username}; other sessions revoked"
+    )
+    return {"changed": True}
 
 
 @router.post("/auth/logout", response_model=UserSession)

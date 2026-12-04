@@ -2,13 +2,14 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useRouter} from 'next/navigation';
-import {BrainCircuit,Cable,Clock3,Database,FolderOpen,HardDrive,Layers3,Loader2,Network,Play,Save,ScanLine,Settings2,ShieldCheck,X} from 'lucide-react';
+import {Activity,BrainCircuit,Cable,Clock3,Database,FolderOpen,HardDrive,Layers3,Loader2,Network,Play,Save,ScanLine,Settings2,ShieldCheck,X} from 'lucide-react';
 import {api,type MachineSettings} from '@/lib/api';
 import {hardwareApi} from '@/lib/hardware';
 import type {SystemInfo} from '@/types';
 import {hasServiceAccess} from '@/lib/permissions';
 import {MLConfigurationEditor} from './MLConfigurationEditor';
 import {HardwarePanel} from './HardwarePanel';
+import {WorkstationTools} from './WorkstationTools';
 import {BackendFolderPicker} from './FilterPickerDialog';
 import type {MLModelType} from '@/lib/ml-model-settings';
 import '@/app/settings-manual.css';
@@ -89,7 +90,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   const[saving,setSaving]=useState(false);
   const[error,setError]=useState('');
   const[notice,setNotice]=useState('');
-  const[tab,setTab]=useState<'general'|'timing'|'inspection'|'hardware'>('general');
+  const[tab,setTab]=useState<'general'|'timing'|'inspection'|'hardware'|'tools'>('general');
   const[configOpen,setConfigOpen]=useState(false);
   const[configurationModel,setConfigurationModel]=useState<MLModelType>('detection');
   const[hardwareAutomaticBlock,setHardwareAutomaticBlock]=useState('');
@@ -350,6 +351,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
           <button type="button" disabled={configOpen} aria-pressed={tab==='timing'} className={tab==='timing'?'active':''} onClick={()=>setTab('timing')}><Clock3/>Trigger timing</button>
           <button type="button" aria-pressed={tab==='inspection'} className={tab==='inspection'?'active':''} onClick={()=>setTab('inspection')}><BrainCircuit/>Inspection model</button>
           <button type="button" disabled={configOpen||!authorized} title={authorized?'Local hardware commissioning':'Service or Administrator access required'} aria-pressed={tab==='hardware'} className={tab==='hardware'?'active':''} onClick={()=>setTab('hardware')}><Cable/>Hardware</button>
+          <button type="button" disabled={configOpen||!system?.session.logged_in} aria-pressed={tab==='tools'} className={tab==='tools'?'active':''} onClick={()=>setTab('tools')}><Activity/>Workstation</button>
           <span>{system?.settings.wt_capacity||16} positions / tray</span>
         </nav>
         <div className="settingsFields" hidden={tab!=='general'}>
@@ -396,6 +398,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         </div>
         {tab==='timing'&&<TimingPanel draft={draft} capacity={system?.settings.wt_capacity||16} disabled={!editable||saving} patch={patch}/>}
         {tab==='hardware'&&<HardwarePanel editable={editable&&!saving} onAutomaticBlockChange={setHardwareAutomaticBlock}/>}
+        {tab==='tools'&&settings&&(system?.session.logged_in?<WorkstationTools key={system.session.username} settings={settings} role={role} editable={editable&&!saving} dirty={dirty} onActivated={saved=>{setSettings(saved);const next=toDraft(saved);setDraft(next);setOriginal(next);window.dispatchEvent(new Event('lens-system-settings-changed'))}}/>:<div className="settingsLoading">Sign in to use workstation tools.</div>)}
         {tab==='inspection'&&configOpen&&<MLConfigurationEditor modelType={configurationModel} editable={editable&&!saving} onClose={()=>setConfigOpen(false)}/>}
         {tab==='inspection'&&!configOpen&&<div className="settingsInspectionFields">
           <div className="settingsInspectionHeading"><small>INSPECTION ENGINE</small><h3>Choose how each lens is inspected</h3><p>Applies to folder inspections, individual lenses and camera frame requests.</p></div>
@@ -424,9 +427,9 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
 
         <footer className="settingsFooter">
           <p className={error?'is-error':notice?'is-success':''} role="status" aria-live="polite">{error||(tab==='hardware'?'Use Save assignments or Apply to camera above.':notice||(dirty?'Unsaved changes':editable?'Ready to edit':readOnlyMessage||'Read-only'))}</p>
-          <span className="settingsOutboxNote" title={tab==='hardware'?'Assignments are saved locally. Physical writes require an explicit camera action.':'Apply preserves active settings and writes a complete Settings.json with the saving user and timestamp to Outbox/Machine.'}>{tab==='hardware'?'Local PC · manual commissioning':'JSON + audited Outbox'}</span>
-          <button type="button" className="settingsCancel" onClick={onClose}>{tab==='hardware'?'Close':'Cancel'}</button>
-          {tab!=='hardware'&&<button type="submit" className="settingsApply" disabled={!editable||!dirty||saving||configOpen}>{saving?<Loader2 className="settingsSpinner"/>:<Save/>}Apply</button>}
+          <span className="settingsOutboxNote" title={tab==='tools'?'Use each tool’s action above. Backend permissions and inspection safety gates apply.':tab==='hardware'?'Assignments are saved locally. Physical writes require an explicit camera action.':'Apply preserves active settings and writes a complete Settings.json with the saving user and timestamp to Outbox/Machine.'}>{tab==='tools'?'Local · protected actions':tab==='hardware'?'Local PC · manual commissioning':'JSON + audited Outbox'}</span>
+          <button type="button" className="settingsCancel" onClick={onClose}>{tab==='hardware'||tab==='tools'?'Close':'Cancel'}</button>
+          {tab!=='hardware'&&tab!=='tools'&&<button type="submit" className="settingsApply" disabled={!editable||!dirty||saving||configOpen}>{saving?<Loader2 className="settingsSpinner"/>:<Save/>}Apply</button>}
         </footer>
       </form>}
     </section>

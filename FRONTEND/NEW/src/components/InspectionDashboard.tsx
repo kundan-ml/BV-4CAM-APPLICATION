@@ -62,6 +62,7 @@ import { StatusMatrix, type GlobalHistoryEntry } from "./StatusMatrix";
 import { TopBar } from "./TopBar";
 import { TrendChart } from "./TrendChart";
 import { DashboardYield } from "./DashboardYield";
+import { InspectionStageResultsButton } from "./InspectionStageResults";
 import { TrendLineWorkspace } from "./TrendLineWorkspace";
 import { useUI } from "./UIProvider";
 import { useSharedInspection } from "./useSharedInspection";
@@ -1526,6 +1527,7 @@ export function InspectionDashboard({
             <section className="inspectionCurrentPanel">
               <div className="inspectionPanelTitle">
                 <h2>Current Lens</h2>
+                <InspectionStageResultsButton result={currentResult}/>
                 <div className="lensNav">
                   <button onClick={() => relative(-1)} title="Previous lens">
                     <ChevronLeft />
@@ -2086,6 +2088,7 @@ export function InspectionDashboard({
             <section className="glassPanel productionPanel currentLensPanel oakDetailsPanel">
               <div className="oakPanelHead referenceInfoHead">
                 <h2>Current Lens Information</h2>
+                <InspectionStageResultsButton result={currentResult}/>
                 <div className="lensNav">
                   <button onClick={() => relative(-1)} title="Previous lens">
                     <ChevronLeft />

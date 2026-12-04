@@ -67,6 +67,43 @@ def user_exists(username: str) -> bool:
         )
 
 
+def change_password(
+    username: str,
+    current_password: str,
+    new_password: str,
+    *,
+    keep_token_hash: str | None = None,
+) -> None:
+    """Change only the verified caller; revoke other sessions in the same transaction."""
+    _validate_password(new_password)
+    if hmac.compare_digest(current_password.encode(), new_password.encode()):
+        raise ValueError("Choose a different password from your current password")
+    replacement = _password_hash(new_password)
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT username,password_hash FROM users WHERE username=? COLLATE NOCASE AND active=1",
+            (username,),
+        ).fetchone()
+        if row is None:
+            raise PermissionError("Current password is incorrect")
+        salt_hex, expected = row["password_hash"].split(":", 1)
+        actual = _password_hash(current_password, bytes.fromhex(salt_hex)).split(
+            ":", 1
+        )[1]
+        if not hmac.compare_digest(actual, expected):
+            raise PermissionError("Current password is incorrect")
+        connection.execute(
+            "UPDATE users SET password_hash=? WHERE username=?",
+            (replacement, row["username"]),
+        )
+        # Desktop exit tickets and every other browser session are invalidated.
+        connection.execute(
+            "DELETE FROM auth_sessions WHERE username=? AND (token_hash<>? OR purpose<>'browser')",
+            (row["username"], keep_token_hash or ""),
+        )
+
+
 def restore_user_session(session: UserSession) -> UserSession:
     """A persisted session must not confer a role absent from the user database."""
     if not session.logged_in:
@@ -85,6 +122,11 @@ def _validate_credentials(username: str, password: str) -> str:
     normalized = username.strip()
     if not 3 <= len(normalized) <= 48:
         raise ValueError("Username must contain 3 to 48 characters")
+    _validate_password(password)
+    return normalized
+
+
+def _validate_password(password: str) -> None:
     if (
         not 8 <= len(password) <= 128
         or not re.search(r"[A-Z]", password)
@@ -95,7 +137,6 @@ def _validate_credentials(username: str, password: str) -> str:
         raise ValueError(
             "Password must contain 8 to 128 characters and include uppercase, lowercase, a number, and a special symbol"
         )
-    return normalized
 
 
 def _insert_user(username: str, password: str, role: str) -> dict[str, str]:
