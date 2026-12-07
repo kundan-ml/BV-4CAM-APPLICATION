@@ -92,6 +92,8 @@ def check_inventory() -> dict:
         "DESKTOP/src-tauri/tauri.conf.json", "DESKTOP/src-tauri/Cargo.toml",
         "NATIVE_MANIFEST.json",
     )
+
+    
     for filename in required:
         require_file(ROOT / filename)
     manifest = json.loads((ROOT / "NATIVE_MANIFEST.json").read_text(encoding="utf-8"))
