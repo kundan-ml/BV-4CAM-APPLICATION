@@ -63,8 +63,8 @@ def load_classification_config() -> ClassificationConfig:
     return ClassificationConfig.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def validate_classification_available() -> ClassificationConfig:
-    config = load_classification_config()
+def validate_classification_available(config: ClassificationConfig | None = None) -> ClassificationConfig:
+    config = config if config is not None else load_classification_config()
     if not config.class_mapping_confirmed:
         raise ValueError(
             "Classification mapping is not confirmed. Provide the trained class order in Settings → Configure model before enabling classification."

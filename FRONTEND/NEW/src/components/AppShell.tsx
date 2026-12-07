@@ -25,6 +25,7 @@ import {ClassicHeader} from './ClassicHeader';
 import {ViewerThemeButton} from './ViewerThemeButton';
 import {ImageFilterWorkspace} from './ImageFilterWorkspace';
 import {RegistrationWorkspace} from './RegistrationWorkspace';
+import {IdleSessionNotice} from './IdleSessionNotice';
 import {FocusWorkspace,type FocusLensSource} from './FocusWorkspace';
 import {SettingsWorkspace} from './SettingsWorkspace';
 import {BvTestWorkspace} from './BvTestWorkspace';
@@ -230,6 +231,7 @@ function ShellInner({children}:{children:React.ReactNode}){
     {registrationOpen&&<RegistrationWorkspace onClose={()=>setRegistrationOpen(false)}/>}
     {focusOpen&&<FocusWorkspace initialLens={focusLens} onClose={()=>setFocusOpen(false)}/>}
     {settingsOpen&&<SettingsWorkspace onClose={()=>setSettingsOpen(false)}/>}
+    <IdleSessionNotice loggedIn={loggedIn}/>
     {bvTestOpen&&<BvTestWorkspace onActivityChange={reportBvActivity} onClose={()=>{if(!bvTestActive.current)setBvTestOpen(false)}}/>}
     {infoOpen&&<InfoWorkspace onClose={()=>setInfoOpen(false)}/>}
     {loggedIn&&<CommandPalette

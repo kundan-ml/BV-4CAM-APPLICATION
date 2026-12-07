@@ -71,7 +71,7 @@ class MetadataBackupTests(unittest.TestCase):
             "INSERT INTO users VALUES ('admin','private-password-hash','Administrator',1,'2026-12-04')"
         )
         self.database.execute(
-            "INSERT INTO auth_sessions VALUES ('PRIVATE_SESSION_TOKEN','admin',0,9999999999,'browser',NULL)"
+            "INSERT INTO auth_sessions (token_hash,username,created_at,expires_at,purpose,parent_hash,last_activity_at) VALUES ('PRIVATE_SESSION_TOKEN','admin',0,9999999999,'browser',NULL,0)"
         )
         self.database.commit()
         (self.data / "system_settings.json").write_text(

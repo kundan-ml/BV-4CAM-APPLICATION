@@ -22,7 +22,15 @@ class ClassificationEngine:
         self._model = None
         self._key = None
         self._worker = None
+        self._tested_worker = None
         self._device = "/CPU:0"
+
+    @property
+    def runtime_loaded(self) -> bool:
+        worker = self._worker
+        if worker is not None:
+            return worker is self._tested_worker and worker.is_alive
+        return self._model is not None
 
     def _load_model(self, config: ClassificationConfig):
         if not config.class_mapping_confirmed:
@@ -94,11 +102,10 @@ class ClassificationEngine:
                 ):
                     self.close()
                     self._worker = MLWorker(config.python_executable, "classification")
-                if available_only:
-                    return self._worker.inspect_available(
-                        dict(images), config.worker_timeout_seconds
-                    )
-                return self._worker.inspect(dict(images), config.worker_timeout_seconds)
+                call = self._worker.inspect_available if available_only else self._worker.inspect
+                result = call(dict(images), config.worker_timeout_seconds)
+                self._tested_worker = self._worker
+                return result
         return self.inspect_local(images, config)
 
     def close(self):

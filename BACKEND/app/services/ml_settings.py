@@ -45,12 +45,7 @@ def read_configuration(model_type: ModelType) -> ModelConfiguration:
     )
 
 
-def save_configuration(request: ModelConfiguration) -> ModelConfiguration:
-    path = configuration_path(request.model_type)
-    if read_configuration(request.model_type).revision != request.revision:
-        raise ConfigurationConflict(
-            "Model configuration changed in another session. Reload before saving."
-        )
+def validate_configuration(request: ModelConfiguration, previous: ModelConfiguration) -> None:
     expected = MLConfig if request.model_type == "detection" else ClassificationConfig
     if not isinstance(request.config, expected):
         raise ValueError("Configuration does not match the selected model type")
@@ -72,7 +67,7 @@ def save_configuration(request: ModelConfiguration) -> ModelConfiguration:
         raise ValueError("Python executable not found on the backend computer")
     # Class order is a trained-model contract, not a cosmetic setting. Replace
     # the documented JSON deliberately for a different trained class mapping.
-    previous = read_configuration(request.model_type).config
+    previous = previous.config
     old_classes = (
         previous.class_order
         if isinstance(previous, MLConfig)
@@ -87,6 +82,15 @@ def save_configuration(request: ModelConfiguration) -> ModelConfiguration:
         raise ValueError(
             "Class order/names must match the trained model; only thresholds and outcomes can be edited here"
         )
+
+
+def save_configuration(request: ModelConfiguration) -> ModelConfiguration:
+    path = configuration_path(request.model_type)
+    previous = read_configuration(request.model_type)
+    if previous.revision != request.revision:
+        raise ConfigurationConflict("Model configuration changed in another session. Reload before saving.")
+    validate_configuration(request, previous)
+    config = request.config
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(

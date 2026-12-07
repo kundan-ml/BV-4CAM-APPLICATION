@@ -4,6 +4,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {Camera,Cable,Download,Loader2,Maximize2,Plug,Plus,RefreshCw,Save,ScanLine,Square,Trash2,Unplug} from 'lucide-react';
 import {hardwareApi,type CameraDevice,type CameraState,type HardwareConfig,type HardwareInventory,type Illumination,type PeripheralAssignment} from '@/lib/hardware';
 import type {InspectionResult} from '@/types';
+import {CameraPfsPanel} from './CameraPfsPanel';
 import {CameraParameterEditor} from './CameraParameterEditor';
 import {CameraLiveView} from './CameraLiveView';
 import {useCameraGrab} from './useCameraGrab';
@@ -194,6 +195,7 @@ export function HardwarePanel({editable,onAutomaticBlockChange}:{editable:boolea
                 updateConnection(camera.id,await hardwareApi.configure(camera.id,parameters));
                 setNotice('Parameters applied to the connected camera.');
               })}/>}
+            {captureMode==='camera'&&connected&&<CameraPfsPanel key={camera.id} camera={camera} disabled={actionsDisabled} onApplied={load}/>}
           </>:<div className="hardwareEmpty"><Camera/><b>Select a camera</b><span>Camera 1 → Diffuse Bright Field (n)</span></div>}
         </div>
         <div className="hardwarePreviewColumn">

@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi import Path as PathParameter
 
 from app.api.dependencies import _require, _require_setup
@@ -129,7 +129,8 @@ async def capture_head(req: CaptureRequest, head: int = PathParameter(ge=1, le=4
     _require("Operator")
     _require_setup()
     require_idle()
-    metadata, _ = await call_camera("capture_head", head, req.timeout_ms)
+    with camera_inspection():
+        metadata, _ = await call_camera("capture_head", head, req.timeout_ms)
     return metadata
 
 
@@ -181,6 +182,36 @@ async def camera_preview(camera_id: str, sequence: int = Query(ge=1)):
         media_type="image/png",
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
+
+
+@router.get("/cameras/{camera_id}/pfs")
+async def export_camera_pfs(camera_id: str):
+    _require("Service")
+    _require_setup()
+    require_idle()
+    with camera_inspection():
+        content = await call_camera("export_camera_pfs", camera_id)
+    return Response(content, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/cameras/{camera_id}/pfs")
+async def import_camera_pfs(camera_id: str, request: Request, apply: bool = False, expected: str | None = Query(default=None, max_length=64)):
+    from app.hardware.pfs import MAXIMUM_BYTES
+
+    _require("Service")
+    _require_setup()
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAXIMUM_BYTES:
+            raise HTTPException(413, "PFS exceeds the 512 KiB limit")
+        content.extend(chunk)
+    _require_setup()
+    require_idle()
+    with camera_inspection():
+        result = await call_camera("camera_pfs", camera_id, bytes(content), apply, expected)
+    if result["applied"]:
+        state.add_log("info", f"Camera {camera_id} temporary PFS settings applied; backup {result['backup']}")
+    return result
 
 
 @router.post("/cameras/{camera_id}/inspect", response_model=SampleInspection)

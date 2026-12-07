@@ -8,7 +8,12 @@ export interface PipelineRecipeInput {
   pipeline:{inspection_pipeline:PipelineStage[];pipeline_execution:'all'|'filter'};
 }
 export interface PipelineRecipe extends PipelineRecipeInput {id:string;created_at:string;created_by:string}
-export interface RecipeDocument {format:'bv4cam-inspection-pipeline';version:1;recipe:PipelineRecipeInput}
+export interface RecipeDocument {format:'bv4cam-inspection-pipeline';version:1|2;recipe:PipelineRecipeInput}
+export interface RecipePreview {
+  current_order:PipelineStage[]; current_policy:string; recipe_order:PipelineStage[]; recipe_policy:string;
+  models:Record<string,Record<string,{previous:unknown;next:unknown}>>;
+  cameras:{camera:string;previous:Record<string,number|boolean>;next:Record<string,number|boolean>}[];
+}
 export interface HistoryFilters {dataset_id?:string;status?:'OK'|'NOK'|'WARN';defect?:string;engine?:string;since?:string;until?:string;wt_index?:number;limit?:number;offset?:number}
 export interface HistoryItem {dataset_id:string;sample_id:string;created_at:string;wt_index:number;position:number;status:'OK'|'NOK'|'WARN';defect_names:string[];engines:string[];elapsed_ms:number|null}
 export interface HistoryPage {items:HistoryItem[];total:number;limit:number;offset:number;summary:{inspected:number;ok:number;nok:number;warn:number;defect_counts:Record<string,number>;invalid_rows:number;pending_rows:number;unreadable_files:number}}
@@ -48,10 +53,12 @@ export const workstationApi={
   historyExportUrl:(filters:HistoryFilters)=>`${API}/inspection-history/export?${historyQuery(filters)}`,
   recipes:()=>request<{recipes:PipelineRecipe[];maximum:number}>('/config/inspection-recipes'),
   createRecipe:(recipe:PipelineRecipeInput)=>request<PipelineRecipe>('/config/inspection-recipes',{method:'POST',body:JSON.stringify(recipe)}),
+  snapshotRecipe:(recipe:PipelineRecipeInput)=>request<PipelineRecipe>('/config/inspection-recipes/snapshot',{method:'POST',body:JSON.stringify(recipe)},180000),
+  previewRecipe:(id:string)=>request<RecipePreview>(`/config/inspection-recipes/${encodeURIComponent(id)}/preview`,{},180000),
   importRecipe:(document:RecipeDocument)=>request<PipelineRecipe>('/config/inspection-recipes/import',{method:'POST',body:JSON.stringify(document)}),
   exportRecipe:(id:string)=>request<RecipeDocument>(`/config/inspection-recipes/${encodeURIComponent(id)}/export`),
   deleteRecipe:(id:string)=>request<{deleted:string}>(`/config/inspection-recipes/${encodeURIComponent(id)}`,{method:'DELETE'}),
-  activateRecipe:(id:string)=>request<MachineSettings>(`/config/inspection-recipes/${encodeURIComponent(id)}/activate`,{method:'POST'}),
+  activateRecipe:(id:string)=>request<MachineSettings>(`/config/inspection-recipes/${encodeURIComponent(id)}/activate`,{method:'POST'},180000),
   diagnostics:()=>request<WorkstationDiagnostics>('/diagnostics/status'),
   checkStorage:()=>request<{checked_at:string;storage:DiagnosticStorage[]}>('/diagnostics/storage/check',{method:'POST'}),
   retryRecordings:()=>request<{retried_lenses:number;pending_lenses:number;failed_lenses:number}>('/diagnostics/recording/retry',{method:'POST'}),

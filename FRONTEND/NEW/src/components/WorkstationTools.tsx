@@ -4,7 +4,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {Activity,ArrowRight,CheckCircle2,DatabaseBackup,Download,FileUp,FolderCheck,History,KeyRound,Layers3,Loader2,RefreshCw,Save,Search,Trash2,TriangleAlert} from 'lucide-react';
 import type {MachineSettings} from '@/lib/api';
 import {hasAdministratorAccess,hasServiceAccess} from '@/lib/permissions';
-import {createMetadataBackup,downloadJson,exportHistoryCsv,stageLabel,workstationApi,type BackupValidation,type HistoryFilters,type HistoryPage,type PipelineRecipe,type RecipeDocument,type RetentionPreview,type WorkstationDiagnostics} from '@/lib/workstation';
+import {createMetadataBackup,downloadJson,exportHistoryCsv,stageLabel,workstationApi,type BackupValidation,type HistoryFilters,type HistoryPage,type PipelineRecipe,type RecipePreview,type RecipeDocument,type RetentionPreview,type WorkstationDiagnostics} from '@/lib/workstation';
 import type {Role} from '@/types';
 import '@/app/workstation-tools.css';
 
@@ -32,6 +32,7 @@ function RecipePanel({settings,role,editable,dirty,onActivated}:Props){
   const[busy,setBusy]=useState('');
   const[error,setError]=useState('');
   const[notice,setNotice]=useState('');
+  const[preview,setPreview]=useState<{id:string;value:RecipePreview}|null>(null);
   const[deleting,setDeleting]=useState<string|null>(null);
   const importer=useRef<HTMLInputElement>(null);
   const admin=hasAdministratorAccess(role);
@@ -53,14 +54,22 @@ function RecipePanel({settings,role,editable,dirty,onActivated}:Props){
     <div className="workstationRecipeForm">
       <label>Recipe name<input value={name} maxLength={80} placeholder="e.g. Production · ML then HALCON" disabled={!mutable} onChange={event=>setName(event.target.value)}/></label>
       <label>Note <small>optional</small><input value={description} maxLength={300} placeholder="When to use this sequence" disabled={!mutable} onChange={event=>setDescription(event.target.value)}/></label>
-      <button type="button" className="workstationPrimary" disabled={!mutable||dirty||!name.trim()||recipes.length>=maximum} onClick={()=>void run('Saving recipe',async()=>{await workstationApi.createRecipe({name:name.trim(),description:description.trim(),pipeline:{inspection_pipeline:order,pipeline_execution:settings.pipeline_execution||'all'}});setName('');setDescription('');await load();setNotice('Current applied sequence saved as a recipe.')})}><Save/>Save current</button>
+      <button type="button" className="workstationPrimary" disabled={!mutable||dirty||!name.trim()||recipes.length>=maximum} onClick={()=>void run('Saving recipe',async()=>{await workstationApi.snapshotRecipe({name:name.trim(),description:description.trim(),pipeline:{inspection_pipeline:order,pipeline_execution:settings.pipeline_execution||'all'}});setName('');setDescription('');await load();setNotice('Current inspection recipe saved.')})}><Save/>Save current</button>
       <button type="button" disabled={!mutable} onClick={()=>importer.current?.click()}><FileUp/>Import JSON</button>
       <input ref={importer} type="file" accept="application/json,.json" hidden onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void run('Importing',()=>importFile(file))}}/>
     </div>
     {!admin&&<p className="workstationHint">An Administrator can save, import, delete and activate recipes.</p>}
     <div className="workstationRecipeList">{!recipes.length&&!error?<div className="workstationEmpty"><Layers3/><b>No recipes saved yet</b><span>Apply an inspection sequence, then save it above.</span></div>:recipes.map(recipe=><article key={recipe.id} className="workstationRecipe">
       <div><h4>{recipe.name}</h4>{recipe.description&&<p>{recipe.description}</p>}<div className="workstationRecipeStages">{recipe.pipeline.inspection_pipeline.map((stage,index)=><span key={stage}>{index+1}. {stageLabel(stage)}</span>)}<em>{recipe.pipeline.pipeline_execution==='filter'?'Stop on NOK':'Run all'}</em></div><small>Saved {new Date(recipe.created_at).toLocaleString()} · {recipe.created_by}</small></div>
-      <div className="workstationRecipeActions"><button type="button" className="workstationPrimary" disabled={!mutable||dirty} onClick={()=>void run('Activating',async()=>{const saved=await workstationApi.activateRecipe(recipe.id);onActivated(saved);setNotice(`${recipe.name} activated. New inspections use this sequence.`)})}>Activate</button><button type="button" disabled={!!busy} aria-label={`Export ${recipe.name}`} onClick={()=>void run('Exporting',async()=>downloadJson(await workstationApi.exportRecipe(recipe.id),`inspection-recipe-${recipe.id}.json`))}><Download/></button><button type="button" disabled={!mutable} aria-label={`Delete ${recipe.name}`} onClick={()=>setDeleting(recipe.id)}><Trash2/></button></div>
+      <div className="workstationRecipeActions"><button type="button" className="workstationPrimary" disabled={!!busy} onClick={()=>void run('Previewing',async()=>{setPreview({id:recipe.id,value:await workstationApi.previewRecipe(recipe.id)})})}>Preview</button><button type="button" disabled={!!busy} aria-label={`Export ${recipe.name}`} onClick={()=>void run('Exporting',async()=>downloadJson(await workstationApi.exportRecipe(recipe.id),`inspection-recipe-${recipe.id}.json`))}><Download/></button><button type="button" disabled={!mutable} aria-label={`Delete ${recipe.name}`} onClick={()=>setDeleting(recipe.id)}><Trash2/></button></div>
+      {preview?.id===recipe.id&&<div className="workstationDeleteConfirm">
+        <span>Current: {preview.value.current_order.map(stageLabel).join(' ? ')} ({preview.value.current_policy})</span>
+        <span>Recipe: {preview.value.recipe_order.map(stageLabel).join(' ? ')} ({preview.value.recipe_policy})</span>
+        {Object.entries(preview.value.models).map(([model,fields])=><details key={model}><summary>{stageLabel(model)} ? {Object.keys(fields).length} changes</summary>{Object.entries(fields).map(([key,change])=><p key={key}>{key}: {JSON.stringify(change.previous)} ? {JSON.stringify(change.next)}</p>)}</details>)}
+        {preview.value.cameras.map(camera=><span key={camera.camera}>{camera.camera}: {Object.entries(camera.next).map(([key,value])=>`${key} ${camera.previous[key]} ? ${value}`).join(', ')}</span>)}
+        <button type="button" disabled={!mutable||dirty} onClick={()=>void run('Activating',async()=>{const saved=await workstationApi.activateRecipe(recipe.id);onActivated(saved);setPreview(null);setNotice(`${recipe.name} activated.`)})}>Activate recipe</button>
+        <button type="button" onClick={()=>setPreview(null)}>Close preview</button>
+      </div>}
       {deleting===recipe.id&&<div className="workstationDeleteConfirm"><span>Delete this saved recipe? The active station sequence stays unchanged.</span><button type="button" disabled={!mutable} onClick={()=>void run('Deleting',async()=>{await workstationApi.deleteRecipe(recipe.id);setDeleting(null);await load();setNotice('Recipe deleted. Active station settings are unchanged.')})}>Delete recipe</button><button type="button" onClick={()=>setDeleting(null)}>Keep</button></div>}
     </article>)}</div>
     <ToolStatus busy={busy} error={error} notice={notice}/>

@@ -12,6 +12,7 @@ from app.api.routes import router
 from app.core.browser_lifecycle import router as browser_router
 from app.core.browser_lifecycle import tabs
 from app.core.camera_operations import automatic_camera
+from app.core.build_identity import BACKEND_API_VERSION
 from app.core.config import settings
 from app.core.request_budget import RequestBudgetMiddleware
 from app.core.workers import WorkLane, run_worker, shutdown_workers
@@ -88,6 +89,10 @@ async def lifespan(app: FastAPI):
     add_log("info", "Backend v3 started")
     await asyncio.to_thread(storage_service.start_recording_worker)
     maintenance = asyncio.create_task(maintain_runtime())
+    from app.core.workers import WorkLane, run_worker
+    from app.services.inspection_provenance import algorithm_identity
+
+    version_scan = asyncio.create_task(run_worker(WorkLane.MAINTENANCE, algorithm_identity, refresh=True))
     try:
         yield
     finally:
@@ -95,12 +100,13 @@ async def lifespan(app: FastAPI):
         maintenance.cancel()
         with suppress(asyncio.CancelledError):
             await maintenance
+        await version_scan
         await shutdown_inspection_runtime()
 
 
 app = FastAPI(
     title=settings.app_name,
-    version="1.0.0",
+    version=BACKEND_API_VERSION,
     description="Emage Group - DMS BV 4Cam Inspection System",
     lifespan=lifespan,
 )

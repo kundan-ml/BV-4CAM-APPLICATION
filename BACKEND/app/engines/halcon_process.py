@@ -73,9 +73,15 @@ class HalconWorkerBridge:
         self._process = None
         self._pipe = None
         self._version = "dsm-halcon-isolated"
+        self.halcon_version = None
         self._startup_stage = "starting-native-worker"
         self.reason = None
         self._start()
+
+    @property
+    def runtime_loaded(self) -> bool:
+        process = self._process
+        return process is not None and process.is_alive() and not self.reason
 
     @property
     def version(self) -> str:
@@ -125,6 +131,7 @@ class HalconWorkerBridge:
             if not isinstance(ready.get("version"), str) or not ready["version"]:
                 raise ValueError("HALCON worker returned an invalid startup version")
             self._version = ready["version"]
+            self.halcon_version = ready.get("halcon_version") if isinstance(ready.get("halcon_version"), str) else None
             self.reason = None
             _diagnostic(
                 f"HALCON worker ready; pid={process.pid}; bridge={self._version}"

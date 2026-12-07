@@ -68,6 +68,16 @@ class _NativeFrameResult(BaseModel):
     measurements: dict[str, float | int | str] = Field(default_factory=dict)
 
 
+def _selected_engine(engine_name: str | None) -> str:
+    return (
+        engine_name
+        or ("pipeline" if state.SYSTEM_SETTINGS.inspection_pipeline else None)
+        or {"rule-based": "halcon", "ml": selected_ml_engine(), "both": "both"}[
+            state.SYSTEM_SETTINGS.inspection_model_type
+        ]
+    )
+
+
 def inspect_frame_paths(
     images: dict[str, str],
     *,
@@ -75,13 +85,7 @@ def inspect_frame_paths(
     allow_partial: bool = False,
 ) -> dict[str, Any]:
     """One lens, actual paths, one engine transaction; never substitute cameras."""
-    selected = (
-        engine_name
-        or ("pipeline" if state.SYSTEM_SETTINGS.inspection_pipeline else None)
-        or {"rule-based": "halcon", "ml": selected_ml_engine(), "both": "both"}[
-            state.SYSTEM_SETTINGS.inspection_model_type
-        ]
-    )
+    selected = _selected_engine(engine_name)
     unknown = set(images).difference(CHANNELS)
     if not images or unknown:
         raise ValueError("Provide at least one recognized illumination (h, d, n or p)")
@@ -215,13 +219,16 @@ def inspect_sample(
             )
         return predictions
 
+    from app.services.inspection_provenance import result_measurements
+
+    measurements = {**raw.get("measurements", {}), **result_measurements(_selected_engine(engine_name), raw)}
     return [
         ChannelInspection(
             channel=channel,
             image_path=sample.images[channel].absolute_path,
             status=status,
             defects=predictions_for(channel),
-            measurements=raw.get("measurements", {}),
+            measurements=measurements,
             engine=raw.get("engine", BRIDGE.version),
             elapsed_ms=round(elapsed, 3),
         )

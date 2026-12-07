@@ -4,6 +4,8 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from io import BytesIO
 from math import ceil, isfinite
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 from PIL import Image
@@ -70,6 +72,17 @@ class PylonCameraDriver:
                 }
             )
         return found
+
+    def export_pfs(self, serial: str) -> tuple[str, bytes]:
+        camera = self._camera(serial)
+        if camera.IsGrabbing():
+            raise CameraError("Stop acquisition before saving camera features")
+        with TemporaryDirectory(prefix="bv4cam-pfs-") as directory:
+            path = Path(directory) / "camera.pfs"
+            self._sdk().FeaturePersistence.Save(str(path), camera.GetNodeMap())
+            if path.stat().st_size > 512 * 1024:
+                raise CameraError("The SDK feature stream exceeds the backup limit")
+            return str(camera.GetDeviceInfo().GetModelName()), path.read_bytes()
 
     def _camera(self, serial):
         if serial in self._failed_sessions:
@@ -203,7 +216,7 @@ class PylonCameraDriver:
                 )
             previous = node.GetValue()
             if isinstance(previous, bool):
-                changes.append((node, previous, bool(value)))
+                changes.append((1, node, previous, bool(value)))
                 continue
             if not isfinite(value) or not node.GetMin() <= value <= node.GetMax():
                 raise CameraError(
@@ -216,10 +229,13 @@ class PylonCameraDriver:
                 increment = int(node.GetInc())
                 if increment > 0 and (int(value) - int(node.GetMin())) % increment:
                     raise CameraError(f"{names[0]} requires increments of {increment}")
-            changes.append((node, previous, type(previous)(value)))
+            # Shrink ROI dimensions before moving offsets; move offsets before
+            # expansion. Reverse ordering also restores the original geometry.
+            priority = (0 if value < previous else 2) if key in {"width", "height"} else 1
+            changes.append((priority, node, previous, type(previous)(value)))
         applied = []
         try:
-            for node, previous, value in changes:
+            for _, node, previous, value in sorted(changes, key=lambda change: change[0]):
                 applied.append((node, previous))
                 node.SetValue(value)
         except Exception as error:

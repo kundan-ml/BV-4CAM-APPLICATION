@@ -97,6 +97,7 @@ class NativeDsmHalconBridge:
         health = json.loads(health_output.value.decode("utf-8"))
         if not health.get("ready"):
             raise RuntimeError(str(health.get("error", "HALCON runtime is not ready")))
+        self.halcon_version = health.get("halcon_version") if isinstance(health.get("halcon_version"), str) else None
         if diagnostic and isinstance(health.get("halcon_version"), str):
             diagnostic(
                 f"HALCON runtime ready; version={health['halcon_version'][:128]}"

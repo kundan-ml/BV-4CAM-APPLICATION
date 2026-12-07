@@ -12,6 +12,7 @@ node_name = "node.exe" if os.name == "nt" else "node"
 datas = [
     (str(stage / "frontend"), "frontend"),
     (str(stage / "resources"), "resources"),
+    (str(stage / "build-identity.json"), "."),
 ]
 if (stage / "node" / "LICENSE").is_file():
     datas.append((str(stage / "node" / "LICENSE"), "node"))

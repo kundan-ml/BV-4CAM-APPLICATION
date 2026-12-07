@@ -63,7 +63,7 @@ class RecipePersistenceTests(unittest.TestCase):
             "private-admin-name",
         )
         exported = service.export_recipe(self.root, saved.id)
-        payload = exported.model_dump(mode="json")
+        payload = exported.model_dump(mode="json", exclude_none=True)
         self.assertEqual(set(payload), {"format", "version", "recipe"})
         self.assertEqual(set(payload["recipe"]), {"name", "description", "pipeline"})
         self.assertNotIn("private-admin-name", json.dumps(payload))
@@ -73,6 +73,36 @@ class RecipePersistenceTests(unittest.TestCase):
         restored = service.create_recipe(self.root, imported.recipe, "other-admin")
         self.assertNotEqual(restored.id, saved.id)
         self.assertEqual(restored.pipeline, saved.pipeline)
+
+    def test_complete_recipe_uses_local_weight_identity_and_preserves_previous_config(self):
+        from app.engines.ml_config import MLConfig
+        from app.services import recipe_configuration as complete, ml_settings
+
+        weights = self.root / "private-model.pt"
+        weights.write_bytes(b"trusted model fixture")
+        local_path = self.root / "ml-inspection.json"
+        original = MLConfig(model_path=str(weights), device="cpu", channels=["h"], class_order=["A"], pass_classes=["A"], fail_classes=[], thresholds={"A": 0.2})
+        local_path.write_text(original.model_dump_json(), encoding="utf8")
+        request = recipe_input(order=["detection"])
+        with patch.object(ml_settings, "configuration_path", return_value=local_path), patch.object(complete, "validate_ml_available"):
+            item = complete.snapshot(request, {"connected": {}, "config": {"cameras": []}})
+            item.configuration.models["detection"].configuration["thresholds"] = {"A": 0.4}
+            saved = service.create_recipe(self.root, item, "admin")
+            exported = service.export_recipe(self.root, saved.id)
+            self.assertEqual(exported.version, 2)
+            self.assertNotIn("private-model", exported.model_dump_json())
+            plan = complete.prepare(exported.recipe)
+            with patch.object(ml_settings, "save_configuration", side_effect=OSError("write failed")):
+                with self.assertRaises(OSError):
+                    complete.commit_models(plan, self.root / "rollback")
+            self.assertEqual(ml_settings.read_configuration("detection").config, original)
+            previous = complete.commit_models(plan, self.root / "rollback")
+            self.assertEqual(ml_settings.read_configuration("detection").config.thresholds, {"A": 0.4})
+            complete.restore_models(previous)
+            self.assertEqual(ml_settings.read_configuration("detection").config, original)
+            weights.write_bytes(b"different fixture weights")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                complete.prepare(exported.recipe)
 
     def test_invalid_imports_are_rejected_instead_of_ignoring_unknown_fields(self):
         valid = RecipeExport(recipe=recipe_input()).model_dump()

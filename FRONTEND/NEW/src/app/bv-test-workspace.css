@@ -20,3 +20,5 @@
 .bvTestImageStage .canvasTools{left:auto;right:6px;top:6px;gap:3px;flex-direction:row;padding:3px;border-radius:5px}
 .bvTestImageStage .canvasTools button{width:25px;height:25px;border-radius:3px}
 .bvTestImageStage .canvasTools svg{width:13px;height:13px}
+
+.bvTestHardware select{min-height:30px;padding:2px 4px;border:1px solid var(--bv-edge);border-radius:5px;background:var(--fill-button,var(--surface-hover));color:var(--text-primary);font:inherit;font-size:11px}

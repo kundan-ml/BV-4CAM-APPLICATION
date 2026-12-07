@@ -1,9 +1,4 @@
-"""Atomic, bounded station-local recipe inventory with portable exports.
-
-Recipes contain only pipeline order and execution policy. Weight files,
-thresholds, camera settings, storage locations, users and licences remain in
-their existing validated configuration stores and are never exported here.
-"""
+"""Atomic, bounded station-local recipe inventory with portable exports."""
 
 from __future__ import annotations
 
@@ -112,9 +107,11 @@ def export_recipe(root: Path, identifier: str) -> RecipeExport:
     recipe = get_recipe(root, identifier)
     # Construct an explicit allowlist, excluding server identity and audit data.
     return RecipeExport(
+        version=2 if recipe.configuration is not None else 1,
         recipe=RecipeInput(
             name=recipe.name,
             description=recipe.description,
             pipeline=recipe.pipeline,
+            configuration=recipe.configuration,
         )
     )

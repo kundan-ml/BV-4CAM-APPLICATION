@@ -2,7 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Activity,Database,RefreshCw,ShieldCheck,X} from 'lucide-react';
-import {api} from '@/lib/api';
+import {api,request} from '@/lib/api';
 import type {SystemInfo} from '@/types';
 
 type VersionInfo={
@@ -17,6 +17,11 @@ type VersionInfo={
   lookup_table:string|Record<string,unknown>;
   lookup_tables?:string[]|Record<string,unknown>[]|Record<string,unknown>;
   lookup_table_versions?:Record<string,string>;
+};
+
+type Provenance={
+  backend_api_version:string;source_revision?:string;working_tree?:string;built_at?:string;halcon_runtime_version:string;
+  stages:{stage:string;selected:boolean;configured:string;configuration_id:string;loaded:boolean|null;last_completed_inspection:string|null}[];
 };
 
 const display=(value?:string|null)=>value?.trim()||'—';
@@ -61,6 +66,7 @@ function lookupRows(version:VersionInfo|null){
 
 export function InfoWorkspace({onClose}:{onClose:()=>void}){
   const[version,setVersion]=useState<VersionInfo|null>(null);
+  const[provenance,setProvenance]=useState<Provenance|null>(null);
   const[system,setSystem]=useState<SystemInfo|null>(null);
   const[loading,setLoading]=useState(true);
   const[error,setError]=useState('');
@@ -73,8 +79,9 @@ export function InfoWorkspace({onClose}:{onClose:()=>void}){
   const refresh=useCallback(async()=>{
     const id=++requestId.current;
     setLoading(true);
-    const[versionResult,systemResult]=await Promise.allSettled([api.version() as Promise<VersionInfo>,api.system()]);
+    const[versionResult,systemResult,details]=await Promise.allSettled([api.version() as Promise<VersionInfo>,api.system(),request<Provenance>('/system/provenance')]);
     if(id!==requestId.current)return;
+    setProvenance(details.status==='fulfilled'?details.value:null);
     setVersion(versionResult.status==='fulfilled'?versionResult.value:null);
     setSystem(systemResult.status==='fulfilled'?systemResult.value:null);
     setError(versionResult.status==='rejected'&&systemResult.status==='rejected'?'Backend unavailable. Version information could not be loaded.':versionResult.status==='rejected'?'Version details are unavailable.':systemResult.status==='rejected'?'Station details are unavailable.':'');
@@ -106,7 +113,7 @@ export function InfoWorkspace({onClose}:{onClose:()=>void}){
 
   const scripts=parameterRows(version);
   const lookups=lookupRows(version);
-  const bridgeAvailable=!!version?.library_version&&!['dsm-halcon-unavailable','unknown'].includes(version.library_version);
+  const bridgeAvailable=!!version?.library_version&&!['dsm-halcon-unavailable','unknown','Not reported'].includes(version.library_version);
 
   return <div className="infoModal" role="dialog" aria-modal="true" aria-label="System information" onPointerDown={event=>{if(event.target===event.currentTarget)onClose()}}>
     <div className="infoWindow" ref={dialogRef}>
@@ -139,10 +146,27 @@ export function InfoWorkspace({onClose}:{onClose:()=>void}){
             <h3><Activity/>Inspection runtime</h3>
             <dl className="infoFacts">
               <div><dt>HALCON bridge</dt><dd className={bridgeAvailable?'infoGood':'infoMuted'}>{version?bridgeAvailable?'Available':'Unavailable':'—'}</dd></div>
-              <div><dt>Machine learning</dt><dd>{version?version.machine_learning_active?'Active':'Inactive':'—'}</dd></div>
+              <div><dt>Machine learning</dt><dd>{version?version.machine_learning_active?'Selected':'Not selected':'—'}</dd></div>
               <div><dt>Model ID</dt><dd title={version?.ml_model_id}>{display(version?.ml_model_id)}</dd></div>
               <div><dt>SmartCuvetteMemory</dt><dd>{version?version.smart_cuvette_memory_active?'Active':'Inactive':'—'}</dd></div>
             </dl>
+            <div className="infoProvenance">
+            <dl className="infoFacts">
+              <div><dt>Backend API</dt><dd>{display(provenance?.backend_api_version)}</dd></div>
+              <div><dt>Source revision</dt><dd title={provenance?.source_revision}>{display(provenance?.source_revision?.slice(0,12))}{provenance?.working_tree==='modified'?' + local changes':''}</dd></div>
+              <div><dt>Built</dt><dd>{display(provenance?.built_at)}</dd></div>
+              <div><dt>HALCON runtime</dt><dd>{display(provenance?.halcon_runtime_version)}</dd></div>
+            </dl>
+            {provenance?.stages.map(stage=><details key={stage.stage}>
+              <summary>{stage.stage==='rule-based'?'HALCON':stage.stage==='detection'?'ML detection':'Classification'} ? {stage.selected?'Selected':'Not selected'}</summary>
+              <dl className="infoFacts">
+                <div><dt>Configured</dt><dd title={stage.configured}>{display(stage.configured)}</dd></div>
+                <div><dt>Configuration ID</dt><dd title={stage.configuration_id}>{stage.configuration_id==='Not reported'?'Not reported':stage.configuration_id.slice(0,12)}</dd></div>
+                <div><dt>Runtime loaded</dt><dd>{stage.loaded===null?'Not reported':stage.loaded?'Yes':'No'}</dd></div>
+                <div><dt>Last completed inspection</dt><dd>{stage.last_completed_inspection?new Date(stage.last_completed_inspection).toLocaleString():'Not reported'}</dd></div>
+              </dl>
+            </details>)}
+            </div>
           </section>
 
           <section className="infoSection">

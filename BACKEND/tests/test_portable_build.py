@@ -180,7 +180,7 @@ class PortableBuildTests(unittest.TestCase):
                 (generated / name).write_bytes(b"new launcher")
                 return subprocess.CompletedProcess(command, 0)
 
-            with patch.object(builder, "BACKEND_DIR", backend), patch.object(builder, "inspect_node", return_value={"arch": "x64", "platform": "linux", "version": "v22.1.0"}), patch.object(builder.importlib.util, "find_spec", return_value=object()), patch.object(builder.subprocess, "run", side_effect=fake_pyinstaller):
+            with patch.object(builder, "BACKEND_DIR", backend), patch.object(builder, "inspect_node", return_value={"arch": "x64", "platform": "linux", "version": "v22.1.0"}), patch.object(builder.importlib.util, "find_spec", return_value=object()), patch.object(builder.subprocess, "run", side_effect=fake_pyinstaller), patch.object(builder.subprocess, "check_output", side_effect=subprocess.CalledProcessError(128, ["git"])):
                 executable = builder.build(args)
             self.assertEqual(executable.read_bytes(), b"new launcher")
             self.assertEqual(config.read_text(encoding="utf-8"), '{"app_port":8999}')

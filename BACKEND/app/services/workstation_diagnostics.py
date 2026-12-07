@@ -16,6 +16,7 @@ import io
 import json
 import os
 import platform
+from app.core.build_identity import BACKEND_API_VERSION
 import shutil
 import sqlite3
 import tempfile
@@ -358,7 +359,7 @@ def snapshot() -> WorkstationDiagnostic:
         generated_at=datetime.now(timezone.utc),
         application=ApplicationDiagnostic(
             service=settings.app_name,
-            backend_version="1.0.0",
+            backend_version=BACKEND_API_VERSION,
             python_version=platform.python_version(),
             platform=platform.system(),
             architecture=platform.machine(),

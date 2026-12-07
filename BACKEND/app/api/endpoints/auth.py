@@ -94,6 +94,19 @@ def logout(request: Request, response: Response):
     return UserSession()
 
 
+@router.get("/auth/activity")
+def idle_status(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    session, remaining = auth_sessions.session_status(request_token(request))
+    return {"logged_in": session.logged_in, "remaining_seconds": remaining}
+
+
+@router.post("/auth/activity")
+def record_activity(request: Request):
+    session, remaining = auth_sessions.session_status(request_token(request), touch=True)
+    return {"logged_in": session.logged_in, "remaining_seconds": remaining}
+
+
 @router.get("/auth/current", response_model=UserSession)
 def current_user(response: Response):
     response.headers["Cache-Control"] = "no-store"

@@ -27,6 +27,10 @@ class EngineRegistry:
                 self._instances[name] = self._factories[name]()
             return self._instances[name]
 
+    def existing(self, name: str) -> InspectionEngine | None:
+        with self._lock:
+            return self._instances.get(name)
+
     def close(self) -> None:
         with engine_workers.reset():
             with self._lock:

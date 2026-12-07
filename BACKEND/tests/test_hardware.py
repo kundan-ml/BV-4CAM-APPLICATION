@@ -403,6 +403,18 @@ try:
     assert updated['exposure_us']['value']==500.0
     assert updated['parameters']['reverse_x']['value']==1
     assert updated['parameters']['width']['value']==target_width
+    from app.hardware.pfs import identified_stream, imported_parameters
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    model, native = driver.export_pfs(serial)
+    exported = identified_stream(native, serial, model)
+    parameters, _ = imported_parameters(exported, serial, model)
+    assert parameters.width == target_width and parameters.reverse_x
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "native.pfs"
+        path.write_bytes(exported)
+        # SDK Load is tested only on the disposable camera emulator.
+        driver._sdk().FeaturePersistence.Load(str(path), driver._camera(serial).GetNodeMap(), True)
     frame=driver.capture(serial)
     assert frame.width==target_width
     assert Image.open(BytesIO(frame.png)).size==(frame.width,frame.height)
@@ -773,6 +785,34 @@ class CameraApiTests(unittest.TestCase):
         self.assertFalse((Path(self.temporary.name) / "catalogs").exists())
         self.assertFalse((Path(self.temporary.name) / "uploads").exists())
 
+    def test_pfs_uses_native_stream_and_requires_validation_before_write(self):
+        from app.hardware.pfs import identified_stream, imported_parameters
+
+        file = b"# {05D8C294-F295-4dfb-9D01-096BD04049F4}\n# GenApi persistence file\nGain\t7.0\nGevCurrentIPAddress\t42\nUserSetSave\t1\n"
+        exported = identified_stream(file, "25510735", "fixture-camera")
+        params, skipped = imported_parameters(exported, "25510735", "fixture-camera")
+        self.assertEqual(params.model_dump(exclude_none=True), {"gain": 7.0})
+        self.assertEqual(skipped, ["GevCurrentIPAddress", "UserSetSave"])
+        with self.assertRaises(CameraError):
+            imported_parameters(exported, "wrong-camera", "fixture-camera")
+        with self.assertRaises(CameraError):
+            imported_parameters(exported.replace(b"7.0", b"8.0"), "25510735", "fixture-camera")
+        self.station.connect("camera-1")
+        camera_state = {"serial": "25510735", "connected": True, "parameters": {"gain": {"value": 0, "min": 0, "max": 24, "writable": True}}}
+        applied = {**camera_state, "parameters": {"gain": {**camera_state["parameters"]["gain"], "value": 7}}}
+        self.station.driver.export_pfs = Mock(return_value=("fixture-camera", file))
+        with patch.object(self.station.driver, "status", return_value=camera_state), patch.object(self.station.driver, "configure", return_value=applied) as configure:
+            response = self.client.post("/hardware/cameras/camera-1/pfs", content=exported)
+            self.assertEqual(response.status_code, 200, response.text)
+            preview = response.json()
+            configure.assert_not_called()
+            self.assertEqual(self.client.post("/hardware/cameras/camera-1/pfs?apply=true", content=exported).status_code, 422)
+            result = self.client.post("/hardware/cameras/camera-1/pfs", params={"apply": "true", "expected": preview["preview_id"]}, content=exported)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["readback"], {"gain": 7})
+            self.assertTrue((self.station.path.parent / "camera-pfs-backups" / result.json()["backup"]).is_file())
+            configure.assert_called_once_with("25510735", None, 7)
+
     def test_head_profile_and_snap_keep_history_unchanged(self):
         response = self.client.get("/hardware/profiles")
         self.assertEqual(response.status_code, 200)
@@ -792,6 +832,27 @@ class CameraApiTests(unittest.TestCase):
         self.assertEqual(
             self.client.post("/hardware/heads/1/capture", json={}).status_code, 200
         )
+
+    def test_bv_test_head_preview_stays_transient_and_groups_png_for_evaluate(self):
+        from app.services.dataset_uploads import import_folder
+
+        self.station.save(four_camera_config())
+        self.station.connect_head(1)
+        capture = self.client.post("/hardware/heads/1/capture", json={}).json()
+        root = Path(self.temporary.name)
+        self.assertFalse((root / "catalogs").exists())
+        self.assertFalse((root / "uploads").exists())
+        inputs = []
+        for frame in capture["frames"]:
+            response = self.client.get(
+                f"/hardware/cameras/{frame['camera_id']}/preview",
+                params={"sequence": frame["sequence"]},
+            )
+            self.assertEqual(response.status_code, 200)
+            inputs.append((io.BytesIO(response.content), f"lens.{frame['channel']}.png"))
+        dataset = import_folder(inputs, root / "evaluate", lambda path: path, "BV Test", "setup")
+        self.assertEqual(len(dataset.samples), 1)
+        self.assertEqual(set(dataset.samples[0].images), {"h", "d", "n", "p"})
 
     def test_head_inspection_calls_engine_once_with_four_sources_and_advances_one_position(
         self,

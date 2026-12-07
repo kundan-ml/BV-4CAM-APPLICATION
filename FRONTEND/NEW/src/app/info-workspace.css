@@ -30,3 +30,5 @@
   .infoLookupTable{padding:0 9px 8px}.infoLookupHead,.infoLookupRow{min-height:28px;font-size:11px}.infoLookupHead{font-size:10px}
 }
 @media(max-width:420px){.infoGrid{grid-template-columns:minmax(0,1fr)}.infoVersionBand>span{padding:8px}.infoVersionBand small{font-size:8px}.infoVersionBand strong{font-size:12px}.infoFacts dd{max-width:58%}}
+
+.infoProvenance details{margin:4px 8px;padding:4px 6px;border:1px solid var(--studio-border);border-radius:4px;font-size:11px}.infoProvenance summary{cursor:pointer;min-height:24px;align-content:center}

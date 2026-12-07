@@ -13111,3 +13111,4 @@ html[data-theme="premium-white"] .customDrawer .statusEditor span {
   border-color: transparent !important;
   color: #fff !important;
 }
+.idleSessionNotice{position:fixed;z-index:2500;bottom:14px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 28px);padding:9px 14px;border:1px solid var(--accent);border-radius:8px;background:var(--surface-elevated);color:var(--text-primary);box-shadow:0 4px 20px #0005;font-size:13px;pointer-events:none}

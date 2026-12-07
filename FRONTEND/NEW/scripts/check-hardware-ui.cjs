@@ -14,6 +14,7 @@ const errors=[],mutations=[];
 let chrome,browser,tab,image,sequence=0,role='Service';
 let headInspections=0,headInFlight=0,heldInspection=null,failHeadInspection=false;
 let focusCaptures=0;
+let idleSeconds=1800;
 const recipes=[];let recipeReads=0;
 const diagnostics={generated_at:new Date().toISOString(),application:{service:'BV 4CAM',backend_version:'3',python_version:'3.12',platform:'fixture',architecture:'x64',uptime_seconds:120},pipeline:{order:['detection'],execution:'all',ready:true,stages:[{model:'detection',selected:true,status:'ready',configuration_valid:true,model_file_present:true,runtime_available:true,channels:['n'],device:'cpu',revision:'fixture',message:'Configured. Loading is verified during real inference.'},{model:'classification',selected:false,status:'unavailable',configuration_valid:false,channels:['h'],message:'Model file not configured.'},{model:'rule-based',selected:false,status:'unverified',configuration_valid:true,channels:['h','d','n','p'],message:'Actual runtime validation is required.'}]},inference:{active_frames:0,resetting:false,cleanup_error:false,lanes:{ml:{workers:1,capacity:2,submitted:12,completed:12,failed:0,running:0,queued:0,waiting:0,last_execution_ms:25.2,last_queue_ms:0.3}}},recording:{active:true,scheduled:false,queue_available:true,pending_lenses:2,failed_lenses:1,queue_capacity:256,saved_lenses:10,saved_images:40,last_saved_at:new Date().toISOString()},storage:[{purpose:'data',path:'/fixture/data',exists:true,is_directory:true,writable:true,free_bytes:100*1024**3,total_bytes:256*1024**3,free_percent:39,reserve_bytes:1024**3,status:'ready',message:'Storage is available.'}],hardware:{camera_connections:4,production_trigger_ready:false,acquisition_mode:'manual commissioning'},warnings:[]};
 const camera={id:'camera-1',name:'Camera 1',serial:'25510735',channel:'n',head:1,enabled:true};
@@ -42,7 +43,7 @@ async function fixture(event){
   let body={};
   let binary=false;
   let responseCode=200;
-  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings')||(process.argv.includes('--workstation-only')&&(route.includes('/inspection-recipes')||route.startsWith('/api/backend/diagnostics/')||route.startsWith('/api/backend/maintenance/')||route.endsWith('/auth/password'))),'Only owned fixture mutations are expected')}
+  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/auth/activity')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings')||(process.argv.includes('--workstation-only')&&(route.includes('/inspection-recipes')||route.startsWith('/api/backend/diagnostics/')||route.startsWith('/api/backend/maintenance/')||route.endsWith('/auth/password'))),'Only owned fixture mutations are expected')}
   if(route.endsWith('/hardware')){if(method==='PUT')inventory.config=JSON.parse(event.request.postData);body=inventory}
   else if(route.endsWith('/hardware/profiles'))body={profiles:[{id:'fixture-head',name:'4-camera setup · Head 1',cameras:headCameras,network_reference:[]}]};
   else if(route.endsWith('/heads/1/connect')){inventory.connected=Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]));body=inventory}
@@ -62,10 +63,16 @@ async function fixture(event){
   else if(route.endsWith('/camera-1/disconnect')){inventory.connected={};body={connected:false}}
   else if(route.endsWith('/camera-1/parameters')){body=inventory.connected[camera.id];const value=JSON.parse(event.request.postData);if(value.exposure_us!==undefined)body.exposure_us.value=value.exposure_us;if(value.gain!==undefined)body.gain.value=value.gain}
   else if(route.endsWith('/camera-1/capture'))body={camera_id:camera.id,serial:camera.serial,channel:'n',width:640,height:480,pixel_format:'Mono8',captured_at:new Date().toISOString(),sequence:++sequence};
-  else if(route.endsWith('/preview')||route==='/api/image')binary=true;
+  else if((route.includes('/hardware/cameras/')&&route.endsWith('/preview'))||route==='/api/image')binary=true;
   else if(route.endsWith('/camera-1/inspect')){assert.equal(JSON.parse(event.request.postData).engine,'ml');body={dataset_id:'fixture',sample_id:'fixture',position:1,wt_index:1,category:'Hardware test',status:'NOK',defects:[],created_at:new Date().toISOString(),channels:[{channel:'n',image_path:'fixture',status:'NOK',defects:[],measurements:{width_px:640,height_px:480,inspection_scope:'available-illumination-test'},engine:'fixture-ml',elapsed_ms:12.4}]}}
   else if(route.endsWith('/system/info'))body={app:'Fixture',version:'3',mode:'SETUP',bridge:'fixture-offline',settings:config,session:{username:'fixture',role,logged_in:true}};
   else if(route.endsWith('/system/settings')){if(method==='PUT')Object.assign(config,JSON.parse(event.request.postData));body=config}
+  else if(route.endsWith('/auth/activity'))body={logged_in:true,remaining_seconds:method==='POST'?1800:idleSeconds};
+  else if(route.endsWith('/system/provenance'))body={backend_api_version:'1.0.0',source_revision:'fixture-revision',halcon_runtime_version:'fixture-runtime',stages:[{stage:'rule-based',selected:true,configured:'DSM_BV.hdev',configuration_id:'fixture-config',loaded:true,last_completed_inspection:null}]};
+  else if(route.endsWith('/system/version'))body={software_version:'6.0.0',library_version:'fixture-bridge',parameter_versions:{}};
+  else if(route.endsWith('/camera-1/pfs')&&method==='POST')body={preview_id:'fixture',serial:camera.serial,model:'Fixture camera',changes:{gain:{previous:0,requested:7}},applied:new URL(event.request.url).searchParams.get('apply')==='true',readback:{gain:7},skipped_features:['GevCurrentIPAddress']};
+  else if(route.endsWith('/inspection-recipes/snapshot')&&method==='POST'){const value={...JSON.parse(event.request.postData),id:'fixture-recipe',created_at:new Date().toISOString(),created_by:'fixture'};recipes.push(value);body=value}
+  else if(route.endsWith('/inspection-recipes/fixture-recipe/preview'))body={current_order:['detection'],current_policy:'all',recipe_order:recipes[0].pipeline.inspection_pipeline,recipe_policy:recipes[0].pipeline.pipeline_execution,models:{},cameras:[]};
   else if(route.endsWith('/config/inspection-recipes')){
     if(method==='POST'){const value={...JSON.parse(event.request.postData),id:'fixture-recipe',created_at:new Date().toISOString(),created_by:'fixture'};recipes.push(value);body=value}else{recipeReads++;body={recipes,maximum:100}}
   }
@@ -113,6 +120,41 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
   await tab.send('Runtime.enable');await tab.send('Page.enable');await tab.send('Fetch.enable',{patterns:[{urlPattern:'*/api/*'}]});
   await tab.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.WebSocket=class extends EventTarget{static OPEN=1;static CLOSED=3;constructor(){super();this.readyState=3}close(){}send(){}}`});
   await tab.send('Emulation.setDeviceMetricsOverride',{width:1366,height:768,deviceScaleFactor:1,mobile:false});
+  if(process.argv.includes('--remaining-features')){
+    inventory={...inventory,config:{...inventory.config,cameras:headCameras},connected:Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]))};
+    await tab.send('Page.navigate',{url:`${base}/?bv-test=1`});
+    await waitFor(`document.querySelector('[aria-label="Snap"]')?.disabled===false`,'BV Test connected head');
+    await click('Snap','.bvTestHardware');
+    await waitFor(`document.querySelector('.bvTestProgressText')?.textContent.includes('4 / 4')`,'BV Test four-frame capture');
+    await click('Grab','.bvTestHardware');
+    await waitFor(`document.querySelector('.bvTestEvaluate')?.disabled&&document.querySelector('[aria-label="Stop grab"]')`,'Evaluate disabled while grabbing');
+    await click('Stop grab','.bvTestHardware');
+    await waitFor(`document.querySelector('.bvTestEvaluate')?.disabled===false`,'Evaluate restored after Grab');
+    assert(mutations.every(item=>item.route.endsWith('/heads/1/capture')),'BV Test previews neither evaluate nor upload');
+    for(const classic of [true,false])for(const theme of ['graphite','premium-white']){
+      await appearance(theme,classic);
+      assert(await evaluate(`(()=>{const modal=document.querySelector('.bvTestWindow');return modal.clientWidth>=modal.scrollWidth-1&&document.querySelector('.bvTestHardware').getBoundingClientRect().width>0})()`));
+    }
+    await evaluate(`document.querySelector('.bvTestDone').click()`);
+    idleSeconds=18;
+    await waitFor(`document.querySelector('.idleSessionNotice')?.textContent.includes('expires')`,'per-client idle warning');
+    idleSeconds=1800;
+    await evaluate(`window.dispatchEvent(new Event('lens-open-info'))`);
+    await waitFor(`document.querySelector('.infoProvenance')?.textContent.includes('fixture-runtime')`,'reported runtime provenance');
+    await tab.send('Page.navigate',{url:`${base}/?settings=1`});
+    await waitFor(`document.querySelector('.settingsManualTabs')`,'Settings open');
+    await click('Hardware','.settingsManualTabs');
+    await waitFor(`document.querySelector('.hardwareControlHeading')?.textContent.includes('Connected')&&document.querySelector('.hardwareCaptureMode')?.textContent.includes('4/4 connected')`,'Hardware controls and inventory');
+    await click('Single camera','.hardwareCaptureMode');
+    await waitFor(`document.querySelector('.hardwarePfs summary')`,'native PFS controls');
+    await evaluate(`(()=>{document.querySelector('.hardwarePfs').open=true;const files=new DataTransfer();files.items.add(new File(['fixture'],'camera.pfs'));const input=document.querySelector('.hardwarePfs input');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+    await waitFor(`document.querySelector('.hardwarePfs').textContent.includes('gain: 0')`,'PFS preview difference');
+    await click('Apply temporary settings','.hardwarePfs');
+    await waitFor(`document.querySelector('.hardwarePfs').textContent.includes('Readback 7')`,'PFS readback');
+    assert.deepEqual(errors,[]);
+    console.log('Remaining features UI passed: BV Test Snap/Grab and layout variants, idle warning, runtime provenance, and PFS preview/application/readback.');
+    return;
+  }
   await tab.send('Page.navigate',{url:`${base}/?settings=1`});
   await waitFor(`document.querySelector('.settingsManualTabs')`,'settings dialog');
   if(process.argv.includes('--workstation-only')){
@@ -120,7 +162,7 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
     await click('Workstation','.settingsManualTabs');await waitFor(`document.querySelector('.workstationRecipeForm')`,'recipe tools');
     const input=async(selector,value)=>evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await input('.workstationRecipeForm input','Production check');await click('Save current','.workstationTools');await waitFor(`document.querySelector('.workstationRecipe h4')?.textContent==='Production check'`,'recipe saved');
-    await click('Activate','.workstationTools');await waitFor(`document.querySelector('.workstationStatus').textContent.includes('activated')`,'recipe activated');assert.deepEqual(config.inspection_pipeline,['detection']);
+    await click('Preview','.workstationTools');await waitFor(`document.querySelector('.workstationDeleteConfirm')`,'recipe differences');await click('Activate recipe','.workstationTools');await waitFor(`document.querySelector('.workstationStatus').textContent.includes('activated')`,'recipe activated');assert.deepEqual(config.inspection_pipeline,['detection']);
     await click('Health & storage','.workstationToolTabs');await waitFor(`document.querySelector('.workstationMetrics')`,'diagnostics loaded');
     assert.equal(await evaluate(`document.querySelectorAll('.workstationModelHealth article').length`),3);
     await click('Test write access','.workstationTools');await waitFor(`document.querySelector('.workstationTools').textContent.includes('Write checks passed')`,'storage validated');
@@ -241,7 +283,8 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
   await waitFor(`document.querySelectorAll('.focusCameraGrid img').length===4&&[...document.querySelectorAll('.focusCameraGrid img')].every(img=>img.naturalWidth===640)`,'Focus live images');
   assert.equal(focusCaptures,1,'One focus snapshot uses one complete capture');
   for(const name of ['Camera System','General','Lens','Focus + Resolution','Lighting']){
-    await click(name,'.focusTabs');
+    await waitFor(`[...document.querySelectorAll('.focusTabs button')].some(button=>button.textContent.trim().endsWith(${JSON.stringify(name)})&&!button.disabled)`,`${name} available`);
+    await evaluate(`[...document.querySelectorAll('.focusTabs button')].find(button=>button.textContent.trim().endsWith(${JSON.stringify(name)})).click()`);
     await delay(100);
     const metrics=await evaluate(`(()=>{const panel=document.querySelector('.focusWorkbench');return {overflow:panel.scrollWidth>panel.clientWidth+1,footerInside:panel.querySelector('.focusFooter').getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1}})()`);
     assert(!metrics.overflow,`${name}: no horizontal overflow`);

@@ -28,10 +28,16 @@ pipeline settings retain their previous single/parallel-combined behavior.
 
 **Settings → Workstation** adds the following local/offline tools:
 
-- **Pipeline recipes:** Administrator-created, portable JSON recipes save model
-  order and run-all/stop-on-NOK policy. Apply model edits first, save the current
-  sequence, then explicitly activate a recipe in Setup while inspection is idle.
-  Recipes do not copy weights, thresholds, camera settings or machine paths.
+- **Inspection recipes:** Administrator snapshots in idle Setup save the applied
+  pipeline, portable model settings and supported parameters from connected
+  cameras. Version 1 pipeline-only imports still work. Version 2 exports record
+  a weights checksum while leaving the model file, Python executable and device
+  selection on the receiving PC. Configure the corresponding local model first.
+  Use **Preview**, review the differences, then **Activate recipe**. Camera
+  parameters apply to connected head/illumination assignments for the current
+  session. The station keeps previous active model/camera settings under
+  `storage/recipe-rollbacks/` for reviewed recovery. The ZIP metadata restore
+  tools do not restore or activate recipes automatically.
 - **Health & storage:** read-only five-second snapshots show configuration
   readiness, inference execution/queue times, recording backlog/failures,
   connected-camera count and configured disk destinations. A configured model
@@ -454,6 +460,26 @@ commissioning step. These require the real device protocols, PLC symbol/register
 map and machine safety interlocks before connection/control can be enabled.
 Registration, Focus and BV Test retain their existing uploaded-image workflows;
 their old setup JSON is not silently treated as physical camera configuration.
+
+**BV Test** can Snap or Grab from a connected head in Setup. Connect it from
+Settings ? Hardware first. Previewing neither creates a tray nor adds history.
+Stop Grab and press Evaluate to pass the complete captured set through the
+existing BV Test inspection path. Closing BV Test leaves existing station
+connections available to their owner.
+
+In **Settings ? Hardware ? Single camera**, **Camera PFS backup** exports the
+SDK's native feature stream with an identity comment. Validate an unmodified
+BV 4CAM export for the same camera and review the requested changes before
+applying. The application applies only supported live numeric/boolean camera
+features. Unavailable, network, trigger and persistent user-set features are
+excluded. The previous native stream is saved under `storage/camera-pfs-backups/`.
+Use pylon Viewer for a reviewed vendor-specific feature import or persistent
+user-set operation. Release that application's camera connection before testing.
+
+**Auto-logoff** in General & storage is enforced per browser/client alongside
+the absolute server session lifetime. An automatic database migration adds an
+activity timestamp for existing sessions. Polling and background jobs do not
+renew sessions. Accepted inspection and recording work continues after logout.
 
 Assignments live in private backend `storage/hardware.json`; captured inspection
 frames use the existing `storage/uploads`, catalogs and results. Previews are

@@ -62,8 +62,8 @@ def load_ml_config() -> MLConfig:
     return MLConfig.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def validate_ml_available() -> MLConfig:
-    config = load_ml_config()
+def validate_ml_available(config: MLConfig | None = None) -> MLConfig:
+    config = config if config is not None else load_ml_config()
     weights = config.weights_path()
     if weights.suffix.lower() != ".pt" or not weights.is_file():
         raise ValueError(

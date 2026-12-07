@@ -9,6 +9,7 @@ from app.hardware.contracts import CameraDriver, CameraError, CapturedImage
 from app.hardware.pylon_camera import PylonCameraDriver
 from app.models.hardware import (
     CameraAssignment,
+    CameraParameters,
     HardwareConfig,
     HeadCapture,
     ImageFrame,
@@ -99,6 +100,99 @@ class HardwareStation:
             raise
         self.connected[camera_id] = status
         return status
+
+    def recipe_camera_plan(self, cameras):
+        plan = []
+        assignments = {(item.head, item.channel): item for item in self.config().cameras if item.enabled}
+        for item in cameras:
+            camera = assignments.get((item.head, item.channel))
+            if camera is None or not self.connected.get(camera.id, {}).get("connected"):
+                raise CameraError(f"Connect the assigned camera for head {item.head}, channel {item.channel} before applying the recipe")
+            current = self.driver.status(camera.serial).get("parameters", {})
+            previous = {}
+            changes = {}
+            for key, value in item.parameters.model_dump(exclude_none=True).items():
+                node = current.get(key)
+                if not node or not node["writable"] or not node["min"] <= value <= node["max"]:
+                    raise CameraError(f"Head {item.head}, channel {item.channel}: {key} is unavailable, read-only, or outside the camera limits")
+                step = node.get("step")
+                if step and (value - node["min"]) % step:
+                    raise CameraError(f"Head {item.head}, channel {item.channel}: {key} does not match the camera increment")
+                original = bool(node["value"]) if key == "reverse_x" else node["value"]
+                if original != value:
+                    previous[key] = original
+                    changes[key] = value
+            if changes:
+                plan.append((camera.id, CameraParameters.model_validate(previous), CameraParameters.model_validate(changes)))
+        return plan
+
+    def apply_recipe_cameras(self, plan):
+        completed = []
+        try:
+            for camera_id, previous, changes in plan:
+                status = self.configure(camera_id, changes)
+                completed.append((camera_id, previous))
+                actual = status.get("parameters", {})
+                for key, expected in changes.model_dump(exclude_none=True).items():
+                    readback = actual[key]["value"] if actual.get(key) else None
+                    if readback is None or abs(readback - expected) > max(1e-6, abs(expected) * 1e-6):
+                        raise CameraError(f"Camera {camera_id} {key}: requested {expected}, read back {readback}. Rolling back the changes.")
+        except Exception:
+            self.restore_recipe_cameras(completed)
+            raise
+        return completed
+
+    def restore_recipe_cameras(self, previous):
+        errors = []
+        for camera_id, values in reversed(previous):
+            try:
+                self.configure(camera_id, values)
+            except Exception as error:
+                errors.append(error)
+        if errors:
+            raise CameraError("Camera rollback was incomplete. Check camera settings against the saved recipe rollback folder.") from ExceptionGroup("Camera rollback", errors)
+
+    def export_camera_pfs(self, camera_id: str):
+        from app.hardware.pfs import identified_stream
+
+        camera = self.assignment(camera_id)
+        model, native = self.driver.export_pfs(camera.serial)
+        return identified_stream(native, camera.serial, model)
+
+    def camera_pfs(self, camera_id: str, data: bytes, apply: bool, expected: str | None):
+        from app.hardware.pfs import identified_stream, imported_parameters
+        from app.models.inspection_recipe import RecipeCamera
+        from datetime import datetime, timezone
+        from hashlib import sha256
+        import json
+
+        camera = self.assignment(camera_id)
+        model, native = self.driver.export_pfs(camera.serial)
+        target, skipped = imported_parameters(data, camera.serial, model)
+        current = self.driver.status(camera.serial).get("parameters", {})
+        supported = {}
+        for key, value in target.model_dump(exclude_none=True).items():
+            feature = current.get(key)
+            if feature and feature["writable"]:
+                supported[key] = value
+            else:
+                skipped.append(key)
+        if not supported:
+            raise CameraError("The PFS contains no writable supported parameters on this camera")
+        plan = self.recipe_camera_plan([RecipeCamera(head=camera.head, channel=camera.channel, parameters=CameraParameters.model_validate(supported))])
+        changes = {key: {"previous": previous.model_dump()[key], "requested": value} for _, previous, pending in plan for key, value in pending.model_dump(exclude_none=True).items()}
+        preview_id = sha256(data + json.dumps(changes, sort_keys=True).encode()).hexdigest()
+        if apply and expected != preview_id:
+            raise CameraError("Camera settings changed or the PFS was not validated. Validate it again before applying.")
+        report = {"preview_id": preview_id, "serial": camera.serial, "model": model, "changes": changes, "skipped_features": sorted(set(skipped)), "applied": False, "readback": {}, "backup": None}
+        if apply and plan:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            backup = f"{camera.serial}-{stamp}-{uuid4().hex[:8]}.pfs"
+            replace_bytes(self.path.parent / "camera-pfs-backups" / backup, identified_stream(native, camera.serial, model))
+            self.apply_recipe_cameras(plan)
+            status = self.connected[camera_id]["parameters"]
+            report.update(applied=True, readback={key: status[key]["value"] for key in changes}, backup=backup)
+        return report
 
     def head_assignments(self, head: int) -> list[CameraAssignment]:
         cameras = [

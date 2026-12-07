@@ -7,6 +7,8 @@ from fastapi.responses import FileResponse
 
 from app.api.dependencies import _require, _require_setup
 from app.core.config import settings
+from app.core.build_identity import NOT_REPORTED, build_identity
+from app.core.workers import WorkLane, run_worker
 from app.core.engine_workers import engine_workers
 from app.core.upload_workers import active_upload_operations
 from app.engines.selection import validate_selected_ml as validate_ml_available
@@ -67,7 +69,7 @@ def system_info():
     settings_payload["wt_capacity"] = get_tray_layout()["images_per_tray"]
     return {
         "app": settings.app_name,
-        "version": "1.0.0",
+        "version": build_identity().get("application_version", NOT_REPORTED),
         "mode": state.MODE,
         "bridge": getattr(BRIDGE, "version", "unknown"),
         "settings": settings_payload,
@@ -264,25 +266,29 @@ def tray_layout():
 @router.get("/system/version", response_model=VersionInfo)
 def version_info():
     reg = registration_service.current()
-    bridge = getattr(BRIDGE, "version", "unknown")
-    # The bridge being loaded is not proof of ML, LUT or parameter versions.
+    from app.services.workstation_diagnostics import selected_pipeline
+    from app.engines.pipeline import _configuration_snapshot
+
+    bridge = getattr(BRIDGE, "version", None)
+    models = [name for name in selected_pipeline() if name != "rule-based"]
     return VersionInfo(
-        software_version="1.0.0",
+        software_version=build_identity().get("application_version", NOT_REPORTED),
         parameter_versions={},
-        library_version=bridge,
-        machine_learning_active=state.SYSTEM_SETTINGS.inspection_model_type
-        in {"ml", "both"},
-        ml_model_id=(
-            "classification"
-            if state.SYSTEM_SETTINGS.ml_model_type == "classification"
-            else "epoch26"
-        )
-        if state.SYSTEM_SETTINGS.inspection_model_type in {"ml", "both"}
-        else "",
+        library_version=bridge if isinstance(bridge, str) and bridge != "dsm-halcon-unavailable" else NOT_REPORTED,
+        machine_learning_active=bool(models),
+        ml_model_id=", ".join(_configuration_snapshot(name).get("configured_model", NOT_REPORTED) for name in models) or NOT_REPORTED,
         smart_cuvette_memory_active=False,
-        last_registration=reg.get("created_at", "not registered"),
-        lookup_table="",
+        last_registration=reg.get("created_at") or NOT_REPORTED,
+        lookup_table=NOT_REPORTED,
     )
+
+
+@router.get("/system/provenance")
+async def provenance_info():
+    _require("Operator")
+    from app.services.inspection_provenance import version_details
+
+    return await run_worker(WorkLane.MAINTENANCE, version_details)
 
 
 @router.get("/system/timeout-table")

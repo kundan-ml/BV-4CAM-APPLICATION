@@ -17,6 +17,11 @@ export interface HardwareProfile{id:string;name:string;cameras:CameraAssignment[
 export interface HeadCapture{head:number;capture_id:string;acquisition_mode:'sequential-test-snapshot'|'diffuse-triggered-test-snapshot';capture_span_ms:number;frames:CameraFrame[]}
 export type FocusTab='general'|'lens'|'focus-resolution'|'lighting';
 type LiveFocusResult={channel:Illumination;tab:FocusTab;status:'green'|'yellow'|'red'|'unavailable';metrics:{key:string;label:string;value:number|null;status:'green'|'yellow'|'red'|'unavailable';optimum:[number,number];acceptable:[number,number];reason?:string}[]};
+export interface CameraPfsReport {
+  preview_id:string;serial:string;model:string;applied:boolean;backup:string|null;
+  changes:Record<string,{previous:number|boolean;requested:number|boolean}>;
+  readback:Record<string,number|boolean>;skipped_features:string[];
+}
 export interface AutomaticCameraRun{
   status:'idle'|'starting'|'running'|'stopping'|'failed';
   mode:'AUTO'|'SETUP';
@@ -41,6 +46,12 @@ export const hardwareApi={
   configure:(id:string,parameters:CameraParameterChange)=>request<CameraState>(`${cameraPath(id)}/parameters`,{method:'PUT',body:JSON.stringify(parameters)}),
   capture:(id:string)=>request<CameraFrame>(`${cameraPath(id)}/capture`,{method:'POST',body:JSON.stringify({timeout_ms:3000})}),
   inspect:(id:string,engine:'ml'|'station')=>request<InspectionResult>(`${cameraPath(id)}/inspect`,{method:'POST',body:JSON.stringify({timeout_ms:3000,engine})},180000),
+  exportPfs:async(id:string)=>{
+    const response=await fetch(`${API}${cameraPath(id)}/pfs`,{signal:AbortSignal.timeout(20000),cache:'no-store'});
+    if(!response.ok){const result=await response.json().catch(()=>null);throw new Error(result?.detail||`PFS export failed (HTTP ${response.status}).`)}
+    return response.blob();
+  },
+  importPfs:(id:string,file:File,expected?:string)=>request<CameraPfsReport>(`${cameraPath(id)}/pfs${expected?`?apply=true&expected=${encodeURIComponent(expected)}`:''}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file},45000),
   previewUrl:(frame:CameraFrame)=>`${API}${cameraPath(frame.camera_id)}/preview?sequence=${frame.sequence}`,
   connectHead:async(head:number)=>changed(await request<HardwareInventory>(`${headPath(head)}/connect`,{method:'POST'},60000)),
   disconnectHead:async(head:number)=>changed(await request<HardwareInventory>(`${headPath(head)}/disconnect`,{method:'POST'},60000)),

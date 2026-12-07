@@ -262,6 +262,20 @@ def build(args: argparse.Namespace) -> Path:
     ) as temporary:
         stage = Path(temporary) / "stage"
         stage_resources(frontend, node, node_details, stage)
+        manifest = {}
+        package = frontend / "package.json"
+        if package.is_file():
+            manifest["application_version"] = json.loads(package.read_text(encoding="utf-8")).get("version")
+        try:
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BACKEND_DIR, text=True, stderr=subprocess.DEVNULL).strip()
+            modified = subprocess.check_output(["git", "status", "--porcelain", "--", ":/", ":(exclude,top)FRONTEND/NEW/next-env.d.ts"], cwd=BACKEND_DIR, text=True, stderr=subprocess.DEVNULL)
+            manifest["working_tree"] = "modified" if modified.strip() else "clean"
+        except (OSError, subprocess.CalledProcessError):
+            revision = None
+        if revision and len(revision) == 40 and all(ch in "0123456789abcdef" for ch in revision):
+            manifest["source_revision"] = revision
+        manifest["built_at"] = datetime.now(timezone.utc).isoformat()
+        (stage / "build-identity.json").write_text(json.dumps(manifest), encoding="utf-8")
         env = os.environ.copy()
         env.update({"LENS_BUILD_STAGE": str(stage), "LENS_BUILD_MODE": "onedir" if args.onedir else "onefile"})
         # PyInstaller COLLECT replaces its output directory. Build into a fresh

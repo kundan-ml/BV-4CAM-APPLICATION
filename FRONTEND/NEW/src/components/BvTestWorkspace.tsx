@@ -7,6 +7,8 @@ import {createLocalImagePreview} from '@/lib/local-image-preview';
 import {mapIlluminationImages} from '@/lib/illumination-images';
 import {lensSnapshotArchive,localImageArchive} from '@/lib/lens-snapshot';
 import {downloadBlob} from '@/lib/image-window';
+import {hardwareApi,type FocusCameraInventory} from '@/lib/hardware';
+import {useCameraGrab} from './useCameraGrab';
 import {InspectionCanvas} from './InspectionCanvas';
 import type {InspectionResult,Job,Sample} from '@/types';
 
@@ -48,6 +50,10 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
   const[mobilePanel,setMobilePanel]=useState<'images'|'results'>('images');
   const[job,setJob]=useState<Job|null>(null);
   const[jobId,setJobId]=useState<string|null>(null);
+  const[liveFiles,setLiveFiles]=useState(false);
+  const[inventory,setInventory]=useState<FocusCameraInventory|null>(null);
+  const[setup,setSetup]=useState(false);
+  const[head,setHead]=useState(1);
   const[busy,setBusy]=useState<Busy>(null);
   const[notice,setNotice]=useState('Load four camera images or an image folder.');
   const[error,setError]=useState('');
@@ -59,6 +65,11 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
   const activityCallback=useRef(onActivityChange);
   const isRunning=!!jobId&&!!job&&!ENDED.has(job.status);
   const isActive=isRunning||!!busy;
+  const live=useCameraGrab(captureLens,cause=>setError(cause.message));
+  const captureActive=live.grabbing||live.snapping;
+  const heads=[...new Set(inventory?.config.cameras.filter(camera=>camera.enabled).map(camera=>camera.head))].sort((a,b)=>a-b);
+  const assigned=inventory?.config.cameras.filter(camera=>camera.enabled&&camera.head===head)||[];
+  const connected=assigned.length===4&&new Set(assigned.map(camera=>camera.channel)).size===4&&assigned.every(camera=>inventory?.connected[camera.id]?.connected);
   const fileCount=CHANNELS.filter(channel=>!!files[channel.key]).length;
   const selectedSample=useMemo(()=>samples.find(item=>item.id===selectedId)||samples[0]||null,[samples,selectedId]);
   const resultBySample=useMemo(()=>new Map(results.map(item=>[item.sample_id,item])),[results]);
@@ -66,7 +77,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
   const wtCount=Math.max(1,...samples.map(item=>item.wt_index));
   const layoutCapacity=capacity??Math.max(0,...samples.map(item=>item.position));
   const showMatrix=dataset!==null&&layoutCapacity>0&&samples.length>0;
-  const canEvaluate=(!bridgeUnavailable&&!busy&&!isRunning&&(dataset!==null||fileCount===4));
+  const canEvaluate=(!bridgeUnavailable&&!busy&&!isRunning&&!captureActive&&(dataset!==null||fileCount===4));
 
   useEffect(()=>{activityCallback.current=onActivityChange;onActivityChange?.(isActive)},[onActivityChange]);
   useEffect(()=>{activityCallback.current?.(isActive)},[isActive]);
@@ -80,8 +91,15 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
     document.documentElement.style.overflow='hidden';
     const focusFrame=window.requestAnimationFrame(()=>dialogRef.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus());
     let live=true;
-    void Promise.allSettled([api.bvScripts(),api.trayLayout(),api.system()]).then(([scriptResult,layoutResult,systemResult])=>{
+    void Promise.allSettled([api.bvScripts(),api.trayLayout(),api.system(),hardwareApi.focusCameras()]).then(([scriptResult,layoutResult,systemResult,cameraResult])=>{
       if(!live)return;
+      if(systemResult.status==='fulfilled')setSetup(systemResult.value.mode==='SETUP');
+      if(cameraResult.status==='fulfilled'){
+        const cameras=cameraResult.value.config.cameras.filter(camera=>camera.enabled);
+        setInventory(cameraResult.value);
+        const first=cameras.find(camera=>cameraResult.value.connected[camera.id]?.connected)||cameras[0];
+        if(first)setHead(first.head);
+      }
       if(scriptResult.status==='fulfilled')setScripts(scriptList(scriptResult.value));else setScriptError(true);
       if(layoutResult.status==='fulfilled')setCapacity(layoutResult.value.images_per_tray);
       if(systemResult.status==='fulfilled'&&systemResult.value.bridge==='dsm-halcon-unavailable'){
@@ -165,29 +183,46 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
     return()=>{live=false;window.clearTimeout(timer)};
   },[jobId,dataset?.id]);
 
+  async function captureLens(){
+    setError('');
+    const capture=await hardwareApi.captureHead(head);
+    const channels=new Set(capture.frames.map(frame=>frame.channel));
+    if(capture.frames.length!==4||CHANNELS.some(channel=>!channels.has(channel.key))){
+      throw new Error('Capture did not return one image for each illumination. Check head assignments and trigger wiring.');
+    }
+    const frames=await Promise.all(capture.frames.map(async frame=>{
+      const response=await fetch(hardwareApi.previewUrl(frame),{signal:AbortSignal.timeout(15000)});
+      if(!response.ok)throw new Error(`The ${frame.channel.toUpperCase()} preview expired or could not be read. Snap the complete head again.`);
+      return [frame.channel,new File([await response.blob()],`${capture.capture_id}.${frame.channel}.png`,{type:'image/png'})] as const;
+    }));
+    setFiles(Object.fromEntries(frames));setLiveFiles(true);
+    setDataset(null);setSamples([]);setResults([]);setSelectedId(null);setJob(null);setShownWt(1);
+    setNotice(`Head ${head} captured four illuminations. Stop Grab before evaluating.`);
+  }
+
   function resetTest(){
-    if(isRunning)return;
-    setFiles({});setDataset(null);setSamples([]);setResults([]);setSelectedId(null);setShownWt(1);setJob(null);setJobId(null);setError('');
+    if(isRunning||captureActive)return;
+    setLiveFiles(false);setFiles({});setDataset(null);setSamples([]);setResults([]);setSelectedId(null);setShownWt(1);setJob(null);setJobId(null);setError('');
     setNotice('Load four camera images or an image folder.');
   }
 
   function chooseImage(channel:Channel,file?:File){
-    if(!file)return;
+    if(!file||captureActive)return;
     if(!ACCEPTED.test(file.name)){setError('Use BMP or TIFF camera images.');return}
-    setFiles(current=>({...current,[channel]:file}));
+    setFiles(current=>({...(!liveFiles?current:{}),[channel]:file}));setLiveFiles(false);
     setDataset(null);setSamples([]);setResults([]);setSelectedId(null);setJob(null);setError('');
     setNotice(`${CHANNELS.find(item=>item.key===channel)?.label} loaded (${fileCount===3?'4/4':`${Math.min(4,fileCount+1)}/4`}).`);
     setActiveChannel(channel);
   }
 
   function chooseBatchImages(fileList:FileList|null){
-    if(!fileList?.length)return;
+    if(!fileList?.length||captureActive)return;
     const chosen=Array.from(fileList).filter(file=>ACCEPTED.test(file.name));
     if(!chosen.length){setError('Use BMP or TIFF camera images.');return}
     const mapping=mapIlluminationImages(chosen);
     if(!mapping.ok){setError(mapping.message);return}
     const next=mapping.images;
-    setFiles(next);setDataset(null);setSamples([]);setResults([]);setSelectedId(null);setJob(null);setError('');
+    setLiveFiles(false);setFiles(next);setDataset(null);setSamples([]);setResults([]);setSelectedId(null);setJob(null);setError('');
     setNotice(`${Object.keys(next).length} camera images loaded. Review channel labels before evaluation.`);
     if(batchInput.current)batchInput.current.value='';
   }
@@ -201,7 +236,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
         if(!response.ok)throw new Error(`Source download failed (HTTP ${response.status}).`);
         return response.blob();
       }):await localImageArchive(files);
-      downloadBlob(archive,'BV_Original_Images.zip');setNotice('Original BMP/TIFF images downloaded as ZIP.');
+      downloadBlob(archive,'BV_Original_Images.zip');setNotice('Original images downloaded as ZIP.');
     }catch(cause){setError(errorMessage(cause))}
     finally{setBusy(null)}
   }
@@ -235,7 +270,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
 
   async function chooseScript(name:string){
     setSelectedScriptName(name);
-    if(!name||!dataset||!samples.length||isActive||bridgeUnavailable)return;
+    if(!name||!dataset||!samples.length||isActive||captureActive||bridgeUnavailable)return;
     setError('');
     try{await evaluateDataset(dataset,samples,name)}
     catch(cause){setError(errorMessage(cause))}
@@ -243,7 +278,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
   }
 
   async function loadFolder(fileList:FileList|null){
-    if(!fileList?.length||busy||isRunning)return;
+    if(!fileList?.length||busy||isRunning||captureActive)return;
     const files=Array.from(fileList).filter(file=>ACCEPTED.test(file.name));
     if(!files.length){setError('This folder has no BMP or TIFF camera images.');return}
     const folderName=files[0].webkitRelativePath?.split('/')[0]||'BV test folder';
@@ -270,7 +305,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
         const imageFiles=CHANNELS.map(channel=>{
           const file=files[channel.key]!;
           const suffix=file.name.split('.').pop()?.toLowerCase();
-          const relativePath=suffix==='bmp'?`${base}.${channel.key}.bmp`:`${base}#${channel.camera}.${suffix==='tiff'?'tiff':'tif'}`;
+          const relativePath=suffix==='bmp'||suffix==='png'?`${base}.${channel.key}.${suffix}`:`${base}#${channel.camera}.${suffix==='tiff'?'tiff':'tif'}`;
           return {file,relativePath};
         });
         const uploaded=await api.uploadBvTestFiles(imageFiles,name);
@@ -304,19 +339,26 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
       <header className="bvTestHeader">
         <span className="bvTestMark"><TestTube2 aria-hidden="true"/></span>
         <span className="bvTestTitle"><small>ADVANCED FUNCTIONS</small><h2 id="bv-test-title">BV Test</h2></span>
-        <span className="bvTestHeaderMeta">4-camera inspection <i/> File input</span>
+        <span className="bvTestHeaderMeta">4-camera inspection <i/> Live or file input</span>
         <button className="bvTestClose" onClick={()=>isActive?setNotice('Wait for the current action or stop the BV test before closing.'):onClose()} aria-label="Close BV test" title={isActive?'Wait or stop test before closing':'Close BV test'}><X/></button>
       </header>
 
       <div className="bvTestToolbar">
         <div className="bvTestSourceActions">
-          <button onClick={()=>batchInput.current?.click()} disabled={!!busy||isRunning}><ImagePlus/>Load images</button>
+          <button onClick={()=>batchInput.current?.click()} disabled={captureActive||!!busy||isRunning}><ImagePlus/>Load images</button>
           <input ref={batchInput} type="file" accept=".bmp,.tif,.tiff" multiple hidden onChange={event=>chooseBatchImages(event.target.files)}/>
-          <button onClick={()=>folderInput.current?.click()} disabled={!!busy||isRunning}><FolderOpen/>Load image folder</button>
-          <button onClick={()=>void saveImages()} disabled={!!busy||isRunning||(!dataset&&!fileCount)}><Download/>Save images</button>
+          <button onClick={()=>folderInput.current?.click()} disabled={captureActive||!!busy||isRunning}><FolderOpen/>Load image folder</button>
+          <button onClick={()=>void saveImages()} disabled={captureActive||!!busy||isRunning||(!dataset&&!fileCount)}><Download/>Save images</button>
           <input ref={folderInput} type="file" accept=".bmp,.tif,.tiff" multiple {...directoryProps} hidden onChange={event=>void loadFolder(event.target.files)}/>
         </div>
-        <div className="bvTestHardware" title="Camera capture needs the production camera connection"><button disabled><Camera/>Snap</button><button disabled><Camera/>Grab</button><small>Camera not connected</small></div>
+        <div className="bvTestHardware">
+          <select aria-label="BV test camera head" value={head} disabled={isActive||captureActive} onChange={event=>setHead(Number(event.target.value))}>
+            {(heads.length?heads:[1]).map(value=><option key={value} value={value}>Head {value}</option>)}
+          </select>
+          <button aria-label="Snap" disabled={!setup||!connected||isActive||captureActive} onClick={()=>void live.snap()}><Camera/>Snap</button>
+          <button aria-label={live.grabbing?'Stop grab':'Grab'} disabled={!live.grabbing&&(!setup||!connected||isActive||live.snapping)} onClick={()=>live.grabbing?live.stop():void live.start()}>{live.grabbing?<Square/>:<Camera/>}{live.grabbing?'Stop grab':'Grab'}</button>
+          <small>{!setup?'Switch to Setup for capture':!connected?'Connect the four-camera head in Settings ? Hardware':live.grabbing?'Grabbing complete lens sets':'Head ready'}</small>
+        </div>
         <div className="bvTestSourceName" title={dataset?.name||'No folder loaded'}><span>{dataset?dataset.name:fileCount?`${fileCount} / 4 images loaded`:'No source loaded'}</span>{dataset&&<b>{dataset.sample_count} lenses</b>}</div>
       </div>
 
@@ -336,17 +378,17 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
             return <article key={channel.key} className={`bvTestImageCard ${activeChannel===channel.key?'active':''}`}>
               <header><span><i>{channel.short}</i><b>{channel.label}</b></span><em className={status?`is-${status.toLowerCase()}`:''}>{status||'CAM '+channel.camera}</em></header>
               <div className="bvTestImageStage">
-                {src&&!imageErrors[imageKey]?<InspectionCanvas imageUrl={src} defects={(selectedResult?.defects||[]).filter(defect=>defect.source_engine!=='ml'||!defect.channel||defect.channel===channel.key)} showCrosshair={false} showProbe={false}/>:<div className="bvTestImageEmpty"><ImagePlus/><span>{imageErrors[imageKey]?'Preview unavailable':dataset?'Camera image missing':'No image loaded'}</span>{!dataset&&<button onClick={()=>imageInputs.current[channel.key]?.click()} disabled={!!busy||isRunning}><Upload/>Load {channel.short}</button>}</div>}
+                {src&&!imageErrors[imageKey]?<InspectionCanvas imageUrl={src} defects={(selectedResult?.defects||[]).filter(defect=>defect.source_engine!=='ml'||!defect.channel||defect.channel===channel.key)} showCrosshair={false} showProbe={false}/>:<div className="bvTestImageEmpty"><ImagePlus/><span>{imageErrors[imageKey]?'Preview unavailable':dataset?'Camera image missing':'No image loaded'}</span>{!dataset&&<button onClick={()=>imageInputs.current[channel.key]?.click()} disabled={captureActive||!!busy||isRunning}><Upload/>Load {channel.short}</button>}</div>}
                 <input ref={element=>{imageInputs.current[channel.key]=element}} type="file" accept=".bmp,.tif,.tiff" hidden onChange={event=>{chooseImage(channel.key,event.target.files?.[0]);event.target.value=''}}/>
               </div>
-              <footer><span title={fileName}>{fileName}</span>{!dataset&&<button onClick={()=>imageInputs.current[channel.key]?.click()} disabled={!!busy||isRunning} title={`Replace ${channel.label} image`}><ImagePlus/>Replace</button>}</footer>
+              <footer><span title={fileName}>{fileName}</span>{!dataset&&<button onClick={()=>imageInputs.current[channel.key]?.click()} disabled={captureActive||!!busy||isRunning} title={`Replace ${channel.label} image`}><ImagePlus/>Replace</button>}</footer>
             </article>;
           })}</div>
         </section>
 
         <aside className="bvTestSide" aria-label="BV test controls and results">
           <section className="bvTestScriptSection"><div className="bvTestSectionHead"><span><small>PROCESSOR</small><b>Active inspection</b></span><span className="bvTestLiveDot"/></div>
-            <label className="bvTestScriptSelect"><span>Evaluate</span><select value={selectedScriptName} onChange={event=>void chooseScript(event.target.value)} disabled={bridgeUnavailable||!scripts.some(script=>script.loaded)||isActive}><option value="">Active DSM bridge</option>{scripts.filter(script=>script.loaded&&!bridgeUnavailable).map(script=><option key={script.name} value={script.name}>{script.lens_type} · {script.name}</option>)}</select></label>
+            <label className="bvTestScriptSelect"><span>Evaluate</span><select value={selectedScriptName} onChange={event=>void chooseScript(event.target.value)} disabled={bridgeUnavailable||!scripts.some(script=>script.loaded)||isActive||captureActive}><option value="">Active DSM bridge</option>{scripts.filter(script=>script.loaded&&!bridgeUnavailable).map(script=><option key={script.name} value={script.name}>{script.lens_type} · {script.name}</option>)}</select></label>
             <div className="bvTestScripts" title="Available scripts reported by the station">{scripts.length?scripts.map(script=><span key={`${script.lens_type}:${script.name}`} className={script.loaded&&!bridgeUnavailable?'loaded':''} title={script.name}><b>{script.lens_type}</b><small>{script.name}</small></span>):<span className="bvTestNoScript">{scriptError?'Script list unavailable':'No scripts reported'}</span>}</div>
             <p>{bridgeUnavailable?'HALCON bridge unavailable; connect the licensed inspection service to evaluate.':'Only exported scripts reported by this station are available. Defect regions are shared by the joint four-camera DSM result.'}</p>
           </section>
@@ -367,7 +409,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
 
       <footer className="bvTestFooter">
         <div className="bvTestProgress"><span className="bvTestProgressTrack"><i style={{width:`${progress}%`}}/></span><span className="bvTestProgressText">{job?`${job.completed} / ${job.total} evaluated`:dataset?`${results.length} / ${dataset.sample_count} evaluated`:`${fileCount} / 4 images`}</span><small title={error||notice}>{error||notice}</small></div>
-        <div className="bvTestFooterActions"><button className="bvTestReset" onClick={resetTest} disabled={isActive}>Clear</button>{isRunning?<button className="bvTestStop" onClick={()=>void stop()}><Square/>Stop</button>:<button className="bvTestEvaluate" onClick={()=>void evaluate()} disabled={!canEvaluate}>{busy?<Loader2 className="spin"/>:<Play/>}{busy?'Working…':'Evaluate'}</button>}<button className="bvTestDone" onClick={()=>isActive?setNotice('Wait for the current action or stop the BV test before closing.'):onClose()}>{!isActive&&results.length?<Check/>:<X/>}Close</button></div>
+        <div className="bvTestFooterActions"><button className="bvTestReset" onClick={resetTest} disabled={isActive||captureActive}>Clear</button>{isRunning?<button className="bvTestStop" onClick={()=>void stop()}><Square/>Stop</button>:<button className="bvTestEvaluate" onClick={()=>void evaluate()} disabled={!canEvaluate}>{busy?<Loader2 className="spin"/>:<Play/>}{busy?'Working…':'Evaluate'}</button>}<button className="bvTestDone" onClick={()=>isActive?setNotice('Wait for the current action or stop the BV test before closing.'):onClose()}>{!isActive&&results.length?<Check/>:<X/>}Close</button></div>
       </footer>
     </div>
   </div>;

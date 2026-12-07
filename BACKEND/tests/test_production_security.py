@@ -111,6 +111,25 @@ class SessionSecurityTests(unittest.TestCase):
             self.other.get("/api/v1/auth/current").json()["role"], "Operator"
         )
 
+    def test_idle_activity_is_private_and_polling_cannot_renew(self):
+        from app.services import system_state
+
+        with patch.object(system_state, "SYSTEM_SETTINGS", system_state.SYSTEM_SETTINGS.model_copy(update={"autologoff_minutes": 1})):
+            with patch.object(auth_sessions.time, "time", return_value=1000):
+                self.login()
+                self.login(self.other)
+                ticket = self.client.post("/api/v1/auth/desktop-exit-ticket").json()["ticket"]
+            with patch.object(auth_sessions.time, "time", return_value=1045):
+                for _ in range(3):
+                    status = self.client.get("/api/v1/auth/activity").json()
+                    self.assertEqual(status["remaining_seconds"], 15)
+                self.assertEqual(self.other.post("/api/v1/auth/activity").json()["remaining_seconds"], 60)
+            with patch.object(auth_sessions.time, "time", return_value=1061):
+                self.assertFalse(self.client.get("/api/v1/auth/current").json()["logged_in"])
+                self.assertEqual(self.client.post("/api/v1/auth/activity").status_code, 403)
+                self.assertFalse(auth_sessions.consume_exit_ticket(ticket).logged_in)
+                self.assertTrue(self.other.get("/api/v1/auth/current").json()["logged_in"])
+
     def test_expiry_revocation_and_no_plaintext_tokens_in_database(self):
         self.login()
         token = self.client.cookies.get(auth_sessions.COOKIE_NAME)

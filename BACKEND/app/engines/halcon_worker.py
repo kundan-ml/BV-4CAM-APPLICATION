@@ -69,9 +69,11 @@ def _worker(
             progress("initializing-native-bridge")
             bridge = factory(library)
         progress("reading-native-version")
-        connection.send_bytes(
-            json.dumps({"ready": True, "version": bridge.version}).encode()
-        )
+        ready = {"ready": True, "version": bridge.version}
+        runtime = getattr(bridge, "halcon_version", None)
+        if isinstance(runtime, str):
+            ready["halcon_version"] = runtime
+        connection.send_bytes(json.dumps(ready).encode())
         while True:
             message = json.loads(connection.recv_bytes(MAX_REQUEST))
             try:
