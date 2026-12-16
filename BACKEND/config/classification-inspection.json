@@ -15,7 +15,7 @@
   "classes": [
     {"code": "DE", "label": "Dark Edge", "threshold": 0.5, "outcome": "NOK"},
     {"code": "IL", "label": "Illumination", "threshold": 0.5, "outcome": "NOK"},
-    {"code": "LNS", "label": "Lens Not Completely Settled in Cuvette", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "LNS", "label": "Lens Not Competly Settled in Cuvette", "threshold": 0.5, "outcome": "NOK"},
     {"code": "LOC", "label": "Lens Off Center In Cuvette", "threshold": 0.5, "outcome": "NOK"},
     {"code": "ML", "label": "Multiple Contact Lenses", "threshold": 0.5, "outcome": "NOK"},
     {"code": "NL", "label": "No Lens", "threshold": 0.5, "outcome": "NOK"},
@@ -23,7 +23,7 @@
     {"code": "GL", "label": "Good Lens", "threshold": 0.5, "outcome": "OK"},
     {"code": "UP", "label": "Underdose PVA", "threshold": 0.5, "outcome": "NOK"},
     {"code": "WC", "label": "Water On Cuvette", "threshold": 0.5, "outcome": "NOK"},
-    {"code": "CI", "label": "Camera Issue", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "CI", "label": "camera Issue", "threshold": 0.5, "outcome": "NOK"},
     {"code": "FPL", "label": "Flip Lens", "threshold": 0.5, "outcome": "NOK"}
   ]
 }
