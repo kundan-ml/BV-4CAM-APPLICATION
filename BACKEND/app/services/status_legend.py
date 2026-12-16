@@ -7,6 +7,13 @@ from app.core.runtime_paths import ensure_config_file
 
 STATUS_LEGEND_PATH = ensure_config_file("status-symbol-legend.json")
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+DETECTION_CLASS_NAMES = {
+    "AB": "Air bubble",
+    "CS": "Cuvette scratch",
+    "DC": "Dirty cuvette",
+    "FL": "Folder Lens",
+    "TM": "Toric mark",
+}
 
 
 def get_status_legend() -> dict[str, object]:
@@ -40,8 +47,7 @@ def get_status_legend() -> dict[str, object]:
         )
         if source and source.get("color"):
             fallback["color"] = source["color"]
-    # New ML classes join the existing editable legend without replacing any
-    # operator-customized HALCON symbols, colors or previously saved ML entries.
+    # Merge trained detection codes into the legend and retain saved icons and colors.
     from app.engines.ml_config import load_ml_config
 
     try:
@@ -55,11 +61,13 @@ def get_status_legend() -> dict[str, object]:
             key = f"ml-{code.lower()}"
             fail = code in config.fail_classes
             outcome = "NOK" if fail else "OK"
+            class_name = DETECTION_CLASS_NAMES.get(code)
+            label = f"{code} · {class_name}" if class_name else f"ML · {code}"
             if key not in known:
                 payload.setdefault("defects", []).append(
                     {
                         "key": key,
-                        "label": f"ML · {code}",
+                        "label": label,
                         "match_terms": [f"ML:{code}"],
                         "color": "#ff5252" if fail else "#35d982",
                         "symbol": code[:3],
@@ -68,6 +76,8 @@ def get_status_legend() -> dict[str, object]:
                 )
             else:
                 known[key]["outcome"] = outcome
+                if class_name:
+                    known[key]["label"] = label
     except (OSError, ValueError):
         pass  # Invalid ML config must not remove an otherwise working legend.
     from app.engines.classification_config import load_classification_config

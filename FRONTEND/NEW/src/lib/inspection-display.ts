@@ -6,6 +6,14 @@ export type DefectBounds=[number,number,number,number];
 /** Canvas-only failure colour; legend colours and HALCON output stay unchanged. */
 export const FAILED_ROI_COLOR='#ff3b30';
 export const isDetectionBox=(defect:Defect)=>defect.name.startsWith('ML:')&&!!defect.bbox_xywh_norm;
+
+export function detectionDisplayName(name:string,legend?:StatusSymbolLegend|null):string{
+  if(!name.startsWith('ML:'))return name;
+  const code=name.slice(3);
+  const label=legend?.defects.find(item=>item.key===`ml-${code.toLowerCase()}`)?.label;
+  return label&&label!==`ML · ${code}`?label:name;
+}
+
 export function defectRoiColor(defect:Defect,resultStatus?:string):string{
   if(isDetectionBox(defect))return defect.overlay_color||(defect.tolerance==='IT'?'#35d982':'#ff5252');
   if(!resultStatus||resultStatus==='NOK')return FAILED_ROI_COLOR;

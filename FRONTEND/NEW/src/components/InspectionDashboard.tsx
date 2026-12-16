@@ -66,7 +66,7 @@ import { InspectionStageResultsButton } from "./InspectionStageResults";
 import { TrendLineWorkspace } from "./TrendLineWorkspace";
 import { useUI } from "./UIProvider";
 import { useSharedInspection } from "./useSharedInspection";
-import {displayFilterFrom,lensStatusBadge,matchesDisplayFilter,type DisplayFilter} from '@/lib/inspection-display';
+import {detectionDisplayName,displayFilterFrom,lensStatusBadge,matchesDisplayFilter,type DisplayFilter} from '@/lib/inspection-display';
 import {calculateInspectionYield} from '@/lib/inspection-yield';
 import {isInspectionError,inspectionResultLabel,inspectionErrorSymbol} from '@/lib/inspection-error';
 import {hasAdministratorAccess} from '@/lib/permissions';
@@ -1493,6 +1493,7 @@ export function InspectionDashboard({
 
             <LensViewer
               popupDetails={canvasPopupDetails()}
+              legend={statusLegend}
               workstation
               datasetId={datasetId}
               sample={sample}
@@ -1591,7 +1592,7 @@ export function InspectionDashboard({
                     >
                       <i className="configuredDefectSymbol" style={{ backgroundColor: configured.color }}>{configured.symbol}</i>
                       <span>
-                        <b>{d.name}</b>
+                        <b>{detectionDisplayName(d.name,statusLegend)}</b>
                         <small title={failedInspection ? currentInspectionErrorReason : undefined}>
                           {failedInspection ? "Image could not be inspected" : defectLocationLabel(d) ||
                             `${Math.round(d.confidence * 100)}% confidence`}
@@ -1606,7 +1607,7 @@ export function InspectionDashboard({
                   </div>
                 )}
               </div>
-              <SelectedDefectDetails defect={visibleDefects[selectedDefect]} elapsed={currentInferenceTime}/>
+              <SelectedDefectDetails defect={visibleDefects[selectedDefect]} elapsed={currentInferenceTime} legend={statusLegend}/>
               {/* <div className="inspectionDetailBox">
                 <small>Defect details</small>
                 <p>
@@ -2051,6 +2052,7 @@ export function InspectionDashboard({
           )}
           <LensViewer
             popupDetails={canvasPopupDetails()}
+            legend={statusLegend}
             workstation
             datasetId={datasetId}
             sample={sample}
@@ -2179,7 +2181,7 @@ export function InspectionDashboard({
                     >
                       <i className="configuredDefectSymbol" style={{ backgroundColor: configured.color }}>{configured.symbol}</i>
                       <span>
-                        <b>{d.name}</b>
+                        <b>{detectionDisplayName(d.name,statusLegend)}</b>
                         <small title={failedInspection ? currentInspectionErrorReason : undefined}>
                           {failedInspection ? "Image could not be inspected" : defectLocationLabel(d) ||
                             `${d.tolerance || "AT"} · ${(d.confidence * 100).toFixed(1)}%`}
@@ -2195,7 +2197,7 @@ export function InspectionDashboard({
                   </div>
                 )}
               </div>
-              <SelectedDefectDetails defect={visibleDefects[selectedDefect]} elapsed={currentInferenceTime}/>
+              <SelectedDefectDetails defect={visibleDefects[selectedDefect]} elapsed={currentInferenceTime} legend={statusLegend}/>
             </section>
           )}
         </div>
@@ -2507,11 +2509,11 @@ function InfoRow({
   );
 }
 
-function SelectedDefectDetails({defect,elapsed}:{defect?:Defect;elapsed:string}){
+function SelectedDefectDetails({defect,elapsed,legend}:{defect?:Defect;elapsed:string;legend:StatusSymbolLegend|null}){
   if(!defect)return null;
   const size=typeof defect.size_px==='number'&&Number.isFinite(defect.size_px)?`${defect.size_px.toLocaleString(undefined,{maximumFractionDigits:2})} px`:null;
   return <div className="inspectionSelectedDefect" aria-label="Selected defect details">
-    <strong>{defect.name}</strong>
+    <strong>{detectionDisplayName(defect.name,legend)}</strong>
     {defect.tolerance&&<span>Tolerance <b>{defect.tolerance}</b></span>}
     {size&&<span>Size <b>{size}</b></span>}
     {defect.position_text&&<span>Position <b>{defect.position_text}</b></span>}

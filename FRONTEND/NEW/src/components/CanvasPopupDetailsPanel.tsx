@@ -2,13 +2,15 @@
 
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Activity,ChevronLeft,ChevronRight,ScanLine} from 'lucide-react';
-import type {Defect} from '@/types';
+import type {Defect,StatusSymbolLegend} from '@/types';
+import {detectionDisplayName} from '@/lib/inspection-display';
 import type {CanvasPopupDetails} from './InspectionCanvas';
 
 type Props={
   details?:CanvasPopupDetails;
   controls?:ReactNode;
   defects:Defect[];
+  legend?:StatusSymbolLegend|null;
   selectedDefect:number;
   onSelectDefect?:(index:number)=>void;
   zoom:number;
@@ -16,7 +18,7 @@ type Props={
 };
 
 /** Compact metadata and paged defects keep the viewer free of nested scrolling. */
-export function CanvasPopupDetailsPanel({details,controls,defects,selectedDefect,onSelectDefect,zoom,live}:Props){
+export function CanvasPopupDetailsPanel({details,controls,defects,legend,selectedDefect,onSelectDefect,zoom,live}:Props){
   const panel=useRef<HTMLElement>(null);
   const[compact,setCompact]=useState(false);
   const[dense,setDense]=useState(false);
@@ -44,9 +46,10 @@ export function CanvasPopupDetailsPanel({details,controls,defects,selectedDefect
     <section className="canvasPopupDefectSection"><header><h3><ScanLine size={15}/>Detected defects</h3><span>{defects.length}</span></header>
       <div className="canvasPopupDefectList">{defects.length?defects.slice(currentPage*pageSize,(currentPage+1)*pageSize).map((defect,offset)=>{
         const index=currentPage*pageSize+offset;
+        const label=detectionDisplayName(defect.name,legend);
         return <button type="button" key={index} data-defect-index={index} disabled={!onSelectDefect} className={index===selectedDefect?'selected':''} aria-pressed={index===selectedDefect} onClick={()=>onSelectDefect?.(index===selectedDefect?-1:index)}>
           <i style={{background:defect.overlay_color||'var(--status-nok, #e6585e)'}}/>
-          <span><b title={defect.name}>{defect.name}</b><small>{defect.position_text||defect.channel||'Shared geometry'} · {Number.isFinite(defect.confidence)?`${(defect.confidence*100).toFixed(1)}%`:'—'}</small></span>
+          <span><b title={label}>{label}</b><small>{defect.position_text||defect.channel||'Shared geometry'} · {Number.isFinite(defect.confidence)?`${(defect.confidence*100).toFixed(1)}%`:'—'}</small></span>
           <em title={`Severity: ${defect.severity}`}>{defect.tolerance||defect.severity}</em>
         </button>;
       }):<p className="canvasPopupNoDefects"><ScanLine size={20}/><span>No defects reported</span></p>}</div>

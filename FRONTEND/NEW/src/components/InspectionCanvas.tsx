@@ -3,19 +3,19 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Crosshair,Focus,Maximize2,Minimize2,Minus,MousePointer2,Plus,RotateCcw,ScanSearch} from 'lucide-react';
-import type {Defect} from '@/types';
+import type {Defect,StatusSymbolLegend} from '@/types';
 import {constrainImagePan} from '@/lib/image-pan';
 import {persistCanvasView,readCanvasView,rememberCanvasView,restoreCanvasView,saveCanvasView,type CanvasView,type SavedCanvasView} from '@/lib/canvas-view';
 import {fetchPreviewBlob,decodedPreview} from '@/lib/preview-cache';
-import {defectBounds,defectPolygon,defectRoiColor,hitTestDefects,isDetectionBox} from '@/lib/inspection-display';
+import {defectBounds,defectPolygon,defectRoiColor,detectionDisplayName,hitTestDefects,isDetectionBox} from '@/lib/inspection-display';
 import {CanvasPopupDetailsPanel} from './CanvasPopupDetailsPanel';
 
 type Probe={x:number;y:number;gray:number|null};
 export type CanvasPopupDetails={status?:string;rows:{label:string;value:string|number|null|undefined}[]};
-type Props={popupDetails?:CanvasPopupDetails;popupControls?:ReactNode;imageUrl:string;viewKey?:string;thumbnailUrl?:string;live?:boolean;onDimensions?:(width:number,height:number)=>void;defects:Defect[];selectedDefect?:number;showDefects?:boolean;showCrosshair?:boolean;showProbe?:boolean;onProbe?:(p:Probe)=>void;onSelectDefect?:(index:number)=>void;bottomLensOffset?:{x:number;y:number}};
+type Props={popupDetails?:CanvasPopupDetails;popupControls?:ReactNode;imageUrl:string;viewKey?:string;thumbnailUrl?:string;live?:boolean;onDimensions?:(width:number,height:number)=>void;defects:Defect[];selectedDefect?:number;showDefects?:boolean;showCrosshair?:boolean;showProbe?:boolean;onProbe?:(p:Probe)=>void;onSelectDefect?:(index:number)=>void;bottomLensOffset?:{x:number;y:number};legend?:StatusSymbolLegend|null};
 type View=CanvasView;
 
-export function InspectionCanvas({imageUrl,viewKey,thumbnailUrl,live=false,onDimensions,defects,selectedDefect=-1,showDefects=true,showCrosshair=true,showProbe=true,onProbe,onSelectDefect,bottomLensOffset,popupDetails,popupControls}:Props){
+export function InspectionCanvas({imageUrl,viewKey,thumbnailUrl,live=false,onDimensions,defects,selectedDefect=-1,showDefects=true,showCrosshair=true,showProbe=true,onProbe,onSelectDefect,bottomLensOffset,popupDetails,popupControls,legend}:Props){
  const storageKey=viewKey??imageUrl;
  const dimensionsCallback=useRef(onDimensions);dimensionsCallback.current=onDimensions;
  const fullResolution=useRef(false);
@@ -113,14 +113,14 @@ export function InspectionCanvas({imageUrl,viewKey,thumbnailUrl,live=false,onDim
      ctx.save();ctx.strokeStyle=color;ctx.lineWidth=selected?3:(focused?1:1.8);ctx.setLineDash(focused&&!selected?[4,5]:[]);ctx.shadowColor=color;ctx.shadowBlur=selected?12:0;
      const polygon=defectPolygon(d);
      if(polygon){ctx.beginPath();polygon.forEach(([px,py],point)=>{const xx=view.x+px*i.naturalWidth*view.scale,yy=view.y+py*i.naturalHeight*view.scale;if(point===0)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy)});ctx.closePath();ctx.stroke()}else ctx.strokeRect(rx,ry,rw,rh);
-     if(!focused||selected){ctx.shadowBlur=4;const label=`${d.name} · ${Math.round(d.confidence*100)}%`;ctx.font='600 11px Inter,system-ui';ctx.fillStyle=defectColor;ctx.fillText(label,rx+4,Math.max(15,ry-9))}ctx.restore();
+     if(!focused||selected){ctx.shadowBlur=4;const label=`${detectionDisplayName(d.name,legend)} · ${Math.round(d.confidence*100)}%`;ctx.font='600 11px Inter,system-ui';ctx.fillStyle=defectColor;ctx.fillText(label,rx+4,Math.max(15,ry-9))}ctx.restore();
    })}
    if(showCrosshair){const cx=view.x+i.naturalWidth*view.scale/2,cy=view.y+i.naturalHeight*view.scale/2;ctx.save();ctx.strokeStyle='rgba(81,188,255,.78)';ctx.lineWidth=1;ctx.setLineDash([7,7]);ctx.beginPath();ctx.moveTo(cx-90,cy);ctx.lineTo(cx+90,cy);ctx.moveTo(cx,cy-90);ctx.lineTo(cx,cy+90);ctx.stroke();ctx.setLineDash([]);ctx.beginPath();ctx.arc(cx,cy,8,0,Math.PI*2);ctx.stroke();ctx.restore()}
    if(showCrosshair&&showingRequestedFrame&&fullResolution.current&&bottomLensOffset&&Number.isFinite(bottomLensOffset.x)&&Number.isFinite(bottomLensOffset.y)){
      const cx=view.x+(i.naturalWidth/2+bottomLensOffset.x)*view.scale,cy=view.y+(i.naturalHeight/2+bottomLensOffset.y)*view.scale;
      ctx.save();ctx.strokeStyle='#65a8ff';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(cx-18,cy-18);ctx.lineTo(cx+18,cy+18);ctx.moveTo(cx-18,cy+18);ctx.lineTo(cx+18,cy-18);ctx.stroke();ctx.restore();
    }
- },[bottomLensOffset,defects,error,imageUrl,popupDetails?.status,selectedDefect,showCrosshair,showDefects,state,view]);
+ },[bottomLensOffset,defects,error,imageUrl,legend,popupDetails?.status,selectedDefect,showCrosshair,showDefects,state,view]);
 
  useLayoutEffect(()=>{paint()},[paint,expanded]);
  // A CSS entrance transform changes the measured viewport without firing a
@@ -216,6 +216,6 @@ export function InspectionCanvas({imageUrl,viewKey,thumbnailUrl,live=false,onDim
    <div className="canvasHint"><Crosshair/><span className="canvasMouseHint">drag to pan · wheel to zoom · double click fit</span><span className="canvasTouchHint">drag to pan · pinch to zoom · use Fit to reset</span></div>
    {state==='ready'&&<div className="canvasScale"><span style={{'--scale-bar-width':`${Math.max(20,Math.min(280,Math.round(220*view.scale)))}px`} as React.CSSProperties}/><b>1 cm · {Math.round(view.scale*100)}%</b></div>}
  </div>;
- if(expanded&&typeof document!=='undefined')return createPortal(<div className="canvasPopupBackdrop" role="dialog" aria-modal="true" aria-label="Expanded inspection image" onPointerDown={e=>{if(e.target===e.currentTarget)setExpanded(false)}}><div className="canvasPopupWindow" style={{'--canvas-popup-ratio':String(popupAspect)} as React.CSSProperties}><div className="canvasPopupHeader"><span><i/><span><b>Inspection Image</b><em>Precision viewer</em></span></span><small><span className="canvasMouseHint">Scroll to zoom · drag to inspect · double-click to fit · Esc to close</span><span className="canvasTouchHint">Pinch to zoom · drag to inspect · tap Fit to reset</span></small><button onClick={()=>setExpanded(false)}><Minimize2/>Close</button></div><div className="canvasPopupBody"><div className="canvasPopupImageArea"><div className="canvasPopupStage"><i className="canvasCorner topLeft"/><i className="canvasCorner topRight"/><i className="canvasCorner bottomLeft"/><i className="canvasCorner bottomRight"/>{canvasView}</div></div><CanvasPopupDetailsPanel details={popupDetails} controls={popupControls} defects={defects} selectedDefect={selectedDefect} onSelectDefect={onSelectDefect} zoom={view.scale} live={live}/></div></div></div>,document.body);
+ if(expanded&&typeof document!=='undefined')return createPortal(<div className="canvasPopupBackdrop" role="dialog" aria-modal="true" aria-label="Expanded inspection image" onPointerDown={e=>{if(e.target===e.currentTarget)setExpanded(false)}}><div className="canvasPopupWindow" style={{'--canvas-popup-ratio':String(popupAspect)} as React.CSSProperties}><div className="canvasPopupHeader"><span><i/><span><b>Inspection Image</b><em>Precision viewer</em></span></span><small><span className="canvasMouseHint">Scroll to zoom · drag to inspect · double-click to fit · Esc to close</span><span className="canvasTouchHint">Pinch to zoom · drag to inspect · tap Fit to reset</span></small><button onClick={()=>setExpanded(false)}><Minimize2/>Close</button></div><div className="canvasPopupBody"><div className="canvasPopupImageArea"><div className="canvasPopupStage"><i className="canvasCorner topLeft"/><i className="canvasCorner topRight"/><i className="canvasCorner bottomLeft"/><i className="canvasCorner bottomRight"/>{canvasView}</div></div><CanvasPopupDetailsPanel details={popupDetails} legend={legend} controls={popupControls} defects={defects} selectedDefect={selectedDefect} onSelectDefect={onSelectDefect} zoom={view.scale} live={live}/></div></div></div>,document.body);
  return canvasView
 }

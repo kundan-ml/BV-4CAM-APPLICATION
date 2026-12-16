@@ -250,8 +250,9 @@ single-lens and camera inspection. HALCON requires all four illuminations.
 
 Epoch-49 uses only numbered TIFF illumination `#1` (`h`, Telecentric) at
 1536 × 1536 with square padding, FP32 and test-time augmentation off. The result
-keeps all available illumination views. YOLO boxes appear on `h`. AB, CS, DC, FL
-and TM are OK and use green boxes. All other configured classes are NOK and use
+keeps all available illumination views. YOLO boxes appear on `h`. AB (Air bubble),
+CS (Cuvette scratch), DC (Dirty cuvette), FL (Folder Lens), and TM (Toric mark)
+are OK and use green boxes. All other configured classes are NOK and use
 red boxes. A detection at or above its configured threshold is accepted. Any
 accepted NOK class makes the detector NOK. Accepted OK classes alone make it OK.
 The detector returns WARN when it accepts no boxes. The final lens verdict also

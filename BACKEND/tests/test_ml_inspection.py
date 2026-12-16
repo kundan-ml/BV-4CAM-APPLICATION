@@ -129,6 +129,42 @@ class MLInspectionTests(unittest.TestCase):
         self.assertEqual(model.predict.call_args.kwargs["imgsz"], 1536)
         self.assertFalse(model.predict.call_args.kwargs["rect"])
 
+    def test_epoch49_pass_classes_have_green_boxes_and_named_legend_entries(self):
+        from app.services import status_legend
+
+        ini = Path(__file__).parents[1] / "config/ml-inspection.example.ini"
+        self.config = parse_ml_configuration(ini, ini.read_bytes())
+        names = {
+            "AB": "Air bubble",
+            "CS": "Cuvette scratch",
+            "DC": "Dirty cuvette",
+            "FL": "Folder Lens",
+            "TM": "Toric mark",
+        }
+        result, _ = self.predict([
+            [1, 1, 10, 10, self.config.thresholds[code], self.config.class_order.index(code)]
+            for code in names
+        ])
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(
+            [(finding["name"], finding["overlay_color"]) for finding in result["defects"]],
+            [(f"ML:{code}", "#35d982") for code in names],
+        )
+        path = self.root / "legend.json"
+        path.write_text(json.dumps({"defects": [{
+            "key": "ml-ab", "label": "ML · AB", "match_terms": ["ML:AB"],
+            "color": "#123456", "symbol": "B", "outcome": "NOK",
+        }]}), encoding="utf-8")
+        with (
+            patch.object(status_legend, "STATUS_LEGEND_PATH", path),
+            patch("app.engines.ml_config.load_ml_config", return_value=self.config),
+        ):
+            legend = {item["key"]: item for item in status_legend.get_status_legend()["defects"]}
+        for code, name in names.items():
+            entry = legend[f"ml-{code.lower()}"]
+            self.assertEqual((entry["label"], entry["outcome"]), (f"{code} · {name}", "OK"))
+        self.assertEqual((legend["ml-ab"]["color"], legend["ml-ab"]["symbol"]), ("#123456", "B"))
+
     def test_no_detection_is_warning_not_automatic_ok(self):
         result, _ = self.predict([])
         self.assertEqual(result["status"], "WARN")
