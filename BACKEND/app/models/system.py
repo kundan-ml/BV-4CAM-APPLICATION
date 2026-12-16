@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.common import Role
 
+PipelineExecution = Literal["all", "filter", "parallel"]
+
 
 class ModeRequest(BaseModel):
     mode: Literal["AUTO", "SETUP"]
@@ -19,7 +21,7 @@ class SystemSettings(BaseModel):
     inspection_pipeline: (
         list[Literal["detection", "classification", "rule-based"]] | None
     ) = Field(default=None, min_length=1, max_length=3)
-    pipeline_execution: Literal["all", "filter"] = "all"
+    pipeline_execution: PipelineExecution = "all"
 
     @field_validator("inspection_pipeline")
     @classmethod

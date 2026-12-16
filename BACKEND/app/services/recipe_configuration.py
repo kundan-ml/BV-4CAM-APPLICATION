@@ -39,7 +39,9 @@ def validate_portable(recipe: RecipeInput) -> None:
         return
     for name, item in recipe.configuration.models.items():
         schema = _SCHEMAS[name]
-        if set(item.configuration) != set(schema.model_fields) - _LOCAL_FIELDS:
+        allowed = set(schema.model_fields) - _LOCAL_FIELDS
+        required = allowed - {"square_input"} if name == "detection" else allowed
+        if not required <= item.configuration.keys() <= allowed:
             raise ValueError(f"{name}: recipe must include its portable settings only")
         schema.model_validate({**item.configuration, "model_path": "local"})
 

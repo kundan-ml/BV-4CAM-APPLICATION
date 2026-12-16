@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.models.system import PipelineExecution
+
 ModelName = Literal["detection", "classification", "rule-based"]
 
 
@@ -34,7 +36,7 @@ class ModelDiagnostic(BaseModel):
 
 class PipelineDiagnostic(BaseModel):
     order: list[ModelName]
-    execution: Literal["all", "filter"]
+    execution: PipelineExecution
     ready: bool
     stages: list[ModelDiagnostic]
 

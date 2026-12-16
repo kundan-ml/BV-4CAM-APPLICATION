@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from app.models.hardware import CameraParameters, Channel
+from app.models.system import PipelineExecution
 
 InspectionStage = Literal["detection", "classification", "rule-based"]
 
@@ -14,7 +15,7 @@ class RecipePipeline(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     inspection_pipeline: list[InspectionStage] = Field(min_length=1, max_length=3)
-    pipeline_execution: Literal["all", "filter"] = "all"
+    pipeline_execution: PipelineExecution = "all"
 
     @field_validator("inspection_pipeline")
     @classmethod

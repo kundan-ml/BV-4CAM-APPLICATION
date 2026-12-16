@@ -1,13 +1,31 @@
-import type {Defect, InspectionResult, Sample, StatusSymbolLegend} from '@/types';
+import type {Defect, InspectionResult, Sample, Status, StatusSymbol, StatusSymbolLegend} from '@/types';
 
 export type DisplayFilter={positions:number[];result_types:string[];error_classes:string[];apply_to_display:boolean};
 export type DefectBounds=[number,number,number,number];
 
 /** Canvas-only failure colour; legend colours and HALCON output stay unchanged. */
 export const FAILED_ROI_COLOR='#ff3b30';
+export const isDetectionBox=(defect:Defect)=>defect.name.startsWith('ML:')&&!!defect.bbox_xywh_norm;
 export function defectRoiColor(defect:Defect,resultStatus?:string):string{
+  if(isDetectionBox(defect))return defect.overlay_color||(defect.tolerance==='IT'?'#35d982':'#ff5252');
   if(!resultStatus||resultStatus==='NOK')return FAILED_ROI_COLOR;
   return defect.overlay_color||(defect.severity==='critical'?'#ff4968':defect.severity==='major'?'#ff6b57':'#ffbd4a');
+}
+
+export function lensStatusBadge(result:InspectionResult|undefined,legendFor:(name:string)=>StatusSymbol|undefined){
+  const status:Status=result?.status||'IDLE';
+  const defects=result?.defects||[];
+  const isModelFinding=(defect:Defect)=>defect.source_engine==='ml'||isDetectionBox(defect);
+  if(defects.some(isModelFinding)){
+    const defect=defects.find(item=>{
+      const configured=legendFor(item.name)?.outcome;
+      const outcome=isModelFinding(item)?(item.tolerance==='IT'?'OK':'NOK'):configured;
+      return outcome===status&&configured===status;
+    });
+    return {status,defect};
+  }
+  const defect=defects[0];
+  return {status:(defect&&legendFor(defect.name)?.outcome)||status,defect};
 }
 
 export function displayFilterFrom(value:unknown):DisplayFilter|null{

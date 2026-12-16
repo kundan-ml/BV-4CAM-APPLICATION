@@ -1,11 +1,12 @@
-import {API,request,type MachineSettings} from './api';
+import {API,request,type MachineSettings,type PipelineExecution} from './api';
 
 export type PipelineStage='detection'|'classification'|'rule-based';
-export const stageLabel=(stage:string)=>stage==='detection'?'ML detection':stage==='classification'?'Classification':stage==='rule-based'?'HALCON rules':stage;
+export const stageLabel=(stage:string)=>stage==='detection'||stage==='ml'?'ML detection':stage==='classification'?'Classification':stage==='rule-based'?'HALCON rules':stage;
+export const executionLabel=(mode:string)=>mode==='parallel'?'Run in parallel':mode==='filter'?'Stop on NOK':'Run in order';
 export interface PipelineRecipeInput {
   name:string;
   description:string;
-  pipeline:{inspection_pipeline:PipelineStage[];pipeline_execution:'all'|'filter'};
+  pipeline:{inspection_pipeline:PipelineStage[];pipeline_execution:PipelineExecution};
 }
 export interface PipelineRecipe extends PipelineRecipeInput {id:string;created_at:string;created_by:string}
 export interface RecipeDocument {format:'bv4cam-inspection-pipeline';version:1|2;recipe:PipelineRecipeInput}
@@ -38,7 +39,7 @@ export interface DiagnosticStorage {
 export interface WorkstationDiagnostics {
   generated_at:string;
   application:{service:string;backend_version:string;python_version:string;platform:string;architecture:string;uptime_seconds:number};
-  pipeline:{order:PipelineStage[];execution:'all'|'filter';ready:boolean;stages:DiagnosticStage[]};
+  pipeline:{order:PipelineStage[];execution:PipelineExecution;ready:boolean;stages:DiagnosticStage[]};
   inference:{active_frames:number;resetting:boolean;cleanup_error:boolean;lanes:Record<string,DiagnosticLane>};
   recording:{active:boolean;scheduled:boolean;queue_available:boolean;pending_lenses:number;failed_lenses:number;queue_capacity:number;saved_lenses:number;saved_images:number;last_saved_at:string|null};
   storage:DiagnosticStorage[];

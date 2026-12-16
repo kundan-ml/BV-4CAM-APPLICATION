@@ -47,14 +47,15 @@ def get_status_legend() -> dict[str, object]:
     try:
         config = load_ml_config()
         known = {
-            item.get("key")
+            item.get("key"): item
             for item in payload.get("defects", [])
             if isinstance(item, dict)
         }
         for code in config.class_order:
             key = f"ml-{code.lower()}"
+            fail = code in config.fail_classes
+            outcome = "NOK" if fail else "OK"
             if key not in known:
-                fail = code in config.fail_classes
                 payload.setdefault("defects", []).append(
                     {
                         "key": key,
@@ -62,9 +63,11 @@ def get_status_legend() -> dict[str, object]:
                         "match_terms": [f"ML:{code}"],
                         "color": "#ff5252" if fail else "#35d982",
                         "symbol": code[:3],
-                        "outcome": "NOK" if fail else "OK",
+                        "outcome": outcome,
                     }
                 )
+            else:
+                known[key]["outcome"] = outcome
     except (OSError, ValueError):
         pass  # Invalid ML config must not remove an otherwise working legend.
     from app.engines.classification_config import load_classification_config

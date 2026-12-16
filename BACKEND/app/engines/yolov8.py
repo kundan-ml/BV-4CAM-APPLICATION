@@ -1,4 +1,4 @@
-"""Epoch-26 adapter: original thresholds/prediction flags, no GT folder routing.
+"""YOLO detection using workstation-configured weights and class verdicts.
 
 One lens at a time, batch size one. No placeholder images, model downloads,
 drawing, reports or image writes on the inference critical path.
@@ -12,11 +12,12 @@ import threading
 import time
 from collections.abc import Mapping
 
+from app.core.runtime_paths import data_directory
 from app.engines.ml_config import MLConfig, load_ml_config
 
 
 class YoloV8Engine:
-    version = "yolov8-epoch26"
+    version = "yolov8-detection"
 
     def __init__(self):
         self._lock = threading.RLock()
@@ -37,18 +38,24 @@ class YoloV8Engine:
         path = config.weights_path()
         if path.suffix.lower() != ".pt" or not path.is_file():
             raise ValueError(f"ML weights not found: {path}")
+        info = path.stat()
         key = (
-            str(path),
-            path.stat().st_mtime_ns,
-            path.stat().st_size,
-            config.model_dump_json(),
+            path,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+            info.st_size,
+            info.st_ino,
+            config.device,
+            config.cpu_threads,
+            config.half,
+            tuple(config.class_order),
         )
         if key == self._key:
             return self._model
         os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
         os.environ["YOLO_OFFLINE"] = "true"
         os.environ["YOLO_AUTOINSTALL"] = "false"
-        os.environ.setdefault("YOLO_CONFIG_DIR", str(path.parent / ".ultralytics"))
+        os.environ.setdefault("YOLO_CONFIG_DIR", str(data_directory() / "config"))
         try:
             import torch
             from ultralytics import YOLO
@@ -56,12 +63,6 @@ class YoloV8Engine:
             raise RuntimeError(
                 "Install BACKEND/requirements-ml.txt before running ML inspection"
             ) from error
-        # Leave CPU headroom for native HALCON and live result publication.
-        # In the recommended setup this affects only the separate ML process.
-        torch.set_num_threads(config.cpu_threads)
-        import cv2
-
-        cv2.setNumThreads(1)
         device = "0" if torch.cuda.is_available() else "cpu"
         if config.device != "auto":
             device = config.device
@@ -69,6 +70,11 @@ class YoloV8Engine:
             raise ValueError(
                 "Half precision requires an accelerator; use half=false on CPU"
             )
+        # In the recommended setup this affects only the separate ML process.
+        torch.set_num_threads(config.cpu_threads)
+        import cv2
+
+        cv2.setNumThreads(1)
         model = YOLO(str(path), task="detect")
         # Ultralytics' CPU device setup can override Torch's thread setting.
         # Its public prediction callback reapplies the cap after device setup.
@@ -79,7 +85,7 @@ class YoloV8Engine:
         actual = [names[index] for index in sorted(names)]
         if actual != config.class_order:
             raise ValueError(
-                f"ML model class order does not match ml-inspection.json: {actual}"
+                f"ML model class order does not match the detection configuration: {actual}"
             )
         self._model, self._key, self._device = model, key, device
         return model
@@ -113,13 +119,19 @@ class YoloV8Engine:
                 result = call(dict(images), config.worker_timeout_seconds)
                 self._tested_worker = self._worker
                 return result
-        return self.inspect_local(images, config)
+        with self._lock:
+            if self._worker is not None:
+                self.close()
+            return self.inspect_local(images, config)
 
     def close(self):
         with self._lock:
             if self._worker is not None:
                 self._worker.close()
                 self._worker = None
+            self._tested_worker = None
+            self._model = None
+            self._key = None
 
     def inspect_local(
         self, images: Mapping[str, str], config: MLConfig
@@ -170,6 +182,7 @@ class YoloV8Engine:
                     conf=config.confidence,
                     iou=config.iou,
                     imgsz=config.image_size,
+                    rect=not config.square_input,
                     device=self._device,
                     agnostic_nms=False,
                     half=config.half,
@@ -198,7 +211,7 @@ class YoloV8Engine:
                     ):
                         raise ValueError("ML returned an invalid class/confidence")
                     code = config.class_order[index]
-                    if np.float32(score) < config.thresholds[code]:
+                    if score < float(np.float32(config.thresholds[code])):
                         continue
                     x1, x2 = max(0, min(image_width, x1)), max(0, min(image_width, x2))
                     y1, y2 = (

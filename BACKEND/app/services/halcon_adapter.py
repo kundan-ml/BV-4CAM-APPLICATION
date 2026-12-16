@@ -110,7 +110,7 @@ def inspect_frame_paths(
         if not Path(path).is_file():
             raise ValueError(f"The {channel} illumination image does not exist: {path}")
     if selected in {"both", "pipeline"}:
-        # CombinedEngine coordinates the two dedicated engine lanes itself.
+        # The composite engines coordinate their dedicated lanes themselves.
         engine = engines.get(selected)
         raw = (
             engine.inspect_available(paths)
@@ -118,7 +118,10 @@ def inspect_frame_paths(
             else engine.inspect_lens(paths)
         )
     else:
-        lane = EngineLane.RULE_BASED if selected == "halcon" else EngineLane.ML
+        lane = {
+            "halcon": EngineLane.RULE_BASED,
+            "classification": EngineLane.CLASSIFICATION,
+        }.get(selected, EngineLane.ML)
 
         def execute():
             engine = engines.get(selected)

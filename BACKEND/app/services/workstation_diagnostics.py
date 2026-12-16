@@ -28,8 +28,8 @@ from pathlib import Path
 from app.core.config import settings
 from app.core.engine_workers import engine_workers
 from app.core.runtime_paths import config_file
-from app.engines.classification_config import ClassificationConfig
-from app.engines.ml_config import MLConfig
+from app.engines.classification_config import CLASSIFICATION_WEIGHT_SUFFIXES, ClassificationConfig
+from app.engines.ml_config import ml_configuration_path, parse_ml_configuration
 from app.hardware.station import hardware_summary
 from app.models.diagnostics import (
     ApplicationDiagnostic,
@@ -107,10 +107,10 @@ def model_diagnostic(model: ModelName, selected: bool) -> ModelDiagnostic:
         configuration_valid=False,
         message="Model configuration is missing, unreadable or invalid. Review Configure model.",
     )
-    path = config_file(
-        "ml-inspection.json"
+    path = (
+        ml_configuration_path(seed=False)
         if model == "detection"
-        else "classification-inspection.json"
+        else config_file("classification-inspection.json")
     )
     try:
         if path.stat().st_size > _MAX_CONFIGURATION_BYTES:
@@ -119,13 +119,16 @@ def model_diagnostic(model: ModelName, selected: bool) -> ModelDiagnostic:
             data = source.read(_MAX_CONFIGURATION_BYTES + 1)
         if len(data) > _MAX_CONFIGURATION_BYTES:
             return result
-        schema = MLConfig if model == "detection" else ClassificationConfig
-        config = schema.model_validate_json(data)
+        config = (
+            parse_ml_configuration(path, data)
+            if model == "detection"
+            else ClassificationConfig.model_validate_json(data)
+        )
         result.configuration_valid = True
         result.revision = hashlib.sha256(data).hexdigest()
         result.channels = list(config.channels)
         result.device = config.device
-        expected = {".pt"} if model == "detection" else {".h5", ".hdf5", ".keras"}
+        expected = {".pt"} if model == "detection" else CLASSIFICATION_WEIGHT_SUFFIXES
         weights = config.weights_path()
         result.model_file_present = (
             weights.suffix.lower() in expected and weights.is_file()

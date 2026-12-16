@@ -3,6 +3,7 @@
 import {useId,useRef} from 'react';
 import {ChartNoAxesCombined,X} from 'lucide-react';
 import type {InspectionResult} from '@/types';
+import type {PipelineExecution} from '@/lib/api';
 import styles from './InspectionStageResults.module.css';
 
 type StageName='detection'|'classification'|'rule-based';
@@ -28,7 +29,7 @@ export interface InspectionStageSummary {
 
 export interface InspectionPipelineSummary {
   ordered:boolean;
-  mode:'all'|'filter'|'legacy';
+  mode:PipelineExecution|'legacy';
   elapsedMs?:number;
   fingerprint?:string;
   stages:InspectionStageSummary[];
@@ -88,7 +89,7 @@ export function readInspectionStages(result:InspectionResult|null|undefined):Ins
     };
   });
   return {
-    ordered,mode:ordered?(values.pipeline_execution==='filter'?'filter':'all'):'legacy',
+    ordered,mode:ordered?(values.pipeline_execution==='filter'||values.pipeline_execution==='parallel'?values.pipeline_execution:'all'):'legacy',
     elapsedMs:number(values.pipeline_wall_ms)??number(values.combined_wall_ms),
     fingerprint:fingerprint(values.pipeline_configuration_sha256),stages,
   };
@@ -102,11 +103,11 @@ export function InspectionStageResults({result,compact=false}:{result?:Inspectio
   return <section className={`${styles.panel} ${compact?styles.compact:''}`} aria-label="Inspection model results">
     <header className={styles.heading}>
       <div><small>{summary.ordered?'EXECUTION TRACE':'RECORDED RESULTS'}</small><h3>Inspection models</h3></div>
-      <span>{summary.mode==='filter'?'Stop on NOK':summary.mode==='all'?'Run all':'Legacy inspection'}{summary.elapsedMs!==undefined&&<strong title="Total pipeline wall time, including stage queues and processing">{timing(summary.elapsedMs)}</strong>}</span>
+      <span>{summary.mode==='parallel'?'Parallel':summary.mode==='filter'?'Stop on NOK':summary.mode==='all'?'Run all':'Legacy inspection'}{summary.elapsedMs!==undefined&&<strong title="Total pipeline wall time, including stage queues and processing">{timing(summary.elapsedMs)}</strong>}</span>
     </header>
     <ol className={styles.stages}>
       {summary.stages.map((stage,index)=><li key={stage.name} className={styles.stage} data-state={stage.execution==='executed'?stage.status??'unrecorded':stage.execution}>
-        <span className={styles.sequence} aria-label={summary.ordered?`Stage ${index+1}`:undefined}>{summary.ordered?index+1:'•'}</span>
+        <span className={styles.sequence} aria-label={summary.ordered&&summary.mode!=='parallel'?`Stage ${index+1}`:undefined}>{summary.ordered&&summary.mode!=='parallel'?index+1:'•'}</span>
         <div className={styles.stageBody}>
           <div className={styles.stageTitle}><strong>{stage.title}</strong><span className={styles.verdict}>{stage.execution==='skipped'?'Skipped':stage.status??'Not recorded'}</span></div>
           {stage.skipReason?<p className={styles.reason}>{stage.skipReason}</p>:<div className={styles.metrics}>

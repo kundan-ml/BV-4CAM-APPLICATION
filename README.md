@@ -15,11 +15,13 @@ existing customized export destinations are not overwritten.
 
 In **Settings → Inspection model**, select any one, two or all three of
 ML detection, classification and HALCON rule-based inspection. Use the arrow
-buttons to order selected models, then Apply. **Run all** executes every stage
-sequentially. **Filter chain** stops at the first NOK and reports later stages
-as skipped. WARN continues and is preserved; engine errors fail inspection,
-never pass a lens. Both modes preserve defects and record each executed stage's
-timing. Settings cannot change during active inspection. A pipeline containing
+buttons to order selected models, then Apply. **Run selected models in parallel**
+starts each engine on its own worker for the same lens. The listed order controls
+result display. **Run all selected models in order** executes stages sequentially.
+**Filter chain** stops at the first NOK and reports later stages as skipped.
+Any NOK takes precedence over WARN. Engine errors fail inspection. Each mode
+preserves findings and records each executed stage's timing. Settings cannot
+change during active inspection. A pipeline containing
 HALCON still requires its authorized runtime; both ML families validate their
 own configured local model files. Existing deployments without explicit
 pipeline settings retain their previous single/parallel-combined behavior.
@@ -159,14 +161,12 @@ fullscreen/admin-only exit. Browser routes and backend contracts are unchanged.
 
 ## Inference and background image storage
 
-The existing `bv4cam-inference` coordinator still serializes each complete lens
-transaction. It dispatches inference to two lazy, persistent, single-owner lanes:
-`bv4cam-rule-based` for HALCON and `bv4cam-ml` for the selected ML engine. In
-**Both** mode they run concurrently on the same four image paths. Both results
-must finish before merging, committing history and publishing live output; the
-next lens cannot overtake that boundary. Failure and cancellation also drain
-both branches before temporary inputs are removed. There is no fail-open OK
-fallback, duplicate-frame retry or change to algorithm thresholds/verdict rules.
+The `bv4cam-inference` coordinator serializes each complete lens transaction.
+It dispatches to lazy, persistent, single-owner lanes for HALCON
+(`bv4cam-rule-based`), detection (`bv4cam-ml`) and classification
+(`bv4cam-classification`). Parallel mode waits for every selected model to finish
+before merging results, committing history and publishing live output. Failure
+and cancellation also drain accepted branches before temporary inputs are removed.
 
 Each lane admits at most one running and one queued callback. Native/model
 instances are not accessed concurrently. `EngineWorkers` owns queue backpressure,
@@ -236,56 +236,46 @@ workers still share physical CPU, memory and disk bandwidth; identical native
 inference timings cannot be guaranteed on a saturated machine. A separate fast
 storage drive is useful for sustained recording.
 
-## ML, rule-based and combined inspection
+## Epoch-49 detection
 
 Backend resource limits, completed-job archival, upload isolation, large-history
 reads and production acceptance checks are documented in
 [BACKEND/PRODUCTION.md](BACKEND/PRODUCTION.md). No algorithm accuracy settings are
 changed by these infrastructure optimizations.
 
-In **Setup** mode, sign in as Service/Administrator, then open **Settings →
-Inspection model**. Choose **Rule-based**, **ML**, or **Both**, and press Apply.
-If the station is Automatic, use **Switch to Setup** inside Settings to unlock
-editing. The popup refreshes access/mode changes without discarding your draft.
-The choice is saved in backend `storage/system_settings.json` and the Settings
-Outbox; it applies to batch, single-lens and four-camera frame endpoints.
-The default remains Rule-based. Model changes are rejected during active jobs.
+In **Setup**, sign in as Service/Administrator and open **Settings → Inspection
+model**. Choose **ML detection**, **Classification**, and **Rule-based**. Select
+**Run selected models in parallel**, then Apply. The applied selection covers batch,
+single-lens and camera inspection. HALCON requires all four illuminations.
 
-- **Rule-based:** existing HALCON algorithm and registered outlines, unchanged.
-- **ML:** the supplied Epoch-26 YOLO detector. No HALCON execution or licence
-  requirement for ML-only operation. Missing ML dependencies/weights are errors,
-  never a fallback to an OK result.
-- **Both:** run both engines on the same lens. NOK from either engine wins;
-  otherwise warnings are preserved, and only two OK results yield OK.
+Epoch-49 uses only numbered TIFF illumination `#1` (`h`, Telecentric) at
+1536 × 1536 with square padding, FP32 and test-time augmentation off. The result
+keeps all available illumination views. YOLO boxes appear on `h`. AB, CS, DC, FL
+and TM are OK and use green boxes. All other configured classes are NOK and use
+red boxes. A detection at or above its configured threshold is accepted. Any
+accepted NOK class makes the detector NOK. Accepted OK classes alone make it OK.
+The detector returns WARN when it accepts no boxes. The final lens verdict also
+includes the other selected engines.
 
-The default model configuration preserves the supplied script's 1536-pixel
-inference, `augment=true`, FP32, IoU 0.40, global confidence 0.005, class-specific
-0.02/0.03 gates, and batch size one. AB, CS, DC and FL are PASS classes; DB, FE,
-LNS, LP, MC, PI, SI and HS are FAIL classes. No accepted detection produces WARN.
-The folder-evaluation script's ground-truth/target-first scoring is intentionally
-not used for production verdicts. TTA and running two engines cost more time;
-the first ML lens also includes model/GPU initialization.
+To configure Epoch-49 on a workstation, copy
+[the detection INI template](BACKEND/config/ml-inspection.example.ini) to
+`config/ml-inspection.ini` inside the workstation data folder. Put the trusted
+checkpoint at `models/ml/epoch49.pt` in that folder or set `model_path` to its
+absolute path. Set `python_executable` to the workstation's ML Python if needed.
+When this INI is present, detection uses it. Existing installations without it
+use their `config/ml-inspection.json`.
 
-ML boxes retain source illumination and engine provenance in the UI and recorded
-sidecars. They appear only on the corresponding camera; HALCON's common registered
-geometry stays shared. Twelve ML legend entries are added without replacing saved
-colors/icons. Image exporting remains on the separate background recording queue.
+While inspection is idle, update `model_path` or replace the weights file to swap
+the model. Edit each `[classes]` row as `class = threshold, OK` or
+`class = threshold, NOK`. Keep the rows in the replacement checkpoint's class
+order. The next inspection reads the INI and picks up replaced weights. The
+global `confidence` must be at or below the lowest class threshold. **Configure
+model** in Settings reads and saves the same active configuration file.
 
-Configuration is in `data/config/ml-inspection.json`, seeded from
-`BACKEND/config/ml-inspection.json`. Tune channels, device, thresholds and flags
-there. **All four illuminations are initially enabled; confirm which channels
-were represented in training before using ML for production decisions.**
-Relative model paths resolve under the app's data folder, not Downloads.
-Place the trusted checkpoint at `data/models/ml/epoch26.pt`. Weights and local
-environment paths are private and are not committed or embedded in installers.
-
-`python_executable` optionally selects a separate Python environment containing
-PyTorch, Ultralytics and Pydantic. This is the supported packaged-app ML setup;
-the persistent worker and its small adapters are bundled, but CUDA/weights are
-not. On this workstation, the existing GPU-ready `tomo311` environment is selected
-only in the ignored local config. There are no hardcoded workstation paths in
-the shared source configuration. The worker receives image paths and returns JSON;
-weights remain loaded across lenses, and it closes with the backend. Diagnostics
+An external `python_executable` must have PyTorch, Ultralytics and Pydantic.
+Packaged apps bundle the worker adapter. Install the runtime and weights on the
+workstation. The worker receives image paths and returns JSON. Weights remain
+loaded across lenses, and the worker closes with the backend. Diagnostics
 are in `data/logs/ml-worker.log`. An empty `python_executable` uses the backend's
 own environment when its optional ML dependencies are installed.
 
@@ -298,43 +288,37 @@ editing ML config reloads the model on the next lens. Only load trusted checkpoi
 
 ### Classification and model management
 
-**Settings → Inspection model → ML model** selects YOLO detection or TensorFlow
-classification. The selected model is used in both ML-only and Both modes.
-Press **Apply** to activate a selection. HALCON-only behavior is unchanged.
+**Settings → Inspection model → Model configuration** selects which model to
+edit. Use the model checkboxes and **Apply** to activate a pipeline.
 
 **Configure model** manages model/Python paths on the backend computer, device,
 timeout, illuminations, thresholds and class OK/NOK outcomes. It also exposes
 YOLO inference options and classification preprocessing. **Save model
-configuration** saves that model's JSON separately from the active engine choice.
+configuration** saves that model's settings separately from the active engine choice.
 Setup + Service/Administrator permission is required to save. Changes during an
 inspection and stale edits from another session are rejected. Model workers reload
 after a successful configuration save; the ordered inference lane and background
 recording queue remain separate. Relative model paths use `data/`.
 
-The classifier uses only **Telecentric (h)**, as confirmed for this model. Its
-reference preprocessing is PIL grayscale, TensorFlow area resize to 576×672,
-mean 79.09531123108258 and standard deviation 92.2893560979723. It predicts an
-image class, **not bounding boxes**. Scores, class, channel and timings are kept
-with each inspection. The supplied script's above-threshold selection / argmax
-fallback is preserved; the latter can instead return WARN in model configuration.
+`Checkpoint-0149.hdf5.pb` uses only illumination **#1 (`h`, Telecentric)**. The
+configuration follows `Test_V3.py` with PIL grayscale, TensorFlow area resize to
+576 × 672, mean 63.367997287092855 and standard deviation 79.58048885600807.
+All 12 class thresholds are 0.5, with argmax fallback. **Good Lens** at index 7
+is OK. The other 11 classes are NOK. Classification reports a class and score
+for #1, while detection supplies the bounding boxes.
 
-**Checkpoint mapping requires confirmation:** `Checkpoint-0055.hdf5` has **10**
-softmax outputs, while `Test_code_Tf2_threshold_2.py` defines **9** classes and
-references another frozen `.pb` checkpoint. Do not assume the missing class or
-its index. Classification activation is intentionally blocked until the exact
-trained output order is entered and confirmed in Configure model. The nine
-provided names remain a provisional, unconfirmed mapping. The editor supports
-adding/removing class rows and setting each output index's name/code/verdict.
-Runtime input/output shape validation remains mandatory after confirmation.
+The shipped classification profile expects the trusted checkpoint at
+`models/classification/Checkpoint-0149.hdf5.pb` relative to the workstation data
+folder. The active settings live in `config/classification-inspection.json`.
+Set the model and Python paths in Configure model. Use a separate **Python 3.11**
+environment with `BACKEND/requirements-classification.txt`. TensorFlow and model
+weights are installed separately from the app.
 
-The trusted checkpoint is stored separately at
-`data/models/classification/Checkpoint-0055.hdf5`; mutable settings are in
-`data/config/classification-inspection.json`. Use a separate **Python 3.11**
-environment with `BACKEND/requirements-classification.txt` and select its Python
-executable in Settings. CPU is the portable default; TensorFlow and weights are
-not embedded in installers. [TensorFlow installation guidance](https://www.tensorflow.org/install/pip)
-describes platform/GPU limitations. Existing accounts, history and defaults are
-not overwritten by adding this model.
+Frozen TensorFlow models use float32 tensors `x:0` and `Identity:0`. The loader
+also accepts Keras checkpoints. When swapping models, enter the replacement's
+trained output order and preprocessing in Configure model and confirm the
+mapping before activating the classifier. Existing station settings are seeded
+only when the configuration file is absent.
 
 ## Storage location and Focus Check
 

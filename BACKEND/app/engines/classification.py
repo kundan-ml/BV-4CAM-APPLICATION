@@ -40,7 +40,15 @@ class ClassificationEngine:
         path = config.weights_path()
         if not path.is_file():
             raise ValueError(f"Classification weights not found: {path}")
-        key = (str(path), path.stat().st_mtime_ns, config.model_dump_json())
+        stat = path.stat()
+        key = (
+            path,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+            stat.st_size,
+            stat.st_ino,
+            config.model_dump_json(),
+        )
         if self._key == key:
             return self._model
         os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
@@ -64,18 +72,40 @@ class ClassificationEngine:
                 pass
         # Only administrator-selected, trusted local models are supported.
         with tf.device(self._device):
-            model = tf.keras.models.load_model(str(path), compile=False)
+            if path.suffix.lower() == ".pb":
+                graph_def = tf.compat.v1.GraphDef.FromString(path.read_bytes())
+                wrapped = tf.compat.v1.wrap_function(
+                    lambda: tf.import_graph_def(graph_def, name=""), []
+                )
+                try:
+                    image = wrapped.graph.get_tensor_by_name("x:0")
+                    probabilities = wrapped.graph.get_tensor_by_name("Identity:0")
+                except KeyError as error:
+                    raise ValueError(
+                        "Frozen classification models require input x:0 and output Identity:0"
+                    ) from error
+                input_shape, output_shape = image.shape, probabilities.shape
+                if image.dtype != tf.float32 or probabilities.dtype != tf.float32:
+                    raise ValueError("Frozen classification input and output must be float32")
+                predict = wrapped.prune(image, probabilities)
+            else:
+                model = tf.keras.models.load_model(str(path), compile=False)
+                input_shape, output_shape = model.input_shape, model.output_shape
+
+                def predict(pixels):
+                    return model(pixels, training=False)
+
         expected = (None, config.image_height, config.image_width, 1)
-        if tuple(model.input_shape) != expected or tuple(model.output_shape) != (
+        if tuple(input_shape) != expected or tuple(output_shape) != (
             None,
             len(config.classes),
         ):
             raise ValueError(
-                f"Classification model shape mismatch: input {model.input_shape}, "
-                f"output {model.output_shape}; expected {expected} and {len(config.classes)} classes"
+                f"Classification model shape mismatch: input {input_shape}, "
+                f"output {output_shape}; expected {expected} and {len(config.classes)} classes"
             )
-        self._model, self._key = model, key
-        return model
+        self._model, self._key = predict, key
+        return predict
 
     def inspect_lens(self, images: Mapping[str, str]) -> dict[str, object]:
         return self._inspect(images, False)
@@ -148,7 +178,7 @@ class ClassificationEngine:
             )
         with self._lock:
             started = time.perf_counter()
-            model = self._load_model(config)
+            predict = self._load_model(config)
             prepare_ms = (time.perf_counter() - started) * 1000
             import numpy as np
             import tensorflow as tf
@@ -171,7 +201,7 @@ class ClassificationEngine:
                         config.image_std_dev + 1e-7
                     )
                     tick = time.perf_counter()
-                    scores = np.asarray(model(normalized[None, ...], training=False))[0]
+                    scores = np.asarray(predict(normalized[None, ...]))[0]
                     inference_ms += (time.perf_counter() - tick) * 1000
                 index, confidence, above_threshold = self.select_prediction(
                     scores, config
@@ -222,6 +252,7 @@ class ClassificationEngine:
                     "classification_model": config.weights_path().name,
                     "classification_device": self._device,
                     "camera_count": len(config.channels),
+                    "classification_images_inspected": len(config.channels),
                     "classification_inference_ms": round(inference_ms, 3),
                     "model_prepare_ms": round(prepare_ms, 3),
                 },

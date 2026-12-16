@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.core.runtime_paths import data_directory, ensure_config_file
 
+CLASSIFICATION_WEIGHT_SUFFIXES = frozenset({".h5", ".hdf5", ".keras", ".pb"})
+
 
 class ClassificationClass(BaseModel):
     code: str = Field(min_length=1, max_length=3, pattern=r"^[A-Z0-9]+$")
@@ -70,8 +72,8 @@ def validate_classification_available(config: ClassificationConfig | None = None
             "Classification mapping is not confirmed. Provide the trained class order in Settings → Configure model before enabling classification."
         )
     path = config.weights_path()
-    if path.suffix.lower() not in {".h5", ".hdf5", ".keras"} or not path.is_file():
-        raise ValueError(f"Classification model not found: {path}")
+    if path.suffix.lower() not in CLASSIFICATION_WEIGHT_SUFFIXES or not path.is_file():
+        raise ValueError(f"Classification model file is missing or has an unsupported format: {path}")
     if config.python_executable:
         if not Path(config.python_executable).expanduser().is_file():
             raise ValueError("The classification Python executable does not exist")

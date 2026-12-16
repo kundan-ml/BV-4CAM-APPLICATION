@@ -5,7 +5,7 @@ const path=require('node:path');
 const Module=require('node:module');
 const ts=require('typescript');
 function load(name){const filename=path.resolve(__dirname,`../src/lib/${name}.ts`),compiled=new Module(filename,module);compiled._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2017}}).outputText,filename);return compiled.exports}
-const {hitTestDefects,defectBounds,defectRoiColor,FAILED_ROI_COLOR,displayFilterFrom,matchesDisplayFilter}=load('inspection-display');
+const {hitTestDefects,defectBounds,defectRoiColor,lensStatusBadge,FAILED_ROI_COLOR,displayFilterFrom,matchesDisplayFilter}=load('inspection-display');
 const {calculateInspectionYield,yieldSeries}=load('inspection-yield');
 const triangle={name:'Surface',polygon_norm:[[.1,.1],[.5,.1],[.1,.5]]};
 const square={name:'Other',bbox_xywh_norm:[.12,.12,.1,.1]};
@@ -15,6 +15,13 @@ for(const severity of ['minor','major','critical']){
 }
 assert.equal(defectRoiColor({...square,severity:'minor',overlay_color:'#efbd40'},'WARN'),'#efbd40','Warning overlays keep their existing colour');
 assert.equal(defectRoiColor({...square,severity:'minor',overlay_color:'#30a46c'},'OK'),'#30a46c','Accepted overlays keep their existing colour');
+const accepted={...square,name:'ML:AB',source_engine:'ml',tolerance:'IT',overlay_color:'#35d982'};
+const rejected={...square,name:'ML:LT',source_engine:'ml',tolerance:'AT',overlay_color:'#ff5252'};
+const detectorLegend=(name)=>({outcome:name==='ML:AB'?'OK':'NOK'});
+assert.equal(defectRoiColor(accepted,'NOK'),'#35d982');
+assert.equal(defectRoiColor(rejected,'NOK'),'#ff5252');
+assert.deepEqual(lensStatusBadge({status:'NOK',defects:[accepted,rejected]},detectorLegend),{status:'NOK',defect:rejected});
+assert.deepEqual(lensStatusBadge({status:'NOK',defects:[accepted]},detectorLegend),{status:'NOK',defect:undefined});
 assert.deepEqual(defectBounds(triangle),[.1,.1,.4,.4]);
 assert.equal(hitTestDefects([triangle,square],.15,.15),1);
 assert.equal(hitTestDefects([triangle],.45,.45),-1);

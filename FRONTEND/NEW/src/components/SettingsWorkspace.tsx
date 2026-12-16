@@ -3,7 +3,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {Activity,BrainCircuit,Cable,Clock3,Database,FolderOpen,HardDrive,Layers3,Loader2,Network,Play,Save,ScanLine,Settings2,ShieldCheck,X} from 'lucide-react';
-import {api,type MachineSettings} from '@/lib/api';
+import {api,type MachineSettings,type PipelineExecution} from '@/lib/api';
 import {hardwareApi} from '@/lib/hardware';
 import type {SystemInfo} from '@/types';
 import {hasServiceAccess} from '@/lib/permissions';
@@ -19,7 +19,7 @@ type SystemSettingsPayload=MachineSettings;
 
 type SettingsDraft={
   inspection_pipeline:('detection'|'classification'|'rule-based')[];
-  pipeline_execution:'all'|'filter';
+  pipeline_execution:PipelineExecution;
   inspection_model_type:'rule-based'|'ml'|'both';
   ml_model_type:MLModelType;
   plc_ams_net_id:string;
@@ -413,15 +413,15 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
               <Icon aria-hidden="true"/><b>{label}</b><span>{detail}</span><i aria-hidden="true"/>
             </label>)}
           </fieldset>
-          <section className="settingsPipeline" aria-label="Inspection ranking">
-            <div className="settingsPipelineHeading"><b>Execution order</b><select aria-label="Pipeline execution" value={draft.pipeline_execution} disabled={!editable||saving} onChange={event=>patch('pipeline_execution',event.target.value as 'all'|'filter')}><option value="all">Run all selected models</option><option value="filter">Filter chain · stop on NOK</option></select></div>
+          <section className="settingsPipeline" aria-label="Inspection execution">
+            <div className="settingsPipelineHeading"><b>Execution</b><select aria-label="Pipeline execution" value={draft.pipeline_execution} disabled={!editable||saving} onChange={event=>patch('pipeline_execution',event.target.value as PipelineExecution)}><option value="parallel">Run selected models in parallel</option><option value="all">Run all selected models in order</option><option value="filter">Filter chain · stop on NOK</option></select></div>
             <ol>{draft.inspection_pipeline.map((stage,index)=><li key={stage}><span className="settingsPipelineRank">{index+1}</span><strong>{stage==='detection'?'ML detection':stage==='classification'?'Classification':'Rule-based · HALCON'}</strong><button type="button" aria-label={`Move ${stage} earlier`} disabled={!editable||saving||index===0} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index-1],order[index]]=[order[index],order[index-1]];patch('inspection_pipeline',order)}}>↑</button><button type="button" aria-label={`Move ${stage} later`} disabled={!editable||saving||index===draft.inspection_pipeline.length-1} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index],order[index+1]]=[order[index+1],order[index]];patch('inspection_pipeline',order)}}>↓</button></li>)}</ol>
           </section>
           <div className="settingsMLModelPicker">
             <label>Model configuration<select aria-label="ML model" value={configurationModel} onChange={event=>setConfigurationModel(event.target.value as MLModelType)} disabled={!authorized||saving}><option value="detection">YOLO detection</option><option value="classification">TensorFlow classification</option></select></label>
             <button type="button" onClick={()=>setConfigOpen(true)} disabled={!authorized||saving}><Settings2/>Configure model</button>
           </div>
-          <div className="settingsInspectionNote"><ShieldCheck/><p>{draft.pipeline_execution==='filter'?'Models run top to bottom. A NOK rejects the lens and skips later models. Warnings continue and remain in the final result.':'Every selected model runs in the listed order. Any NOK makes the lens NOK; warnings are retained.'} Model failures stop inspection; they never count as OK.</p></div>
+          <div className="settingsInspectionNote"><ShieldCheck/><p>{draft.pipeline_execution==='filter'?'Models run top to bottom. A NOK rejects the lens and skips later models.':draft.pipeline_execution==='parallel'?'Selected models run at the same time. Any NOK makes the lens NOK.':'Selected models run in the listed order. Any NOK makes the lens NOK.'} Warnings are retained. A model error fails the inspection.</p></div>
           <small className="settingsInspectionConfig">Select a model and press Apply to activate. Configure model manages paths, runtime, illuminations, thresholds and verdicts.</small>
         </div>}
 

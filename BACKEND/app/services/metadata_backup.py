@@ -28,6 +28,7 @@ from uuid import uuid4
 from app.core.config import settings
 from app.core.runtime_paths import config_file, data_directory
 from app.core.storage_budget import ensure_storage_space
+from app.engines.ml_config import DETECTION_INI, parse_ml_configuration
 from app.models.maintenance import (
     MetadataBackupFile,
     MetadataBackupManifest,
@@ -54,9 +55,10 @@ _DATA_JSON = frozenset(
         "statistics_runtime.json",
     }
 )
-_CONFIG_JSON = frozenset(
+_CONFIG_FILES = frozenset(
     {
         "ml-inspection.json",
+        DETECTION_INI,
         "classification-inspection.json",
         "status-symbol-legend.json",
         "tray-layout.json",
@@ -87,7 +89,7 @@ WARNINGS = [
 _README = (
     "BV 4CAM PRIVATE METADATA BACKUP — v1\n\n"
     "This is NOT a full image backup and is NOT a runnable application.\n"
-    "Contains allowlisted machine/setup/model configuration JSON, optional UI preferences, "
+    "Contains allowlisted machine/setup/model configuration, optional UI preferences, "
     "registration/Inbox/Outbox metadata, catalog JSON, canonical result JSONL, and coherent "
     "SQLite accounts/job-history snapshots where present. Account password hashes are private.\n"
     "Copied account sessions are removed and the copied database is vacuumed. Live sessions "
@@ -134,7 +136,7 @@ def _allowed_name(name: str) -> bool:
         return True
     if name.startswith("data/") and name[5:] in _DATA_JSON:
         return True
-    if name.startswith("config/") and name[7:] in _CONFIG_JSON:
+    if name.startswith("config/") and name[7:] in _CONFIG_FILES:
         return True
     return bool(
         _HISTORY.fullmatch(name)
@@ -215,7 +217,7 @@ def _inventory() -> dict[str, _Source]:
         )
     for name in sorted(_DATA_JSON):
         add(root / name, root, f"data/{name}")
-    for name in sorted(_CONFIG_JSON):
+    for name in sorted(_CONFIG_FILES):
         path = config_file(name)
         add(path, path.parent, f"config/{name}")
     preferences = data_directory() / "ui-preferences.json"
@@ -545,6 +547,11 @@ def validate_backup(source: BinaryIO) -> MetadataBackupPreview:
                     _check_database(
                         archive.read(name), accounts=name == "data/application.sqlite3"
                     )
+                elif name == f"config/{DETECTION_INI}":
+                    try:
+                        parse_ml_configuration(Path(name), archive.read(name))
+                    except ValueError as error:
+                        raise BackupError("Backup detection INI is invalid.") from error
                 elif name.endswith(".json"):
                     if not isinstance(json.loads(archive.read(name)), dict):
                         raise BackupError(

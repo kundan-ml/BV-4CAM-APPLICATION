@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from app.core.config import settings
 from app.engines.classification import ClassificationEngine
-from app.engines.classification_config import ClassificationConfig
+from app.engines.classification_config import ClassificationConfig, validate_classification_available
 from app.models.auth import UserSession
 from app.models.system import SystemSettings
 from fastapi import HTTPException
@@ -82,17 +82,23 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(
             (self.config.image_height, self.config.image_width), (576, 672)
         )
-        self.assertAlmostEqual(self.config.image_mean, 79.09531123108258)
-        self.assertAlmostEqual(self.config.image_std_dev, 92.2893560979723)
-        self.assertEqual(self.config.expected_output_classes, 10)
-        self.assertFalse(self.config.class_mapping_confirmed)
+        self.assertAlmostEqual(self.config.image_mean, 63.367997287092855)
+        self.assertAlmostEqual(self.config.image_std_dev, 79.58048885600807)
+        self.assertEqual(self.config.expected_output_classes, 12)
+        self.assertTrue(self.config.class_mapping_confirmed)
+        self.assertEqual(
+            [i for i, item in enumerate(self.config.classes) if item.outcome == "OK"], [7]
+        )
+        self.assertTrue(all(item.threshold == 0.5 for item in self.config.classes))
 
     def test_unconfirmed_mapping_never_loads_or_infers(self):
         with self.assertRaisesRegex(ValueError, "unconfirmed"):
-            ClassificationEngine()._load_model(self.config)
+            ClassificationEngine()._load_model(
+                self.config.model_copy(update={"class_mapping_confirmed": False})
+            )
         with self.assertRaisesRegex(ValueError, "Confirmed class mapping"):
             ClassificationConfig.model_validate(
-                {**self.config.model_dump(), "class_mapping_confirmed": True}
+                {**self.config.model_dump(), "expected_output_classes": 10}
             )
 
     def test_threshold_selection_and_script_argmax_fallback(self):
@@ -107,18 +113,11 @@ class ClassificationTests(unittest.TestCase):
         )
 
     def test_invalid_probability_vectors_are_never_ok(self):
-        for scores in ([0.1] * 10, [float("nan")] * 9, [-1] * 9, [2] * 9):
+        for scores in ([0.1] * 10, [float("nan")] * 12, [-1] * 12, [2] * 12):
             with self.subTest(scores=scores), self.assertRaises(ValueError):
                 ClassificationEngine.select_prediction(scores, self.config)
 
     def test_checkpoint_shape_must_match_exact_mapping(self):
-        config = ClassificationConfig.model_validate(
-            {
-                **self.config.model_dump(),
-                "class_mapping_confirmed": True,
-                "expected_output_classes": 9,
-            }
-        )
         model = SimpleNamespace(
             input_shape=(None, 576, 672, 1), output_shape=(None, 10)
         )
@@ -132,7 +131,7 @@ class ClassificationTests(unittest.TestCase):
         tf.config.list_physical_devices.return_value = []
         with patch.dict(sys.modules, {"tensorflow": tf}):
             with self.assertRaisesRegex(ValueError, "shape mismatch"):
-                ClassificationEngine()._load_model(config)
+                ClassificationEngine()._load_model(self.config)
 
     def test_ml_selection_routes_classification_and_combined(self):
         self.state.SYSTEM_SETTINGS = SystemSettings(
@@ -171,6 +170,19 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(
             self.service.read_configuration("classification").revision, saved.revision
         )
+
+    def test_frozen_model_profile_keeps_its_illumination_and_requires_mapping(self):
+        current = self.service.read_configuration("classification")
+        weights = self.root / "classifier.hdf5.pb"
+        weights.touch()
+        current.config.model_path = str(weights)
+        current.config.class_mapping_confirmed = False
+        with patch.object(self.endpoint.engines, "close"):
+            saved = self.endpoint.save_model_configuration(current)
+        self.assertEqual(saved.config.weights_path(), weights)
+        self.assertEqual(saved.config.channels, ["h"])
+        with self.assertRaisesRegex(ValueError, "mapping is not confirmed"):
+            validate_classification_available(saved.config)
 
     def test_model_profile_permissions_and_active_job_guard(self):
         current = self.service.read_configuration("classification")

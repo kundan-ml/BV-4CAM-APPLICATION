@@ -7,6 +7,7 @@ export interface CommonModelConfig{
 export interface DetectionConfig extends CommonModelConfig{
   cpu_threads:number;
   image_size:number;confidence:number;iou:number;augment:boolean;half:boolean;
+  square_input:boolean;
   max_detections:number;no_detection_status:'WARN'|'NOK';class_order:string[];
   pass_classes:string[];fail_classes:string[];thresholds:Record<string,number>;
 }

@@ -11,8 +11,13 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.core.runtime_paths import ensure_config_file
-from app.engines.classification_config import ClassificationConfig
-from app.engines.ml_config import MLConfig
+from app.engines.classification_config import CLASSIFICATION_WEIGHT_SUFFIXES, ClassificationConfig
+from app.engines.ml_config import (
+    MLConfig,
+    detection_ini_text,
+    ml_configuration_path,
+    parse_ml_configuration,
+)
 
 ModelType = Literal["detection", "classification"]
 
@@ -28,20 +33,23 @@ class ConfigurationConflict(ValueError):
 
 
 def configuration_path(model_type: ModelType) -> Path:
-    return ensure_config_file(
-        "ml-inspection.json"
-        if model_type == "detection"
-        else "classification-inspection.json"
-    )
+    if model_type == "detection":
+        return ml_configuration_path()
+    return ensure_config_file("classification-inspection.json")
 
 
 def read_configuration(model_type: ModelType) -> ModelConfiguration:
-    data = configuration_path(model_type).read_bytes()
-    model = MLConfig if model_type == "detection" else ClassificationConfig
+    path = configuration_path(model_type)
+    data = path.read_bytes()
+    config = (
+        parse_ml_configuration(path, data)
+        if model_type == "detection"
+        else ClassificationConfig.model_validate_json(data)
+    )
     return ModelConfiguration(
         model_type=model_type,
         revision=hashlib.sha256(data).hexdigest(),
-        config=model.model_validate_json(data),
+        config=config,
     )
 
 
@@ -51,7 +59,7 @@ def validate_configuration(request: ModelConfiguration, previous: ModelConfigura
         raise ValueError("Configuration does not match the selected model type")
     config = request.config
     suffixes = (
-        {".pt"} if request.model_type == "detection" else {".h5", ".hdf5", ".keras"}
+        {".pt"} if request.model_type == "detection" else CLASSIFICATION_WEIGHT_SUFFIXES
     )
     if (
         config.weights_path().suffix.lower() not in suffixes
@@ -66,7 +74,7 @@ def validate_configuration(request: ModelConfiguration, previous: ModelConfigura
     ):
         raise ValueError("Python executable not found on the backend computer")
     # Class order is a trained-model contract, not a cosmetic setting. Replace
-    # the documented JSON deliberately for a different trained class mapping.
+    # the configuration file deliberately for a different trained class mapping.
     previous = previous.config
     old_classes = (
         previous.class_order
@@ -91,6 +99,11 @@ def save_configuration(request: ModelConfiguration) -> ModelConfiguration:
         raise ConfigurationConflict("Model configuration changed in another session. Reload before saving.")
     validate_configuration(request, previous)
     config = request.config
+    contents = (
+        detection_ini_text(config)
+        if isinstance(config, MLConfig) and path.suffix == ".ini"
+        else config.model_dump_json(indent=2) + "\n"
+    )
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -102,7 +115,7 @@ def save_configuration(request: ModelConfiguration) -> ModelConfiguration:
             delete=False,
         ) as output:
             temporary = Path(output.name)
-            output.write(config.model_dump_json(indent=2) + "\n")
+            output.write(contents)
             output.flush()
             os.fsync(output.fileno())
         temporary.replace(path)

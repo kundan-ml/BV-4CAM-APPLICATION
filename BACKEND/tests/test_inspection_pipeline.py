@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Barrier, current_thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -73,6 +74,7 @@ class InspectionPipelineTests(unittest.TestCase):
         partial=False,
         measurements=None,
         engine_field=True,
+        on_inspect=None,
     ):
         self.enterContext(
             patch.object(
@@ -88,6 +90,8 @@ class InspectionPipelineTests(unittest.TestCase):
 
             def inspect(images):
                 self.calls.append(name)
+                if on_inspect is not None:
+                    on_inspect(name)
                 status = statuses[name]
                 if isinstance(status, Exception):
                     raise status
@@ -123,6 +127,26 @@ class InspectionPipelineTests(unittest.TestCase):
         self.assertEqual(result["status"], "NOK")
         self.assertEqual(result["defects"][0]["source_engine"], "ml")
         self.assertIn("rule-based_ms", result["measurements"])
+
+    def test_parallel_runs_all_three_on_distinct_threads_and_merges_in_display_order(self):
+        barrier = Barrier(3, timeout=5)
+        threads = {}
+
+        def rendezvous(name):
+            threads[name] = current_thread().name
+            barrier.wait()
+
+        order = ["classification", "detection", "rule-based"]
+        trace = self.run_pipeline(
+            order,
+            {"classification": "OK", "yolov8": "NOK", "halcon": "WARN"},
+            "parallel",
+            on_inspect=rendezvous,
+        )["measurements"]
+        self.assertEqual(len(set(threads.values())), 3)
+        self.assertEqual(trace["pipeline_executed"], ",".join(order))
+        self.assertEqual(trace["pipeline_skipped"], "")
+        self.assertEqual(trace["rule-based_status"], "WARN")
 
     def test_execution_trace_is_scalar_typed_and_does_not_expose_private_paths(self):
         from app.services.halcon_adapter import _NativeFrameResult

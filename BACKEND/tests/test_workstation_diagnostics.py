@@ -54,6 +54,11 @@ class WorkstationDiagnosticsTests(unittest.TestCase):
             )
         )
         self.enterContext(
+            patch(
+                "app.engines.ml_config.config_file", side_effect=lambda name: self.root / name
+            )
+        )
+        self.enterContext(
             patch.object(
                 diagnostics,
                 "hardware_summary",

@@ -1,4 +1,4 @@
-"""Ordered, bounded model stages. Errors never become an accepted lens."""
+"""Bounded parallel or ordered model stages, with a per-lens execution trace."""
 
 import hashlib
 import json
@@ -14,6 +14,11 @@ ENGINE_NAMES = {
     "detection": "yolov8",
     "classification": "classification",
     "rule-based": "halcon",
+}
+ENGINE_LANES = {
+    "detection": EngineLane.ML,
+    "classification": EngineLane.CLASSIFICATION,
+    "rule-based": EngineLane.RULE_BASED,
 }
 
 
@@ -104,37 +109,44 @@ class PipelineEngine:
             for stage, snapshot in snapshots.items()
             for key, value in snapshot.items()
         }
+
+        def invoke(stage: str) -> dict:
+            engine = engines.get(ENGINE_NAMES[stage])
+            result = (
+                engine.inspect_available(dict(images))
+                if partial and stage != "rule-based"
+                else engine.inspect_lens(dict(images))
+            )
+            CombinedEngine._validate(result, stage)
+            if not result.get("engine"):
+                version = getattr(engine, "version", None)
+                if isinstance(version, str):
+                    return {**result, "engine": version}
+            return result
+
+        parallel_calls = (
+            engine_workers.run_parallel(
+                {ENGINE_LANES[stage]: lambda stage=stage: invoke(stage) for stage in order}
+            )
+            if mode == "parallel"
+            else None
+        )
         for stage in order:
-            name = ENGINE_NAMES[stage]
-
-            def invoke(name=name):
-                engine = engines.get(name)
-                result = (
-                    engine.inspect_available(dict(images))
-                    if partial and name != "halcon"
-                    else engine.inspect_lens(dict(images))
-                )
-                # Native DSM JSON omits an engine field. Its already-used
-                # adapter exposes the actual bridge version after inspection.
-                if isinstance(result, dict) and not result.get("engine"):
-                    version = getattr(engine, "version", None)
-                    if isinstance(version, str):
-                        return {**result, "engine": version}
-                return result
-
-            call = engine_workers.run(
-                EngineLane.RULE_BASED if name == "halcon" else EngineLane.ML, invoke
+            lane = ENGINE_LANES[stage]
+            call = (
+                parallel_calls[lane]
+                if parallel_calls is not None
+                else engine_workers.run(lane, lambda: invoke(stage))
             )
             result = call.value
-            CombinedEngine._validate(result, stage)
             executed.append(stage)
             statuses.append(result["status"])
             for defect in result["defects"]:
                 defects.append(
                     {
                         **defect,
-                        **({"channel": None} if name == "halcon" else {}),
-                        "source_engine": "rule-based" if name == "halcon" else "ml",
+                        **({"channel": None} if stage == "rule-based" else {}),
+                        "source_engine": "rule-based" if stage == "rule-based" else "ml",
                     }
                 )
             measurements.update(result.get("measurements", {}))
@@ -210,6 +222,7 @@ class PipelineEngine:
         measurements.update(
             {
                 **trace,
+                "camera_count": len(images),
                 "pipeline_order": ",".join(order),
                 "pipeline_execution": mode,
                 "pipeline_executed": ",".join(executed),

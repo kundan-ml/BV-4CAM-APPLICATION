@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 
-from app.core.engine_workers import engine_workers
+from app.core.engine_workers import EngineLane, engine_workers
 from app.engines.registry import engines
 from app.engines.selection import selected_ml_engine
 
@@ -17,9 +17,11 @@ class CombinedEngine:
         started = time.perf_counter()
         # Freeze the model family and each branch's path mapping before dispatch.
         ml_name = selected_ml_engine()
+        ml_lane = EngineLane.CLASSIFICATION if ml_name == "classification" else EngineLane.ML
         rule_call, ml_call = engine_workers.run_pair(
             lambda: engines.get("halcon").inspect_lens(dict(images)),
             lambda: engines.get(ml_name).inspect_lens(dict(images)),
+            ml_lane=ml_lane,
         )
         rule, ml = rule_call.value, ml_call.value
         self._validate(rule, "Rule-based")

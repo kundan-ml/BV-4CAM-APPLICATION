@@ -66,7 +66,7 @@ import { InspectionStageResultsButton } from "./InspectionStageResults";
 import { TrendLineWorkspace } from "./TrendLineWorkspace";
 import { useUI } from "./UIProvider";
 import { useSharedInspection } from "./useSharedInspection";
-import {displayFilterFrom,matchesDisplayFilter,type DisplayFilter} from '@/lib/inspection-display';
+import {displayFilterFrom,lensStatusBadge,matchesDisplayFilter,type DisplayFilter} from '@/lib/inspection-display';
 import {calculateInspectionYield} from '@/lib/inspection-yield';
 import {isInspectionError,inspectionResultLabel,inspectionErrorSymbol} from '@/lib/inspection-error';
 import {hasAdministratorAccess} from '@/lib/permissions';
@@ -1726,15 +1726,14 @@ export function InspectionDashboard({
                 <div className="inspectionWtView">
                   <div className={`inspectionWtGallery ${wtViewMode}`} style={{'--wt-grid-columns': String(Math.ceil(wtCapacity / 2)), '--wt-touch-width': `${Math.ceil(wtCapacity / 2) * 82}px`} as React.CSSProperties}>
                     {wtChannelImages.map((item) => {
-                      const status = item.result?.status || "IDLE",
-                        firstDefect = item.result?.defects?.[0],
-                        assignedOutcome = firstDefect ? defectDefinition(firstDefect.name)?.outcome : undefined,
+                      const badge = lensStatusBadge(item.result, defectDefinition),
+                        firstDefect = badge.defect,
                         failedInspection = isInspectionError(item.result),
-                        displayStatus:Status = failedInspection ? status : assignedOutcome || status,
+                        displayStatus:Status = failedInspection ? item.result?.status || "NOK" : badge.status,
                         uniqueDefects = uniqueDefectNames(item.result?.defects?.map(defect => defect.name) || []),
                         // Keep WT View aligned with WT History: a real defect
                         // uses its configured legend symbol instead of generic NOK.
-                        configuredStatus = failedInspection ? inspectionErrorSymbol(statusLegend) : firstDefect ? defectSymbol(firstDefect.name) : statusSymbol(status),
+                        configuredStatus = failedInspection ? inspectionErrorSymbol(statusLegend) : firstDefect ? defectSymbol(firstDefect.name) : statusSymbol(displayStatus),
                         tone =
                           displayStatus === "OK"
                             ? "ok"
@@ -2224,11 +2223,10 @@ export function InspectionDashboard({
                     </div>
                   );
                 const r = item.result,
-                  rawStatus:Status = r?.status || "IDLE",
-                  firstDefect = r?.defects?.[0],
-                  assignedOutcome = firstDefect ? defectDefinition(firstDefect.name)?.outcome : undefined,
+                  badge = lensStatusBadge(r, defectDefinition),
+                  firstDefect = badge.defect,
                   failedInspection = isInspectionError(r),
-                  displayStatus:Status = failedInspection ? rawStatus : assignedOutcome || rawStatus,
+                  displayStatus:Status = failedInspection ? r?.status || "NOK" : badge.status,
                   configuredStatus = failedInspection ? inspectionErrorSymbol(statusLegend) : firstDefect ? defectSymbol(firstDefect.name) : statusSymbol(displayStatus),
                   defectNames = uniqueDefectNames(r?.defects?.map(defect=>defect.name)||[]),
                   defectCodes = defectNames.map(defectInitials).filter(Boolean).join(", "),

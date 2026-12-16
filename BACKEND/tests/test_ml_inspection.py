@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from app.core.config import settings
 from app.core.inspection_mode import ml_only
 from app.engines.combined import CombinedEngine
-from app.engines.ml_config import MLConfig
+from app.engines.ml_config import MLConfig, detection_ini_text, parse_ml_configuration
 from app.engines.ml_process import MLWorker
 from app.engines.yolov8 import YoloV8Engine
 from app.models.auth import UserSession
@@ -108,6 +108,26 @@ class MLInspectionTests(unittest.TestCase):
         self.assertEqual(result["status"], "OK")
         self.assertTrue(all(d["tolerance"] == "IT" for d in result["defects"]))
         self.assertEqual(result["defects"][0]["overlay_color"], "#35d982")
+
+    def test_epoch49_ini_round_trip_and_mixed_verdicts_on_illumination_one(self):
+        ini = Path(__file__).parents[1] / "config/ml-inspection.example.ini"
+        self.config = parse_ml_configuration(ini, ini.read_bytes())
+        self.assertEqual(parse_ml_configuration(ini, detection_ini_text(self.config).encode()), self.config)
+        self.assertEqual(self.config.pass_classes, ["AB", "CS", "DC", "FL", "TM"])
+        self.assertEqual(len(self.config.class_order), 15)
+        result, model = self.predict([
+            [1, 1, 10, 10, 0.087, 0],  # AB, exactly at threshold
+            [1, 1, 10, 10, 0.246, 1],  # BCE, below threshold
+            [1, 1, 10, 10, 0.25, 10],  # LT, exactly at threshold
+        ])
+        self.assertEqual(result["status"], "NOK")
+        self.assertEqual(result["measurements"]["camera_count"], 4)
+        self.assertEqual(result["channel_statuses"], {"h": "NOK"})
+        self.assertEqual([(d["name"], d["overlay_color"]) for d in result["defects"]],
+                         [("ML:AB", "#35d982"), ("ML:LT", "#ff5252")])
+        model.predict.assert_called_once()
+        self.assertEqual(model.predict.call_args.kwargs["imgsz"], 1536)
+        self.assertFalse(model.predict.call_args.kwargs["rect"])
 
     def test_no_detection_is_warning_not_automatic_ok(self):
         result, _ = self.predict([])

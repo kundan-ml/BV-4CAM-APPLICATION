@@ -6,9 +6,10 @@ declare global{
   interface Window{__LENS_RUNTIME_CONFIG__?:{backendWsUrl?:string;browserLifecycle?:boolean}}
 }
 /** Complete machine settings are preserved when PUT replaces the backend object. */
+export type PipelineExecution='all'|'filter'|'parallel';
 export interface MachineSettings extends Record<string,unknown>{
  inspection_pipeline?:('detection'|'classification'|'rule-based')[]|null;
- pipeline_execution?:'all'|'filter';
+ pipeline_execution?:PipelineExecution;
  output_directory?:string;
  inspection_model_type?:'rule-based'|'ml'|'both';
  ml_model_type?:MLModelType;

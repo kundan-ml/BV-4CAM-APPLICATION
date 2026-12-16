@@ -67,7 +67,7 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
       <div className="mlEditorParameters">
         <fieldset disabled={disabled}>
           <legend>Runtime &amp; model</legend>
-          <label className="mlWide">Model file<input value={config.model_path} onChange={e=>common({model_path:e.target.value})} autoComplete="off" spellCheck={false}/><small>Path on the backend computer. Relative paths use the application data folder.</small></label>
+          <label className="mlWide">Model file<input value={config.model_path} onChange={e=>common({model_path:e.target.value})} autoComplete="off" spellCheck={false}/><small>{modelType==='classification'?'Frozen TensorFlow (.pb) or Keras (.h5, .hdf5, .keras). ':''}Relative paths use the application data folder.</small></label>
           <label className="mlWide">Python executable<input value={config.python_executable} onChange={e=>common({python_executable:e.target.value})} placeholder="Full path to the model's Python environment" autoComplete="off" spellCheck={false}/><small>Leave empty only if the backend Python has the required ML dependencies.</small></label>
           <label>Device<select value={config.device} onChange={e=>value.model_type==='classification'?classification({device:e.target.value as ClassificationConfig['device']}):detection({device:e.target.value})}><option value="auto">Auto</option><option value="cpu">CPU</option><option value="0">GPU 0</option></select></label>
           <label>Timeout · seconds<input type="number" min="5" max="1800" value={config.worker_timeout_seconds} onChange={e=>common({worker_timeout_seconds:Number(e.target.value)})}/></label>
@@ -92,6 +92,7 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
           <label>Maximum detections<input type="number" min="1" max="10000" value={value.config.max_detections} onChange={e=>detection({max_detections:Number(e.target.value)})}/></label>
           <label>No accepted detections<select value={value.config.no_detection_status} onChange={e=>detection({no_detection_status:e.target.value as DetectionConfig['no_detection_status']})}><option value="WARN">Warning</option><option value="NOK">NOK</option></select></label>
           <label>Precision<select value={String(value.config.half)} onChange={e=>detection({half:e.target.value==='true'})}><option value="false">FP32</option><option value="true">FP16 · accelerator only</option></select></label>
+          <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.square_input} onChange={e=>detection({square_input:e.target.checked})}/>Pad inference input to a square</label>
           <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.augment} onChange={e=>detection({augment:e.target.checked})}/>Test-time augmentation</label>
         </fieldset>}
       </div>
@@ -107,7 +108,7 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
             <select aria-label={`${item.label} verdict`} value={item.outcome} onChange={e=>classification({classes:value.config.classes.map((c,i)=>i===index?{...c,outcome:e.target.value as 'OK'|'NOK'}:c)})}><option value="NOK">NOK</option><option value="OK">OK</option></select>
           </div>):value.config.class_order.map(code=><div className="mlClassRow" key={code} role="row">
             <span role="cell"><b>{code}</b>{code}</span>
-            <input aria-label={`${code} threshold`} type="number" min="0.02" max="1" step="0.01" value={value.config.thresholds[code]} onChange={e=>detection({thresholds:{...value.config.thresholds,[code]:Number(e.target.value)}})}/>
+            <input aria-label={`${code} threshold`} type="number" min="0" max="1" step="any" value={value.config.thresholds[code]} onChange={e=>detection({thresholds:{...value.config.thresholds,[code]:Number(e.target.value)}})}/>
             <select aria-label={`${code} verdict`} value={value.config.pass_classes.includes(code)?'OK':'NOK'} onChange={e=>detection({pass_classes:e.target.value==='OK'?[...value.config.pass_classes.filter(c=>c!==code),code]:value.config.pass_classes.filter(c=>c!==code),fail_classes:e.target.value==='NOK'?[...value.config.fail_classes.filter(c=>c!==code),code]:value.config.fail_classes.filter(c=>c!==code)})}><option value="NOK">NOK</option><option value="OK">OK</option></select>
           </div>)}
         </div>

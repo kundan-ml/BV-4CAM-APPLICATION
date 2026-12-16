@@ -1,15 +1,14 @@
 """Bounded synchronous engine lanes beneath the ordered frame coordinator.
 
-One persistent thread owns rule-based calls and another owns ML calls. Parallel
-branches always drain together, including on failure; temporary image paths must
-not be removed and the next frame must not commit while a branch still runs.
+Detection, classification and rule-based calls each have a persistent thread.
+Parallel branches drain before temporary inputs are removed or another frame commits.
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
@@ -18,12 +17,12 @@ from enum import Enum
 from typing import Generic, TypeVar
 
 T = TypeVar("T")
-U = TypeVar("U")
 
 
 class EngineLane(str, Enum):
     RULE_BASED = "rule-based"
     ML = "ml"
+    CLASSIFICATION = "classification"
 
 
 @dataclass(frozen=True)
@@ -151,29 +150,38 @@ class EngineWorkers:
                 wait([future])
 
     def run_pair(
-        self, rule: Callable[[], T], ml: Callable[[], U]
-    ) -> tuple[EngineCall[T], EngineCall[U]]:
+        self,
+        rule: Callable[[], T],
+        ml: Callable[[], T],
+        *,
+        ml_lane: EngineLane = EngineLane.ML,
+    ) -> tuple[EngineCall[T], EngineCall[T]]:
+        calls = self.run_parallel({EngineLane.RULE_BASED: rule, ml_lane: ml})
+        return calls[EngineLane.RULE_BASED], calls[ml_lane]
+
+    def run_parallel(
+        self, branches: Mapping[EngineLane, Callable[[], T]]
+    ) -> dict[EngineLane, EngineCall[T]]:
         with self._request():
-            native = self._submit(EngineLane.RULE_BASED, rule)
-            accepted = [native]
+            accepted: dict[EngineLane, Future[EngineCall[T]]] = {}
             try:
-                learning = self._submit(EngineLane.ML, ml)
-                accepted.append(learning)
-                # Do not fail fast: both callbacks still own their source images.
-                wait([native, learning])
+                for lane, callback in branches.items():
+                    accepted[lane] = self._submit(lane, callback)
+                # All branches own the source images until they complete.
+                wait(accepted.values())
                 failures = [
-                    future.exception()
-                    for future in (native, learning)
-                    if future.exception() is not None
+                    error
+                    for future in accepted.values()
+                    if (error := future.exception()) is not None
                 ]
                 if len(failures) > 1:
                     raise BaseExceptionGroup(
-                        "Rule-based and ML inspection both failed", failures
+                        "Multiple inspection models failed", failures
                     )
-                return native.result(), learning.result()
+                return {lane: future.result() for lane, future in accepted.items()}
             finally:
-                # Also drain the accepted first branch if the second submit fails.
-                wait(accepted)
+                # Also drain accepted work if another submission fails.
+                wait(accepted.values())
 
     @contextmanager
     def reset(self) -> Iterator[None]:

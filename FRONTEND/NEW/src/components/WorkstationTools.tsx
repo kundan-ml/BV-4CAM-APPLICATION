@@ -4,7 +4,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {Activity,ArrowRight,CheckCircle2,DatabaseBackup,Download,FileUp,FolderCheck,History,KeyRound,Layers3,Loader2,RefreshCw,Save,Search,Trash2,TriangleAlert} from 'lucide-react';
 import type {MachineSettings} from '@/lib/api';
 import {hasAdministratorAccess,hasServiceAccess} from '@/lib/permissions';
-import {createMetadataBackup,downloadJson,exportHistoryCsv,stageLabel,workstationApi,type BackupValidation,type HistoryFilters,type HistoryPage,type PipelineRecipe,type RecipePreview,type RecipeDocument,type RetentionPreview,type WorkstationDiagnostics} from '@/lib/workstation';
+import {createMetadataBackup,downloadJson,executionLabel,exportHistoryCsv,stageLabel,workstationApi,type BackupValidation,type HistoryFilters,type HistoryPage,type PipelineRecipe,type RecipePreview,type RecipeDocument,type RetentionPreview,type WorkstationDiagnostics} from '@/lib/workstation';
 import type {Role} from '@/types';
 import '@/app/workstation-tools.css';
 
@@ -49,7 +49,7 @@ function RecipePanel({settings,role,editable,dirty,onActivated}:Props){
   }
   return <div className="workstationContent">
     <div className="workstationSectionHead"><div><small>REUSABLE INSPECTION SEQUENCES</small><h3>One saved sequence. A repeatable setup.</h3><p>Recipes save model order and filter behaviour—not weights, thresholds or camera settings.</p></div><button type="button" disabled={!!busy} onClick={()=>void run('Refreshing',load)} aria-label="Refresh recipes"><RefreshCw/></button></div>
-    <div className="workstationSequence" aria-label="Saved station sequence">{order.map((stage,index)=><span key={stage}>{index>0&&<ArrowRight/>}<b>{index+1}</b>{stageLabel(stage)}</span>)}<em>{settings.pipeline_execution==='filter'?'Stop on NOK':'Run all'}</em></div>
+    <div className="workstationSequence" aria-label="Saved station sequence">{order.map((stage,index)=><span key={stage}>{settings.pipeline_execution!=='parallel'&&<>{index>0&&<ArrowRight/>}<b>{index+1}</b></>}{stageLabel(stage)}</span>)}<em>{executionLabel(settings.pipeline_execution||'all')}</em></div>
     {dirty&&<p className="workstationWarning"><TriangleAlert/>Apply or discard your Settings edits before saving or activating a recipe.</p>}
     <div className="workstationRecipeForm">
       <label>Recipe name<input value={name} maxLength={80} placeholder="e.g. Production · ML then HALCON" disabled={!mutable} onChange={event=>setName(event.target.value)}/></label>
@@ -60,7 +60,7 @@ function RecipePanel({settings,role,editable,dirty,onActivated}:Props){
     </div>
     {!admin&&<p className="workstationHint">An Administrator can save, import, delete and activate recipes.</p>}
     <div className="workstationRecipeList">{!recipes.length&&!error?<div className="workstationEmpty"><Layers3/><b>No recipes saved yet</b><span>Apply an inspection sequence, then save it above.</span></div>:recipes.map(recipe=><article key={recipe.id} className="workstationRecipe">
-      <div><h4>{recipe.name}</h4>{recipe.description&&<p>{recipe.description}</p>}<div className="workstationRecipeStages">{recipe.pipeline.inspection_pipeline.map((stage,index)=><span key={stage}>{index+1}. {stageLabel(stage)}</span>)}<em>{recipe.pipeline.pipeline_execution==='filter'?'Stop on NOK':'Run all'}</em></div><small>Saved {new Date(recipe.created_at).toLocaleString()} · {recipe.created_by}</small></div>
+      <div><h4>{recipe.name}</h4>{recipe.description&&<p>{recipe.description}</p>}<div className="workstationRecipeStages">{recipe.pipeline.inspection_pipeline.map((stage,index)=><span key={stage}>{recipe.pipeline.pipeline_execution!=='parallel'&&`${index+1}. `}{stageLabel(stage)}</span>)}<em>{executionLabel(recipe.pipeline.pipeline_execution)}</em></div><small>Saved {new Date(recipe.created_at).toLocaleString()} · {recipe.created_by}</small></div>
       <div className="workstationRecipeActions"><button type="button" className="workstationPrimary" disabled={!!busy} onClick={()=>void run('Previewing',async()=>{setPreview({id:recipe.id,value:await workstationApi.previewRecipe(recipe.id)})})}>Preview</button><button type="button" disabled={!!busy} aria-label={`Export ${recipe.name}`} onClick={()=>void run('Exporting',async()=>downloadJson(await workstationApi.exportRecipe(recipe.id),`inspection-recipe-${recipe.id}.json`))}><Download/></button><button type="button" disabled={!mutable} aria-label={`Delete ${recipe.name}`} onClick={()=>setDeleting(recipe.id)}><Trash2/></button></div>
       {preview?.id===recipe.id&&<div className="workstationDeleteConfirm">
         <span>Current: {preview.value.current_order.map(stageLabel).join(' ? ')} ({preview.value.current_policy})</span>
