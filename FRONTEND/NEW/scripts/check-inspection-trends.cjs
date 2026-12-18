@@ -36,6 +36,18 @@ function result(id, secondsAgo, status = 'OK', extra = {}) {
   };
 }
 const surface = { name: 'Surface Imperfection' };
+const mixed = [result('mixed', 20, 'NOK', {defects:[
+  surface,
+  {name:'ML:Accepted',tolerance:'IT'},
+  {name:'Classification:Accepted low confidence',tolerance:'AT',class_outcome:'OK'},
+  {name:'Classification:Rejected',tolerance:'AT',class_outcome:'NOK'},
+]})];
+assert.deepEqual(buildInspectionTrends(mixed, 'all', now).defects.map(d=>d.name).sort(), [
+  'Classification:Rejected', 'Surface Imperfection'
+]);
+assert.equal(selectDefectImages(mixed, 'ML:Accepted').length,0);
+assert.equal(selectDefectImages(mixed, 'Classification:Accepted low confidence').length,0);
+
 const lifetimeSource = [result('ancient', 10 * 86400, 'NOK', {defects:[surface]}), result('today', 20, 'NOK', {defects:[surface,surface]})];
 assert.equal(buildInspectionTrends(lifetimeSource, 'all', now).total, 2);
 assert.equal(buildInspectionTrends(lifetimeSource, '24h', now).total, 1);

@@ -1,3 +1,4 @@
+import {failDefects} from './inspection-display';
 import type { InspectionResult } from '@/types';
 import { inferenceElapsedMs } from './inference-timing';
 import { eligibleForYield } from './inspection-yield';
@@ -221,7 +222,7 @@ export function buildInspectionTrends(
   const groupedTrays = new Map<string, { datasetId: string; wt: number; time: number; results: InspectionResult[] }>();
   for (const item of selected) {
     const namesInLens = new Set<string>();
-    for (const defect of item.result.defects) {
+    for (const defect of failDefects(item.result)) {
       const name = defect.name.trim();
       if (!name) continue;
       const key = name.toLocaleLowerCase('en-US');
@@ -308,7 +309,7 @@ export function buildLiveDefectTrends(
     const key = JSON.stringify([result.dataset_id, result.sample_id]);
     const previous = latest.get(key);
     if (!previous || time >= previous.time) latest.set(key, { result, time });
-    for (const defect of result.defects) {
+    for (const defect of failDefects(result)) {
       const name = defect.name.trim().replace(/\s+/g, ' ');
       if (!name) continue;
       const defectKey = name.toLocaleLowerCase('en-US');
@@ -331,7 +332,7 @@ export function buildLiveDefectTrends(
       lastResultAt = time;
       results.push(result);
     }
-    for (const defect of result.defects) {
+    for (const defect of failDefects(result)) {
       const name = defect.name.trim().replace(/\s+/g, ' ');
       if (!name) continue;
       const key = name.toLocaleLowerCase('en-US');

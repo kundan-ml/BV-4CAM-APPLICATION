@@ -1,3 +1,4 @@
+import {failDefects} from './inspection-display';
 import type { InspectionTrends, TrendTray } from './inspection-trends';
 
 export interface TrayDefectClass {
@@ -53,7 +54,7 @@ export function buildTrayDefectAnalysis(model: InspectionTrends, maximumTrays = 
     const displayed = displayedKeys.has(trayKey);
     const row = rows.get(trayKey) ?? { counts: new Map(), affectedLenses: 0, totalOccurrences: 0 };
     const lensClasses = new Set<string>();
-    for (const defect of result.defects) {
+    for (const defect of failDefects(result)) {
       const name = defect.name.trim().replace(/\s+/g, ' ');
       if (!name) continue;
       const key = name.toLocaleLowerCase('en-US');

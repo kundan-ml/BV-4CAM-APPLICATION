@@ -1,3 +1,4 @@
+import {failDefects} from './inspection-display';
 import type { InspectionTrends } from './inspection-trends';
 import { eligibleForYield } from './inspection-yield';
 
@@ -79,7 +80,7 @@ export function buildQualityAnalysis(model: InspectionTrends): QualityAnalysis {
       else eligibleOtherLenses += 1;
     }
     const classesInLens = new Set<string>();
-    for (const defect of result.defects) {
+    for (const defect of failDefects(result)) {
       const name = defect.name.trim().replace(/\s+/g, ' ');
       if (!name) continue;
       const key = name.toLocaleLowerCase('en-US');

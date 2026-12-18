@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.api.dependencies import _manifest, _require, _sample
 from app.core.config import settings
@@ -50,19 +51,34 @@ router = APIRouter()
 
 @router.post("/inspect/frame")
 async def inspect_frame(
-    bright_field: UploadFile = File(...),
-    dark_field: UploadFile = File(...),
-    spot: UploadFile = File(...),
-    phase_contrast: UploadFile = File(...),
+    bright_field: UploadFile | None = File(default=None),
+    dark_field: UploadFile | None = File(default=None),
+    spot: UploadFile | None = File(default=None),
+    phase_contrast: UploadFile | None = File(default=None),
 ):
-    """Inspect one synchronized four-camera frame set.
+    """Inspect one lens with one to four actual illumination images.
 
     This is the camera integration boundary: one request equals one lens and
-    one HALCON execution. Folder jobs call the same bridge sequentially for
+    one inspection execution. HALCON still requires all four inputs; ML uses
+    its explicitly configured illuminations. Folder jobs run sequentially for
     each logical lens rather than passing a directory to HALCON.
     """
     _require("Operator")
-    uploads = {"h": bright_field, "d": dark_field, "n": spot, "p": phase_contrast}
+    uploads = {
+        channel: upload
+        for channel, upload in {
+            "h": bright_field,
+            "d": dark_field,
+            "n": spot,
+            "p": phase_contrast,
+        }.items()
+        if isinstance(upload, StarletteUploadFile)
+    }
+    if not uploads:
+        raise HTTPException(
+            422,
+            "Provide at least one illumination image (bright_field=h, dark_field=d, spot=n, phase_contrast=p)",
+        )
     with tempfile.TemporaryDirectory(
         prefix="lens-frame-", dir=settings.storage_path
     ) as temporary:

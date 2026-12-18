@@ -14,6 +14,7 @@ const errors=[],mutations=[];
 let chrome,browser,tab,image,sequence=0,role='Service';
 let headInspections=0,headInFlight=0,heldInspection=null,failHeadInspection=false;
 let focusCaptures=0;
+let stationMode='SETUP',modeDataset=false;
 let idleSeconds=1800;
 const recipes=[];let recipeReads=0;
 const diagnostics={generated_at:new Date().toISOString(),application:{service:'BV 4CAM',backend_version:'3',python_version:'3.12',platform:'fixture',architecture:'x64',uptime_seconds:120},pipeline:{order:['detection'],execution:'all',ready:true,stages:[{model:'detection',selected:true,status:'ready',configuration_valid:true,model_file_present:true,runtime_available:true,channels:['n'],device:'cpu',revision:'fixture',message:'Configured. Loading is verified during real inference.'},{model:'classification',selected:false,status:'unavailable',configuration_valid:false,channels:['h'],message:'Model file not configured.'},{model:'rule-based',selected:false,status:'unverified',configuration_valid:true,channels:['h','d','n','p'],message:'Actual runtime validation is required.'}]},inference:{active_frames:0,resetting:false,cleanup_error:false,lanes:{ml:{workers:1,capacity:2,submitted:12,completed:12,failed:0,running:0,queued:0,waiting:0,last_execution_ms:25.2,last_queue_ms:0.3}}},recording:{active:true,scheduled:false,queue_available:true,pending_lenses:2,failed_lenses:1,queue_capacity:256,saved_lenses:10,saved_images:40,last_saved_at:new Date().toISOString()},storage:[{purpose:'data',path:'/fixture/data',exists:true,is_directory:true,writable:true,free_bytes:100*1024**3,total_bytes:256*1024**3,free_percent:39,reserve_bytes:1024**3,status:'ready',message:'Storage is available.'}],hardware:{camera_connections:4,production_trigger_ready:false,acquisition_mode:'manual commissioning'},warnings:[]};
@@ -43,7 +44,7 @@ async function fixture(event){
   let body={};
   let binary=false;
   let responseCode=200;
-  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/auth/activity')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings')||(process.argv.includes('--workstation-only')&&(route.includes('/inspection-recipes')||route.startsWith('/api/backend/diagnostics/')||route.startsWith('/api/backend/maintenance/')||route.endsWith('/auth/password'))),'Only owned fixture mutations are expected')}
+  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/auth/activity')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings')||(process.argv.includes('--mode-only')&&(route.endsWith('/system/mode')||route.endsWith('/inspect/mode-fixture/run')))||(process.argv.includes('--workstation-only')&&(route.includes('/inspection-recipes')||route.startsWith('/api/backend/diagnostics/')||route.startsWith('/api/backend/maintenance/')||route.endsWith('/auth/password'))),'Only owned fixture mutations are expected')}
   if(route.endsWith('/hardware')){if(method==='PUT')inventory.config=JSON.parse(event.request.postData);body=inventory}
   else if(route.endsWith('/hardware/profiles'))body={profiles:[{id:'fixture-head',name:'4-camera setup · Head 1',cameras:headCameras,network_reference:[]}]};
   else if(route.endsWith('/heads/1/connect')){inventory.connected=Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]));body=inventory}
@@ -65,7 +66,13 @@ async function fixture(event){
   else if(route.endsWith('/camera-1/capture'))body={camera_id:camera.id,serial:camera.serial,channel:'n',width:640,height:480,pixel_format:'Mono8',captured_at:new Date().toISOString(),sequence:++sequence};
   else if((route.includes('/hardware/cameras/')&&route.endsWith('/preview'))||route==='/api/image')binary=true;
   else if(route.endsWith('/camera-1/inspect')){assert.equal(JSON.parse(event.request.postData).engine,'ml');body={dataset_id:'fixture',sample_id:'fixture',position:1,wt_index:1,category:'Hardware test',status:'NOK',defects:[],created_at:new Date().toISOString(),channels:[{channel:'n',image_path:'fixture',status:'NOK',defects:[],measurements:{width_px:640,height_px:480,inspection_scope:'available-illumination-test'},engine:'fixture-ml',elapsed_ms:12.4}]}}
-  else if(route.endsWith('/system/info'))body={app:'Fixture',version:'3',mode:'SETUP',bridge:'fixture-offline',settings:config,session:{username:'fixture',role,logged_in:true}};
+  else if(route.endsWith('/system/mode')){stationMode=JSON.parse(event.request.postData).mode;body={mode:stationMode}}
+  else if(modeDataset&&route.endsWith('/datasets'))body=[{id:'mode-fixture',name:'Uploaded fixture',created_at:new Date().toISOString(),source_type:'upload',sample_count:1,image_count:1,channels:{h:1},categories:{fixture:1}}];
+  else if(modeDataset&&route.endsWith('/datasets/mode-fixture/samples'))body={total:1,items:[{id:'mode-lens',base_name:'Lens',position:1,wt_index:1,category:'fixture',metadata:{},images:{h:{channel:'h',filename:'lens.h.bmp',relative_path:'lens.h.bmp',absolute_path:'fixture'}}}]};
+  else if(modeDataset&&route.endsWith('/results/mode-fixture'))body={items:[]};
+  else if(modeDataset&&route.endsWith('/inspect/mode-fixture/run'))body={id:'mode-job',dataset_id:'mode-fixture',status:'completed',total:1,completed:1,started_at:new Date().toISOString(),finished_at:new Date().toISOString(),summary:{}};
+  else if(route.endsWith('/hardware/automatic')){assert.equal(method,'GET','Mode changes must not start cameras');body={status:'idle',mode:stationMode,completed:0,head:null,error:null}}
+  else if(route.endsWith('/system/info'))body={app:'Fixture',version:'3',mode:stationMode,bridge:'fixture-offline',settings:config,session:{username:'fixture',role,logged_in:true}};
   else if(route.endsWith('/system/settings')){if(method==='PUT')Object.assign(config,JSON.parse(event.request.postData));body=config}
   else if(route.endsWith('/auth/activity'))body={logged_in:true,remaining_seconds:method==='POST'?1800:idleSeconds};
   else if(route.endsWith('/system/provenance'))body={backend_api_version:'1.0.0',source_revision:'fixture-revision',halcon_runtime_version:'fixture-runtime',stages:[{stage:'rule-based',selected:true,configured:'DSM_BV.hdev',configuration_id:'fixture-config',loaded:true,last_completed_inspection:null}]};
@@ -157,6 +164,30 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
   }
   await tab.send('Page.navigate',{url:`${base}/?settings=1`});
   await waitFor(`document.querySelector('.settingsManualTabs')`,'settings dialog');
+  if(process.argv.includes('--mode-only')){
+    await click('Inspection model','.settingsManualTabs');
+    await evaluate(`document.querySelector('[aria-label="Enable Classification"]').click()`);
+    await click('Switch to Automatic','.settingsContext');
+    await waitFor(`document.querySelector('.settingsFooter').textContent.includes('Apply your changes')`,'unsaved changes explained');
+    assert.equal(stationMode,'SETUP');
+    await click('Apply','.settingsFooter');await waitFor(`document.querySelector('.settingsFooter').textContent.includes('Settings applied and saved')`,'settings saved');
+    await click('Switch to Automatic','.settingsContext');await waitFor(`document.querySelector('.settingsMode').textContent==='Automatic'`,'automatic enabled without cameras');
+    await click('Cancel','.settingsFooter');
+    for(const classic of [true,false]){
+      await appearance('graphite',classic);
+      await waitFor(`document.querySelector('[aria-label="Start cameras"]')`,'inspection mode control available');
+      await evaluate(`(()=>{const buttons=[...document.querySelectorAll('button')];const button=buttons.find(item=>item.textContent.trim()==='Switch to Setup'||item.textContent.trim()==='Setup'&&item.classList.contains('dashboardSetupButton'));if(!button)throw Error('Setup action missing');button.click()})()`);
+      await waitFor(`document.querySelector('[aria-label="Switch to Automatic"]')`,'returned to setup');
+      await evaluate(`document.querySelector('[aria-label="Switch to Automatic"]').click()`);
+      await waitFor(`document.querySelector('[aria-label="Start cameras"]')`,'returned to automatic');
+    }
+    assert(!mutations.some(item=>item.route.endsWith('/hardware/automatic')),'Mode switching never triggers cameras');assert.deepEqual(errors,[]);
+    modeDataset=true;await tab.send('Page.navigate',{url:base});
+    await waitFor(`document.querySelector('[aria-label="Inspect dataset"]')`,'loaded dataset inspection action');await evaluate(`document.querySelector('[aria-label="Inspect dataset"]').click()`);
+    await waitFor(`${JSON.stringify(true)}&&document.body.textContent.includes('Inspection completed')`,'dataset inference acknowledged');
+    assert.equal(mutations.filter(item=>item.route.endsWith('/inspect/mode-fixture/run')).length,1);assert(!mutations.some(item=>item.route.endsWith('/hardware/automatic')));assert.deepEqual(errors,[]);
+    console.log('PASS Setup/Automatic: unsaved edits protected, settings applied, camera-independent switch, Classic/Modern Inspection controls and uploaded dataset inference.');return;
+  }
   if(process.argv.includes('--workstation-only')){
     role='Administrator';await evaluate(`window.dispatchEvent(new Event('lens-system-changed'))`);await waitFor(`document.querySelector('.settingsContext').textContent.includes('Administrator')`,'admin refreshed');
     await click('Workstation','.settingsManualTabs');await waitFor(`document.querySelector('.workstationRecipeForm')`,'recipe tools');

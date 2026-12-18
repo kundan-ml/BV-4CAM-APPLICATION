@@ -1,5 +1,21 @@
 # BV 4CAM — Final Application
 
+## Inspecting fewer illuminations
+
+ML detection, classification and ML-only pipelines can inspect one, two or
+three illumination images. Configure each selected model's required channels
+in Settings → Inspection model → Configure model to match the trained modality.
+Every configured channel must be present; a multi-stage pipeline needs the union
+of its models' required channels. Missing required inputs fail explicitly.
+
+Folder uploads and `/api/v1/inspect/frame` accept partial sets. Frame multipart
+fields retain their existing mapping: `bright_field` = h (Telecentric),
+`dark_field` = d, `spot` = n (Diffuse), `phase_contrast` = p. At least one image
+is required. No missing image is copied, synthesized or renamed. Results from
+partial sets record their available/unavailable channels and inspection scope;
+they are not proof of four-illumination coverage. The current DSM HALCON bridge,
+Both mode and any pipeline containing HALCON still require all four real inputs.
+
 ## Storage location and model ranking
 
 New Windows installations ask for the workstation data folder in setup. Linux

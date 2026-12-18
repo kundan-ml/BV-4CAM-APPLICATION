@@ -218,6 +218,7 @@ def inspect_sample(
                     position_text=defect.get("position_text"),
                     overlay_color=defect.get("overlay_color"),
                     source_engine=defect.get("source_engine"),
+                    class_outcome=defect.get("class_outcome"),
                 )
             )
         return predictions

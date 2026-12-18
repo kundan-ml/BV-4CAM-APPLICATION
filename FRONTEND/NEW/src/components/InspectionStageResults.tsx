@@ -1,5 +1,7 @@
 'use client';
 
+import {failDefects} from '@/lib/inspection-display';
+
 import {useId,useRef} from 'react';
 import {ChartNoAxesCombined,X} from 'lucide-react';
 import type {InspectionResult} from '@/types';
@@ -68,17 +70,24 @@ export function readInspectionStages(result:InspectionResult|null|undefined):Ins
   if(!order.length)return null;
   const executed=(text(values.pipeline_executed)||'').split(',');
   const skipped=(text(values.pipeline_skipped)||'').split(',');
+  const findings=failDefects(result);
   const stages=order.map((name):InspectionStageSummary=>{
     const legacyPrefix=name==='rule-based'?'rule_based':'ml';
     const status=verdict(values[`${name}_status`])
       ??(!ordered?verdict(values[`${legacyPrefix}_status`])??(order.length===1?channel.status:undefined):undefined);
     const execution=values[`${name}_execution`]==='skipped'||skipped.includes(name)?'skipped':
       values[`${name}_execution`]==='executed'||executed.includes(name)||(!ordered&&status)?'executed':'unrecorded';
+    const recordedFindings=execution==='executed'&&number(values[`${name}_findings`])!==undefined;
+    const stageFindings=recordedFindings?findings.filter(defect=>{
+      if(defect.name.startsWith('Classification:'))return name==='classification';
+      if(defect.name.startsWith('ML:'))return name==='detection';
+      return name==='rule-based'&&defect.source_engine!=='ml';
+    }).length:undefined;
     return {
       name,title:titles[name],execution,status:execution==='skipped'?undefined:status,
       elapsedMs:execution==='executed'?number(values[`${name}_ms`])??(!ordered?number(values[name==='rule-based'?'rule_based_ms':'ml_engine_ms']):undefined):undefined,
       queueMs:execution==='executed'?number(values[`${name}_queue_ms`])??(!ordered?number(values[name==='rule-based'?'rule_queue_ms':'ml_queue_ms']):undefined):undefined,
-      findings:execution==='executed'?number(values[`${name}_findings`]):undefined,
+      findings:stageFindings,
       model:execution==='executed'?filename(text(values[`${name}_model`])??(name!=='rule-based'?text(values[name==='classification'?'classification_model':'ml_model']):undefined)):undefined,
       configuredModel:filename(text(values[`${name}_configured_model`])),
       engine:execution==='executed'?filename(text(values[`${name}_engine`])??(!ordered&&order.length===1?channel.engine:undefined)):undefined,
@@ -113,7 +122,7 @@ export function InspectionStageResults({result,compact=false}:{result?:Inspectio
           {stage.skipReason?<p className={styles.reason}>{stage.skipReason}</p>:<div className={styles.metrics}>
             {stage.elapsedMs!==undefined&&<span title="Stage execution time, including its preparation, preprocessing and inference">Stage <b>{timing(stage.elapsedMs)}</b></span>}
             {stage.queueMs!==undefined&&<span>Queue <b>{timing(stage.queueMs)}</b></span>}
-            {stage.findings!==undefined&&<span>Findings <b>{stage.findings}</b></span>}
+            {stage.findings!==undefined&&<span>Fail findings <b>{stage.findings}</b></span>}
           </div>}
           {(stage.model||stage.configuredModel)&&<p className={styles.model} title={stage.model||stage.configuredModel}>{stage.model?'Model':'Configured'} <b>{stage.model||stage.configuredModel}</b>{stage.device&&<span>{stage.device}</span>}</p>}
         </div>

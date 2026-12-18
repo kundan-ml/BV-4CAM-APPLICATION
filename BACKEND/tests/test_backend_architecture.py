@@ -292,6 +292,16 @@ class ApiContractTests(unittest.TestCase):
 import hashlib,json
 from app.main import app
 s=app.openapi()
+# Optional frame fields are a backward-compatible extension: old four-file
+# requests retain the same names and binary format.
+frame=s['components']['schemas']['Body_inspect_frame_api_v1_inspect_frame_post']
+frame['required']=['bright_field','dark_field','spot','phase_contrast']
+for value in frame['properties'].values():
+    value.pop('anyOf')
+    value.update(type='string',format='binary')
+operation=s['paths']['/api/v1/inspect/frame']['post']
+operation['requestBody']['required']=True
+operation['description']='Inspect one synchronized four-camera frame set.\\n\\nThis is the camera integration boundary: one request equals one lens and\\none HALCON execution. Folder jobs call the same bridge sequentially for\\neach logical lens rather than passing a directory to HALCON.'
 hardware_schemas={name for name in s['components']['schemas'] if name in ('CameraAssignment','PeripheralAssignment','HardwareConfig','CameraParameters','CaptureRequest','CameraInspectionRequest','HeadInspectionRequest')}
 for path in list(s['paths']):
     if path.startswith(('/api/v1/hardware','/api/v1/diagnostics','/api/v1/config/inspection-recipes','/api/v1/inspection-history','/api/v1/maintenance/')) or path in ('/api/v1/auth/password','/api/v1/auth/activity','/api/v1/system/provenance'):

@@ -265,6 +265,19 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
     }finally{setSaving(false)}
   }
 
+  async function switchToAutomatic(){
+    if(!canStartAutomatic||saving||loading||configOpen)return;
+    if(dirty){setError('Apply your changes before switching to Automatic, or close and reopen Settings to discard them.');return}
+    if(hardwareAutomaticBlock){setError(hardwareAutomaticBlock);return}
+    setSaving(true);setError('');setNotice('');
+    try{
+      await api.setMode('AUTO');
+      setSystem(await api.system());
+      setNotice('Automatic mode enabled. Open Inspection to run the uploaded dataset, or start camera inspection from Dashboard.');
+    }catch(cause){setError(cause instanceof Error?cause.message:'Unable to switch to Automatic mode.');}
+    finally{setSaving(false)}
+  }
+
   async function apply(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
     if(!draft||!original||!settings||!editable||!dirty||saving||configOpen)return;
@@ -342,7 +355,8 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         <span><small>ACCESS</small><b>{role||'Unavailable'}</b></span>
         <span className="settingsContextNote"><ShieldCheck aria-hidden="true"/>{editable?'Editing enabled':readOnlyMessage}</span>
         {authorized&&!setup&&<button type="button" className="settingsEnableEditing" onClick={()=>void enableEditing()} disabled={saving||loading}>{saving?<Loader2 className="settingsSpinner"/>:<Settings2/>}Switch to Setup</button>}
-        {canStartAutomatic&&<button type="button" className="settingsEnableEditing" onClick={()=>void startAutomatic()} disabled={saving||loading||configOpen}>{saving?<Loader2 className="settingsSpinner"/>:<Play/>}Start Automatic</button>}
+        {canStartAutomatic&&<button type="button" className="settingsEnableEditing" onClick={()=>void switchToAutomatic()} disabled={saving||loading||configOpen} title="Apply changes first. Changes mode without connecting or triggering cameras.">{saving?<Loader2 className="settingsSpinner"/>:<Play/>}Switch to Automatic</button>}
+        {canStartAutomatic&&<button type="button" className="settingsEnableEditing" onClick={()=>void startAutomatic()} disabled={saving||loading||configOpen} title="Starts the connected four-camera acquisition loop">Start cameras</button>}
       </div>
 
       {loading?<div className="settingsLoading"><Loader2 className="settingsSpinner"/><span>Loading system settings…</span></div>:!draft?<div className="settingsLoading settingsLoadError"><span>{error||'System settings are unavailable.'}</span><button type="button" onClick={()=>void load()}>Retry</button></div>:<form className="settingsForm" onSubmit={event=>void apply(event)}>

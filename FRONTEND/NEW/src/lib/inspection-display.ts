@@ -7,6 +7,16 @@ export type DefectBounds=[number,number,number,number];
 export const FAILED_ROI_COLOR='#ff3b30';
 export const isDetectionBox=(defect:Defect)=>defect.name.startsWith('ML:')&&!!defect.bbox_xywh_norm;
 
+/** IT marks an accepted finding in legacy results. Classification now also
+ * carries its configured class outcome when low confidence yields WARN. */
+export function isFailDefect(defect:Defect):boolean {
+  return defect.class_outcome ? defect.class_outcome==='NOK' : defect.tolerance!=='IT';
+}
+
+export function failDefects(result?:InspectionResult|null):Defect[] {
+  return (result?.defects||[]).filter(isFailDefect);
+}
+
 export function detectionDisplayName(name:string,legend?:StatusSymbolLegend|null):string{
   if(!name.startsWith('ML:'))return name;
   const code=name.slice(3);
@@ -26,14 +36,15 @@ export function lensStatusBadge(result:InspectionResult|undefined,legendFor:(nam
   const isModelFinding=(defect:Defect)=>defect.source_engine==='ml'||isDetectionBox(defect);
   if(defects.some(isModelFinding)){
     const defect=defects.find(item=>{
+      if(!isFailDefect(item))return false;
       const configured=legendFor(item.name)?.outcome;
-      const outcome=isModelFinding(item)?(item.tolerance==='IT'?'OK':'NOK'):configured;
+      const outcome=isModelFinding(item)?'NOK':configured;
       return outcome===status&&configured===status;
     });
     return {status,defect};
   }
   const defect=defects[0];
-  return {status:(defect&&legendFor(defect.name)?.outcome)||status,defect};
+  return {status:(defect&&legendFor(defect.name)?.outcome)||status,defect:defects.find(isFailDefect)};
 }
 
 export function displayFilterFrom(value:unknown):DisplayFilter|null{

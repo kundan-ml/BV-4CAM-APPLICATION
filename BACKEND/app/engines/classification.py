@@ -219,6 +219,7 @@ class ClassificationEngine:
                         "confidence": confidence,
                         "channel": channel,
                         "source_engine": "ml",
+                        "class_outcome": category.outcome,
                         "tolerance": "IT" if status == "OK" else "AT",
                         "severity": "minor" if status == "OK" else "major",
                         "overlay_color": "#35d982"

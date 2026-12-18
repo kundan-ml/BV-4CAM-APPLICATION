@@ -1,5 +1,7 @@
 'use client';
 
+import {failDefects} from '@/lib/inspection-display';
+
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Camera,Check,Download,FolderOpen,ImagePlus,Loader2,Play,Square,TestTube2,Upload,X} from 'lucide-react';
 import {API,api,previewUrl} from '@/lib/api';
@@ -378,7 +380,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
             return <article key={channel.key} className={`bvTestImageCard ${activeChannel===channel.key?'active':''}`}>
               <header><span><i>{channel.short}</i><b>{channel.label}</b></span><em className={status?`is-${status.toLowerCase()}`:''}>{status||'CAM '+channel.camera}</em></header>
               <div className="bvTestImageStage">
-                {src&&!imageErrors[imageKey]?<InspectionCanvas imageUrl={src} defects={(selectedResult?.defects||[]).filter(defect=>defect.source_engine!=='ml'||!defect.channel||defect.channel===channel.key)} showCrosshair={false} showProbe={false}/>:<div className="bvTestImageEmpty"><ImagePlus/><span>{imageErrors[imageKey]?'Preview unavailable':dataset?'Camera image missing':'No image loaded'}</span>{!dataset&&<button onClick={()=>imageInputs.current[channel.key]?.click()} disabled={captureActive||!!busy||isRunning}><Upload/>Load {channel.short}</button>}</div>}
+                {src&&!imageErrors[imageKey]?<InspectionCanvas imageUrl={src} defects={failDefects(selectedResult).filter(defect=>defect.source_engine!=='ml'||!defect.channel||defect.channel===channel.key)} showCrosshair={false} showProbe={false}/>:<div className="bvTestImageEmpty"><ImagePlus/><span>{imageErrors[imageKey]?'Preview unavailable':dataset?'Camera image missing':'No image loaded'}</span>{!dataset&&<button onClick={()=>imageInputs.current[channel.key]?.click()} disabled={captureActive||!!busy||isRunning}><Upload/>Load {channel.short}</button>}</div>}
                 <input ref={element=>{imageInputs.current[channel.key]=element}} type="file" accept=".bmp,.tif,.tiff" hidden onChange={event=>{chooseImage(channel.key,event.target.files?.[0]);event.target.value=''}}/>
               </div>
               <footer><span title={fileName}>{fileName}</span>{!dataset&&<button onClick={()=>imageInputs.current[channel.key]?.click()} disabled={captureActive||!!busy||isRunning} title={`Replace ${channel.label} image`}><ImagePlus/>Replace</button>}</footer>
@@ -402,7 +404,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
           </section>
 
           <section className="bvTestOutcomeSection"><div className="bvTestSectionHead"><span><small>RESULT</small><b>{selectedSample?`Position ${selectedSample.position}`:'No lens selected'}</b></span>{selectedResult&&<strong className={`is-${selectedResult.status.toLowerCase()}`}>{selectedResult.status}</strong>}</div>
-            {selectedResult?<><div className="bvTestSummary"><span><i className="ok"/>OK <b>{resultCounts.OK}</b></span><span><i className="nok"/>NOK <b>{resultCounts.NOK}</b></span><span><i className="warn"/>WARN <b>{resultCounts.WARN}</b></span></div><div className="bvTestDefects" title={selectedResult.defects.map(defect=>defect.name).join(', ')||'No defect'}>{selectedResult.defects.length?selectedResult.defects.map(defect=>defect.name).filter((name,index,all)=>all.indexOf(name)===index).join(' · '):'No defects detected'}</div></>:<div className="bvTestNoResult">{isRunning?'Results appear as lenses finish.':'Evaluate to see real inspection results.'}</div>}
+            {selectedResult?<><div className="bvTestSummary"><span><i className="ok"/>OK <b>{resultCounts.OK}</b></span><span><i className="nok"/>NOK <b>{resultCounts.NOK}</b></span><span><i className="warn"/>WARN <b>{resultCounts.WARN}</b></span></div><div className="bvTestDefects" title={failDefects(selectedResult).map(defect=>defect.name).join(', ')||'No defect'}>{failDefects(selectedResult).length?failDefects(selectedResult).map(defect=>defect.name).filter((name,index,all)=>all.indexOf(name)===index).join(' · '):'No defects detected'}</div></>:<div className="bvTestNoResult">{isRunning?'Results appear as lenses finish.':'Evaluate to see real inspection results.'}</div>}
           </section>
         </aside>
       </div>

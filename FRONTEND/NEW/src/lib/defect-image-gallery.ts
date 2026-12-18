@@ -1,3 +1,4 @@
+import {failDefects,isFailDefect} from './inspection-display';
 import type {Defect, InspectionResult} from '@/types';
 
 export const defectClassKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
@@ -12,6 +13,7 @@ export interface DefectImageMatch {
 export function galleryOverlayDefects(result: InspectionResult, className?:string): Defect[] {
   const seen=new Set<string>();
   return [...result.defects,...result.channels.flatMap(channel=>channel.defects)].filter(defect=>{
+    if(!isFailDefect(defect))return false;
     if(className&&defectClassKey(defect.name)!==defectClassKey(className))return false;
     const key=JSON.stringify(defect);
     if(seen.has(key))return false;
@@ -30,7 +32,7 @@ export function selectDefectImages(results: readonly InspectionResult[], name: s
     if (!previous || Date.parse(result.created_at) >= Date.parse(previous.created_at)) latest.set(key, result);
   }
   return [...latest.entries()].flatMap(([key, result]) => {
-    const defects = result.defects.filter(defect => defectClassKey(defect.name) === wanted);
+    const defects = failDefects(result).filter(defect => defectClassKey(defect.name) === wanted);
     return defects.length ? [{key, result, defects}] : [];
   });
 }

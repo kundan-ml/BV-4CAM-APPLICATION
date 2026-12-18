@@ -66,7 +66,7 @@ import { InspectionStageResultsButton } from "./InspectionStageResults";
 import { TrendLineWorkspace } from "./TrendLineWorkspace";
 import { useUI } from "./UIProvider";
 import { useSharedInspection } from "./useSharedInspection";
-import {detectionDisplayName,displayFilterFrom,lensStatusBadge,matchesDisplayFilter,type DisplayFilter} from '@/lib/inspection-display';
+import {detectionDisplayName,displayFilterFrom,failDefects,lensStatusBadge,matchesDisplayFilter,type DisplayFilter} from '@/lib/inspection-display';
 import {calculateInspectionYield} from '@/lib/inspection-yield';
 import {isInspectionError,inspectionResultLabel,inspectionErrorSymbol} from '@/lib/inspection-error';
 import {hasAdministratorAccess} from '@/lib/permissions';
@@ -271,13 +271,13 @@ export function InspectionDashboard({
     return () => {disposed = true; window.clearTimeout(timer)};
   }, [loggedIn, applyAutomaticRun]);
   useEffect(() => {
-    if (!inspectionMode && automaticRun?.error) setToast(automaticRun.error);
-  }, [inspectionMode, automaticRun?.error]);
+    if (automaticRun?.error) setToast(automaticRun.error);
+  }, [automaticRun?.error]);
 
   const automaticActive = automaticRun?.status === "starting" || automaticRun?.status === "running";
   const automaticStopping = automaticRun?.status === "stopping";
   async function changeOperationMode(setup = false) {
-    if (inspectionMode || !loggedIn || !automaticRun || modeBusy || automaticStopping) return;
+    if (!loggedIn || !automaticRun || modeBusy || automaticStopping) return;
     modeActionVersion.current++;
     setModeBusy(true);
     setToast("");
@@ -287,6 +287,13 @@ export function InspectionDashboard({
         applyAutomaticRun(await hardwareApi.automaticStatus());
       } else if (automaticActive) {
         applyAutomaticRun(await hardwareApi.stopAutomatic());
+      } else if (operationMode === "MANUAL") {
+        await api.setMode("AUTO");
+        applyAutomaticRun(await hardwareApi.automaticStatus());
+        setToast("Automatic mode enabled. Click Inspect dataset to run your loaded images, or load a dataset.");
+      } else if (datasetId && samples.length) {
+        setHold(false);setHeldResult(null);setFollowLiveTray(true);
+        await run(datasetId,samples.length);
       } else {
         const run = await hardwareApi.startAutomatic();
         setHold(false);
@@ -301,16 +308,17 @@ export function InspectionDashboard({
       setModeBusy(false);
     }
   }
-  const modeControl = inspectionMode ? undefined : {
-    action: automaticStopping ? "Stopping Automatic" : automaticActive ? "Stop Automatic" : "Start Automatic",
+  const datasetRunning=job?.status==='running'||job?.status==='queued';
+  const modeControl = {
+    action: automaticStopping ? "Stopping Automatic" : automaticActive ? "Stop Automatic" : operationMode==='MANUAL'?'Switch to Automatic':datasetRunning?'Inspecting dataset':datasetId&&samples.length?'Inspect dataset':'Start cameras',
     detail: automaticRun?.status === "starting" ? "Connecting cameras" :
       automaticRun?.status === "running" ? `Head ${automaticRun.head} · ${automaticRun.completed} inspected` :
       automaticStopping ? "Finishing current inspection" :
       automaticRun?.status === "failed" ? "Camera inspection stopped" :
-      operationMode === "MANUAL" ? "Setup operation" : "Camera inspection idle",
-    busy: modeBusy || automaticStopping || !automaticRun,
+      operationMode === "MANUAL" ? "Return to inspection mode" : datasetRunning?'Dataset inspection active':datasetId&&samples.length?`${samples.length} lenses · uploaded dataset`:"No dataset · live camera acquisition",
+    busy: modeBusy || automaticStopping || !automaticRun || datasetRunning,
     onClick: () => void changeOperationMode(),
-    onSetup: operationMode === "AUTO" && !automaticActive && !automaticStopping
+    onSetup: operationMode === "AUTO" && !automaticActive && !automaticStopping && !datasetRunning
       ? () => void changeOperationMode(true) : undefined,
   };
   async function rebuildGlobalHistory(allDatasets: DatasetSummary[], selectNewest = true, reuseMetadata = false) {
@@ -653,7 +661,7 @@ export function InspectionDashboard({
     () =>
       errorMode === "none"
         ? []
-        : (currentResult?.defects || []).filter(
+        : failDefects(currentResult).filter(
           (d) => errorMode === "all" || (d.tolerance || "AT") === "AT",
         ),
     [currentResult, errorMode],
@@ -676,7 +684,7 @@ export function InspectionDashboard({
   const okRate = results.length ? (counts.OK / results.length) * 100 : 0;
   const nokRate = results.length ? (counts.NOK / results.length) * 100 : 0;
   const warnRate = results.length ? (counts.WARN / results.length) * 100 : 0;
-  const totalDefects = useMemo(() => results.reduce((total, item) => total + (item.defects?.length || 0), 0), [results]);
+  const totalDefects = useMemo(() => results.reduce((total, item) => total + failDefects(item).length, 0), [results]);
   const averageCycleMs = useMemo(() => {
     return averageInferenceMs(results);
   }, [results]);
@@ -756,7 +764,7 @@ export function InspectionDashboard({
           waitingForLiveResult = entry?.datasetId === liveDatasetId && !result,
           visibleSample = waitingForLiveResult ? undefined : s,
           image = waitingForLiveResult ? undefined : availableImage,
-          defect = result?.defects?.[0]?.name || "No defect";
+          defect = failDefects(result)[0]?.name || "No defect";
         return {
           position,
           entry,
@@ -804,7 +812,7 @@ export function InspectionDashboard({
   const defectSummary = useMemo(() => {
     const m = new Map<string, number>();
     results
-      .flatMap((r) => r.defects || [])
+      .flatMap(failDefects)
       .forEach((d) => m.set(d.name, (m.get(d.name) || 0) + 1));
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
   }, [results]);
@@ -1284,6 +1292,7 @@ export function InspectionDashboard({
             workstation
             info={info}
             operationMode={operationMode}
+            modeControl={modeControl}
             onRefresh={refreshSystem}
             onUpload={() => loggedIn&&setLoader(true)}
             onLayout={() =>
@@ -1731,7 +1740,7 @@ export function InspectionDashboard({
                         firstDefect = badge.defect,
                         failedInspection = isInspectionError(item.result),
                         displayStatus:Status = failedInspection ? item.result?.status || "NOK" : badge.status,
-                        uniqueDefects = uniqueDefectNames(item.result?.defects?.map(defect => defect.name) || []),
+                        uniqueDefects = uniqueDefectNames(failDefects(item.result).map(defect => defect.name)),
                         // Keep WT View aligned with WT History: a real defect
                         // uses its configured legend symbol instead of generic NOK.
                         configuredStatus = failedInspection ? inspectionErrorSymbol(statusLegend) : firstDefect ? defectSymbol(firstDefect.name) : statusSymbol(displayStatus),
@@ -2230,7 +2239,7 @@ export function InspectionDashboard({
                   failedInspection = isInspectionError(r),
                   displayStatus:Status = failedInspection ? r?.status || "NOK" : badge.status,
                   configuredStatus = failedInspection ? inspectionErrorSymbol(statusLegend) : firstDefect ? defectSymbol(firstDefect.name) : statusSymbol(displayStatus),
-                  defectNames = uniqueDefectNames(r?.defects?.map(defect=>defect.name)||[]),
+                  defectNames = uniqueDefectNames(failDefects(r).map(defect=>defect.name)),
                   defectCodes = defectNames.map(defectInitials).filter(Boolean).join(", "),
                   src = item.src;
                 return (

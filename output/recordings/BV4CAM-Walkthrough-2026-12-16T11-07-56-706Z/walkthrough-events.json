@@ -1,0 +1,168 @@
+[
+  {
+    "seconds": 0.368,
+    "label": "Fullscreen inspection overview",
+    "ok": true
+  },
+  {
+    "seconds": 8.153,
+    "label": "Dataset direct-disk input",
+    "ok": true
+  },
+  {
+    "seconds": 17.29,
+    "label": "Load real dataset and start selected inspection pipeline",
+    "ok": true
+  },
+  {
+    "seconds": 26.336,
+    "label": "Live WT images and sequential inspection",
+    "ok": true
+  },
+  {
+    "seconds": 48.046,
+    "label": "System messages during inference",
+    "ok": true
+  },
+  {
+    "seconds": 57.09,
+    "label": "WT image gallery",
+    "ok": true
+  },
+  {
+    "seconds": 69.792,
+    "label": "Inspection result and defect overlays",
+    "ok": true
+  },
+  {
+    "seconds": 78.228,
+    "label": "Per-model verdicts and timings",
+    "ok": true
+  },
+  {
+    "seconds": 91.067,
+    "label": "Return to lens viewer",
+    "ok": true
+  },
+  {
+    "seconds": 95.108,
+    "label": "Expanded image and lens details",
+    "ok": true
+  },
+  {
+    "seconds": 103.027,
+    "label": "Zoom and fit image",
+    "ok": true
+  },
+  {
+    "seconds": 111.01,
+    "label": "Fit image",
+    "ok": true
+  },
+  {
+    "seconds": 117.136,
+    "label": "Close expanded canvas",
+    "ok": true
+  },
+  {
+    "seconds": 122.207,
+    "label": "Live trend analysis",
+    "ok": true
+  },
+  {
+    "seconds": 132.113,
+    "label": "Overall defect trends",
+    "ok": true
+  },
+  {
+    "seconds": 143.271,
+    "label": "Yield analysis",
+    "ok": true
+  },
+  {
+    "seconds": 150.405,
+    "label": "Defect class analysis",
+    "ok": true
+  },
+  {
+    "seconds": 156.291,
+    "label": "Three-dimensional tray analysis",
+    "ok": true
+  },
+  {
+    "seconds": 169.046,
+    "label": "Return to inspection",
+    "ok": true
+  },
+  {
+    "seconds": 174.11,
+    "label": "Image filters and WT position selection",
+    "ok": true
+  },
+  {
+    "seconds": 188.017,
+    "label": "Close image filter without changes",
+    "ok": true
+  },
+  {
+    "seconds": 191.398,
+    "label": "Configured detection and HALCON models",
+    "ok": true
+  },
+  {
+    "seconds": 202.078,
+    "label": "Workstation diagnostics and recording queue",
+    "ok": true
+  },
+  {
+    "seconds": 214.03,
+    "label": "Close settings without changes",
+    "ok": true
+  },
+  {
+    "seconds": 217.878,
+    "label": "Focus workspace with the inspected lens",
+    "ok": true
+  },
+  {
+    "seconds": 227.122,
+    "label": "Focus lens measurement workspace",
+    "ok": false,
+    "error": "Error: Missing button Lens\n    at <anonymous>:1:163\n    at <anonymous>:1:206"
+  },
+  {
+    "seconds": 237.017,
+    "label": "Close Focus",
+    "ok": true
+  },
+  {
+    "seconds": 240.176,
+    "label": "Registration workspace",
+    "ok": true
+  },
+  {
+    "seconds": 251.017,
+    "label": "Close Registration",
+    "ok": true
+  },
+  {
+    "seconds": 254.018,
+    "label": "BV Test workspace",
+    "ok": true
+  },
+  {
+    "seconds": 265.031,
+    "label": "Close BV Test",
+    "ok": true
+  },
+  {
+    "seconds": 268.043,
+    "label": "System and model version information",
+    "ok": true
+  },
+  {
+    "seconds": 282.429,
+    "label": "Final inspection overview",
+    "ok": true
+  }
+]

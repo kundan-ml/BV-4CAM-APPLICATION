@@ -1,0 +1,21 @@
+{
+  "job": {
+    "id": "02d1a3430e84",
+    "dataset_id": "2b9579a30f24",
+    "status": "running",
+    "total": 144,
+    "completed": 108,
+    "started_at": "2026-12-16T11:08:14.332356Z",
+    "finished_at": null,
+    "error": null,
+    "current_sample_id": "bc518457ae4fd363",
+    "results_path": null,
+    "summary": {
+      "OK": 1,
+      "NOK": 107,
+      "WARN": 0,
+      "yield": 0.93
+    }
+  },
+  "results": 108
+}

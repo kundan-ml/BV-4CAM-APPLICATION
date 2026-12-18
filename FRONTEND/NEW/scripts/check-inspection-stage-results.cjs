@@ -12,10 +12,15 @@ const compiled=ts.transpileModule(fs.readFileSync(source,'utf8'),{
   compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true,target:ts.ScriptTarget.ES2020},
 }).outputText;
 const nativeRequire=createRequire(source);
+const displaySource=path.resolve(__dirname,'../src/lib/inspection-display.ts');
+const display={exports:{}};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(displaySource,'utf8'),{
+  compilerOptions:{module:ts.ModuleKind.CommonJS},
+}).outputText,{exports:display.exports});
 const exportsObject={};
 vm.runInNewContext(compiled,{
   exports:exportsObject,
-  require:name=>name.endsWith('.css')?{}:nativeRequire(name),
+  require:name=>name.endsWith('.css')?{}:name==='@/lib/inspection-display'?display.exports:nativeRequire(name),
 });
 const {readInspectionStages,InspectionStageResults,InspectionStageResultsButton}=exportsObject;
 const make=(measurements,engine='ordered-inspection-pipeline')=>({
@@ -29,7 +34,9 @@ const filterResult=make({
   classification_execution:'skipped',classification_status:'OK',classification_ms:0,
   classification_skip_reason:'Stopped after detection returned NOK',classification_configured_model:'classifier.keras',
 });
+filterResult.defects=[{name:'ML:Accepted',tolerance:'IT'},{name:'ML:Rejected',tolerance:'AT'}];
 const filtered=readInspectionStages(filterResult);
+assert.equal(filtered.stages[0].findings,1);
 assert.equal(filtered.mode,'filter');
 assert.equal(filtered.stages.length,3);
 assert.equal(filtered.stages[0].model,'detector.pt');

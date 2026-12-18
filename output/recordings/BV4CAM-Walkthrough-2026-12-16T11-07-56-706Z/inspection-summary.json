@@ -1,0 +1,122 @@
+{
+  "job": {
+    "id": "02d1a3430e84",
+    "dataset_id": "2b9579a30f24",
+    "status": "completed",
+    "total": 144,
+    "completed": 144,
+    "started_at": "2026-12-16T11:08:14.332356Z",
+    "finished_at": "2026-12-16T11:09:26.125170Z",
+    "error": null,
+    "current_sample_id": null,
+    "results_path": "/media/k/ML-PROJECTS1/BV-4CAM-APPLICATION/Final Application/data/storage/results/2b9579a30f24.jsonl",
+    "summary": {
+      "OK": 1,
+      "NOK": 143,
+      "WARN": 0,
+      "yield": 0.69
+    }
+  },
+  "result_count": 144,
+  "settings": {
+    "inspection_model_type": "both",
+    "ml_model_type": "detection",
+    "inspection_pipeline": [
+      "detection",
+      "rule-based"
+    ],
+    "pipeline_execution": "parallel",
+    "station_name": "Station 2",
+    "line_name": "GDL6BV2",
+    "installation_name": "Lens Inspection Lab",
+    "station_index": 2,
+    "wt_capacity": 16,
+    "high_cavity_module_index": null,
+    "role": "Administrator",
+    "triggerbox_ip": "192.168.10.40",
+    "plc_ams_net_id": "5.1.204.160.1.1",
+    "plc_port": 801,
+    "autologoff_minutes": 30,
+    "spc_image_path": "./storage/spc",
+    "output_directory": "",
+    "csv_memory_interval_minutes": 10,
+    "csv_memory_enabled": true,
+    "csv_retention_minutes": 10080,
+    "camera_trigger_pulse_distance_ms": 150,
+    "image_processing_timeout_ms": 2500,
+    "channel_labels": {
+      "h": "High Contrast",
+      "d": "Dark Field"
+    },
+    "image_format": "BMP",
+    "manual_path": "Oklin3-Handbuch_V8.0_en.pdf"
+  },
+  "filters": {
+    "positions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "result_types": [
+      "OK",
+      "NOK",
+      "WARN"
+    ],
+    "error_classes": [
+      "bubble",
+      "under-dosed",
+      "no-lens",
+      "illumination-error",
+      "diameter",
+      "multiple-lenses",
+      "ml-ab",
+      "pseudo",
+      "ml-db",
+      "ml-lt",
+      "ml-lp",
+      "ml-dc",
+      "ml-lns",
+      "ml-fl",
+      "ml-cs",
+      "ml-hs",
+      "ml-pi"
+    ],
+    "storage_path": "/media/k/ML-PROJECTS1/BV_RECORDING",
+    "image_count": 100,
+    "storage_mode": "total",
+    "apply_to_display": false,
+    "storage_information": "",
+    "recurring": {
+      "enabled": false,
+      "start_date": "",
+      "start_time": "00:00",
+      "interval_enabled": false,
+      "interval_minutes": 480,
+      "pattern": "daily",
+      "every_n": 1,
+      "weekdays": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "end_mode": "never",
+      "end_date": "",
+      "end_after_events": 10
+    }
+  }
+}
