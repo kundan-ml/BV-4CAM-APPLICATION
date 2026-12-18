@@ -1,6 +1,7 @@
 # Local/private runtime data must never enter source control or CI artifacts.
 /data/
 /MODELS/*.pt
+/output/recordings/
 /MODELS/*.pb
 /LISANCE/
 /LICENSES_PRIVATE/
@@ -58,3 +59,6 @@
 
 # Local application archives are not source or build inputs.
 *.zip
+
+**/recordings/
+output/

@@ -8,3 +8,5 @@ data/
 .build-cache/
 build/
 dist/
+**/recordings/
+output/
