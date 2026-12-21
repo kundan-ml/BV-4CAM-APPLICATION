@@ -1,4 +1,4 @@
-import type {Defect, InspectionResult, Sample, Status, StatusSymbol, StatusSymbolLegend} from '@/types';
+import type {Defect, InspectionOverlaySettings, InspectionResult, Sample, Status, StatusSymbol, StatusSymbolLegend} from '@/types';
 
 export type DisplayFilter={positions:number[];result_types:string[];error_classes:string[];apply_to_display:boolean};
 export type DefectBounds=[number,number,number,number];
@@ -17,11 +17,18 @@ export function failDefects(result?:InspectionResult|null):Defect[] {
   return (result?.defects||[]).filter(isFailDefect);
 }
 
+const displayNamePrefix = /^(?:(?:ML|HALCON|Rule[ -]based|Fail|Fai|Faiss|Defect|Classification)\s*[:·]\s*)+/i;
+
 export function detectionDisplayName(name:string,legend?:StatusSymbolLegend|null):string{
-  if(!name.startsWith('ML:'))return name;
-  const code=name.slice(3);
-  const label=legend?.defects.find(item=>item.key===`ml-${code.toLowerCase()}`)?.label;
-  return label&&label!==`ML · ${code}`?label:name;
+  const cleanName = name.trim().replace(displayNamePrefix, '');
+  if (!/^\s*ML\s*[:·]/i.test(name)) return cleanName || name;
+
+  const label = legend?.defects.find(item => item.key === `ml-${cleanName.toLowerCase()}`)?.label;
+  if (!label) return cleanName || name;
+  const separator = label.indexOf('·');
+  const hasClassCode = separator >= 0 && label.slice(0, separator).trim().toLowerCase() === cleanName.toLowerCase();
+  const description = hasClassCode ? label.slice(separator + 1) : label;
+  return description.trim().replace(displayNamePrefix, '') || cleanName;
 }
 
 export function defectRoiColor(defect:Defect,resultStatus?:string):string{
@@ -71,6 +78,59 @@ export function defectBounds(defect:Defect):DefectBounds|null{
   if(polygon){const xs=polygon.map(point=>point[0]),ys=polygon.map(point=>point[1]);const x=Math.min(...xs),y=Math.min(...ys);return [x,y,Math.max(...xs)-x,Math.max(...ys)-y]}
   const box=defect.bbox_xywh_norm;
   return box&&box.length===4&&box.every(Number.isFinite)&&box[2]>=0&&box[3]>=0?[box[0],box[1],box[2],box[3]]:null;
+}
+
+export function defectVisibleOnChannel(defect: Defect, channel: string, sharedGeometry: boolean): boolean {
+  return !defect.channel || defect.channel === channel || (sharedGeometry && defect.source_engine !== 'ml' && !isDetectionBox(defect));
+}
+
+type OverlayModel = 'detection' | 'rule-based';
+
+function overlayModel(defect: Defect): OverlayModel | null {
+  if (defect.source_engine === 'rule-based') return 'rule-based';
+  if (/^Classification\s*:/i.test(defect.name)) return null;
+  if (defect.source_engine === 'ml' || isDetectionBox(defect)) return 'detection';
+  return /^(?:HALCON|Fail|Defect)\s*:/i.test(defect.name) ? 'rule-based' : null;
+}
+
+function lowerListedModel(order?: readonly string[] | null): OverlayModel | null {
+  const detection = order?.indexOf('detection') ?? -1;
+  const ruleBased = order?.indexOf('rule-based') ?? -1;
+  if (detection === -1 || ruleBased === -1) return null;
+  return detection > ruleBased ? 'detection' : 'rule-based';
+}
+
+function boxesOverlap([x, y, w, h]: DefectBounds, [otherX, otherY, otherW, otherH]: DefectBounds): boolean {
+  return Math.min(x + w, otherX + otherW) - Math.max(x, otherX) > Number.EPSILON
+    && Math.min(y + h, otherY + otherH) - Math.max(y, otherY) > Number.EPSILON;
+}
+
+export function applyDefectOverlapPolicy(
+  defects: Defect[],
+  channel: string,
+  sharedGeometry: boolean,
+  settings?: InspectionOverlaySettings,
+  result?: InspectionResult,
+): Defect[] {
+  if (settings?.defect_overlay_overlap !== 'prefer-last' || defects.length < 2) return defects;
+
+  const recordedOrder = result?.channels[0]?.measurements.pipeline_order;
+  const winner = lowerListedModel(settings.inspection_pipeline)
+    ?? lowerListedModel(typeof recordedOrder === 'string' ? recordedOrder.split(',') : null)
+    ?? 'rule-based';
+  const visibleBounds = defects.flatMap(defect => {
+    if (!defectVisibleOnChannel(defect, channel, sharedGeometry)) return [];
+    const model = overlayModel(defect);
+    const bounds = model && defectBounds(defect);
+    return model && bounds ? [{ defect, model, bounds }] : [];
+  });
+  const preferredBounds = visibleBounds.filter(item => item.model === winner).map(item => item.bounds);
+  if (!preferredBounds.length) return defects;
+
+  const hidden = new Set(visibleBounds
+    .filter(item => item.model !== winner && preferredBounds.some(bounds => boxesOverlap(bounds, item.bounds)))
+    .map(item => item.defect));
+  return hidden.size ? defects.filter(defect => !hidden.has(defect)) : defects;
 }
 
 export function hitTestDefects(defects:Defect[],x:number,y:number):number{

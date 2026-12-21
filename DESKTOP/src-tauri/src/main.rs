@@ -28,6 +28,7 @@ struct Services {
     stopping: AtomicBool,
     backend_port: AtomicU16,
     exit_pending: AtomicBool,
+    folder_picker_open: AtomicBool,
     development: AtomicBool,
 }
 
@@ -371,11 +372,43 @@ fn desktop_script(main_window: bool) -> String {
     } else {
         "window.close=()=>{window.location.href='bv4cam-close://window/'};"
     };
-    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});{close}{shortcuts}")
+    format!("Object.defineProperty(window,'__BV4CAM_DESKTOP_PLATFORM__',{{value:'{platform}'}});Object.defineProperty(window,'__BV4CAM_DESKTOP_TOOLS__',{{value:{main_window}}});{close}{shortcuts}")
 }
 
 fn close_request(url: &tauri::Url) -> bool {
     url.scheme() == "bv4cam-close" && url.host_str() == Some("window")
+}
+
+fn workspace_action(url: &tauri::Url) -> Option<&str> {
+    if url.scheme() != "bv4cam-desktop" || url.path() != "/" || url.query().is_some()
+        || url.fragment().is_some() || !url.username().is_empty() || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    match url.host_str() {
+        Some(action @ ("minimize" | "dataset-folder")) => Some(action),
+        _ => None,
+    }
+}
+
+fn open_dataset_folder(app: tauri::AppHandle) {
+    let services = app.state::<Arc<Services>>().inner().clone();
+    if services.folder_picker_open.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    thread::spawn(move || {
+        let detail = match storage_location::choose_dataset_directory() {
+            Ok(path) => serde_json::json!({ "path": path }),
+            Err(error) => serde_json::json!({ "error": error.to_string() }),
+        };
+        services.folder_picker_open.store(false, Ordering::Release);
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new CustomEvent('bv4cam-dataset-folder',{{detail:{detail}}}));"
+            ));
+        }
+    });
 }
 
 fn record_download(webview: tauri::Webview, event: tauri::webview::DownloadEvent<'_>) -> bool {
@@ -493,13 +526,26 @@ fn open_workspace(app: &tauri::AppHandle, address: &str) -> tauri::Result<()> {
         .fullscreen(!development)
         .decorations(development)
         .closable(development)
-        .minimizable(development)
+        .minimizable(true)
         .maximizable(development)
         .visible(false)
         .zoom_hotkeys_enabled(false)
         .initialization_script(desktop_script(true))
         .disable_drag_drop_handler()
         .on_navigation(move |target| {
+            match workspace_action(target) {
+                Some("minimize") => {
+                    if let Some(window) = close_app.get_webview_window("main") {
+                        let _ = window.minimize();
+                    }
+                    return false;
+                }
+                Some("dataset-folder") => {
+                    open_dataset_folder(close_app.clone());
+                    return false;
+                }
+                _ => {}
+            }
             if close_request(target) {
                 if development {
                     shutdown(close_app.clone());
@@ -672,5 +718,16 @@ mod navigation_tests {
         assert!(close_request(&"bv4cam-close://window/".parse().unwrap()));
         assert!(!close_request(&"https://window/".parse().unwrap()));
         assert!(!close_request(&"bv4cam-close://other/".parse().unwrap()));
+    }
+
+    #[test]
+    fn workspace_actions_accept_only_named_native_controls() {
+        for action in ["minimize", "dataset-folder"] {
+            let url = format!("bv4cam-desktop://{action}/").parse().unwrap();
+            assert_eq!(workspace_action(&url), Some(action));
+        }
+        for url in ["https://minimize/", "bv4cam-desktop://unknown/", "bv4cam-desktop://dataset-folder/C:", "bv4cam-desktop://minimize/?redirect=1"] {
+            assert_eq!(workspace_action(&url.parse().unwrap()), None);
+        }
     }
 }

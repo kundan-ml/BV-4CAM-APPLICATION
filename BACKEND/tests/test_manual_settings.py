@@ -129,7 +129,9 @@ class ManualSettingsTests(unittest.TestCase):
     def test_system_address_and_parameter_validation(self):
         valid = SystemSettings(image_format="TIF", csv_retention_minutes=0)
         self.assertEqual(valid.image_format, "TIF")
+        self.assertEqual(valid.defect_overlay_overlap, "show-both")
         for key, value in (
+            ("defect_overlay_overlap", "unknown"),
             ("plc_port", 65536),
             ("plc_port", 0),
             ("csv_retention_minutes", -1),
@@ -147,6 +149,7 @@ class ManualSettingsTests(unittest.TestCase):
     def test_active_settings_and_outbox_include_complete_config_and_audit(self):
         config = SystemSettings(
             image_format="TIF",
+            defect_overlay_overlap="prefer-last",
             channel_labels={
                 "h": "Telecentric",
                 "d": "Dark Field",

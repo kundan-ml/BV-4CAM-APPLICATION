@@ -3,6 +3,7 @@
 import {useEffect,useState} from 'react';
 import {ArrowLeft,Loader2,RefreshCw,Save,ShieldCheck} from 'lucide-react';
 import {api} from '@/lib/api';
+import {SettingsPagination,useShortSettingsViewport} from './SettingsPagination';
 import type {ClassificationConfig,CommonModelConfig,DetectionConfig,Illumination,MLModelType,ModelConfiguration} from '@/lib/ml-model-settings';
 
 const channels:{key:Illumination;label:string}[]=[
@@ -18,6 +19,9 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
   const[error,setError]=useState('');
   const[notice,setNotice]=useState('');
   const[reload,setReload]=useState(0);
+  const[tab,setTab]=useState<'parameters'|'classes'>('parameters');
+  const[classOffset,setClassOffset]=useState(0);
+  const classPageSize = useShortSettingsViewport() ? 2 : 5;
   useEffect(()=>{
     let active=true;setLoading(true);setError('');setNotice('');
     api.modelConfiguration(modelType).then(next=>{
@@ -57,14 +61,22 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
   }
   const config=value?.config;
   const disabled=!editable||saving;
+  const classCount = value?.model_type==='classification' ? value.config.classes.length : value?.config.class_order.length ?? 0;
+  const page = Math.min(Math.floor(classOffset / classPageSize), Math.max(0, Math.ceil(classCount / classPageSize) - 1));
+  const start = page * classPageSize;
+  const end = start + classPageSize;
   return <div className="mlConfigurationEditor" aria-label="ML model configuration">
     <div className="mlEditorHeading">
       <button type="button" onClick={close} disabled={saving}><ArrowLeft/>Models</button>
-      <div><small>MODEL CONFIGURATION</small><h3>{modelType==='classification'?'TensorFlow classification':'YOLO detection'}</h3></div>
+      <div><h3>{modelType==='classification'?'TensorFlow classification':'YOLO detection'}</h3></div>
       <button type="button" onClick={()=>{if(!dirty||window.confirm('Discard changes and reload?'))setReload(v=>v+1)}} disabled={loading||saving} title="Reload saved configuration"><RefreshCw/>Reload</button>
+      <nav className="mlEditorTabs" aria-label="Model configuration sections">
+        <button type="button" aria-pressed={tab==='parameters'} onClick={()=>setTab('parameters')}>Parameters</button>
+        <button type="button" aria-pressed={tab==='classes'} onClick={()=>setTab('classes')}>Class thresholds</button>
+      </nav>
     </div>
     {loading?<div className="mlEditorEmpty"><Loader2 className="settingsSpinner"/>Loading model configuration…</div>:!value||!config?<div className="mlEditorEmpty" role="alert">{error}</div>:<div className="mlEditorBody">
-      <div className="mlEditorParameters">
+      {tab==='parameters'?<div className="mlEditorParameters">
         <fieldset disabled={disabled}>
           <legend>Runtime &amp; model</legend>
           <label className="mlWide">Model file<input value={config.model_path} onChange={e=>common({model_path:e.target.value})} autoComplete="off" spellCheck={false}/><small>{modelType==='classification'?'Frozen TensorFlow (.pb) or Keras (.h5, .hdf5, .keras). ':''}Relative paths use the application data folder.</small></label>
@@ -95,25 +107,25 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
           <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.square_input} onChange={e=>detection({square_input:e.target.checked})}/>Pad inference input to a square</label>
           <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.augment} onChange={e=>detection({augment:e.target.checked})}/>Test-time augmentation</label>
         </fieldset>}
-      </div>
-      <fieldset className="mlClassParameters" disabled={disabled}>
+      </div>:<fieldset className="mlClassParameters" disabled={disabled}>
         <legend>Class thresholds &amp; verdicts</legend>
         <p>Class indices stay in trained order. Thresholds use 0–1.</p>
         {value.model_type==='classification'&&<div className="mlClassNotice"><ShieldCheck/>{value.config.class_mapping_confirmed?'Mapping confirmed. Class indices must match training; classification never produces bounding boxes.':`Mapping unconfirmed: ${value.config.classes.length} classes configured / ${value.config.expected_output_classes} model outputs. Inference is blocked until the exact trained class order is confirmed.`}</div>}
         <div className="mlClassTable" role="table" aria-label="Model class thresholds">
           <div className="mlClassRow mlClassTableHeading" role="row"><span>CLASS</span><span>THRESHOLD</span><span>VERDICT</span></div>
-          {value.model_type==='classification'?value.config.classes.map((item,index)=><div className="mlClassRow" key={item.code} role="row">
+          {value.model_type==='classification'?value.config.classes.slice(start,end).map((item,slot)=>{const index=start+slot;return <div className="mlClassRow" key={index} role="row">
             <span role="cell" className="mlClassMapping" title={item.label}><small>OUTPUT {index}</small><span><input aria-label={`Output ${index} code`} maxLength={3} value={item.code} onChange={e=>classification({class_mapping_confirmed:false,classes:value.config.classes.map((c,i)=>i===index?{...c,code:e.target.value.toUpperCase()}:c)})}/><input aria-label={`Output ${index} class name`} value={item.label} onChange={e=>classification({class_mapping_confirmed:false,classes:value.config.classes.map((c,i)=>i===index?{...c,label:e.target.value}:c)})}/></span><button type="button" onClick={()=>classification({class_mapping_confirmed:false,classes:value.config.classes.filter((_,i)=>i!==index)})}>Remove class</button></span>
             <input aria-label={`${item.label} threshold`} type="number" min="0" max="1" step="0.01" value={item.threshold} onChange={e=>classification({classes:value.config.classes.map((c,i)=>i===index?{...c,threshold:Number(e.target.value)}:c)})}/>
             <select aria-label={`${item.label} verdict`} value={item.outcome} onChange={e=>classification({classes:value.config.classes.map((c,i)=>i===index?{...c,outcome:e.target.value as 'OK'|'NOK'}:c)})}><option value="NOK">NOK</option><option value="OK">OK</option></select>
-          </div>):value.config.class_order.map(code=><div className="mlClassRow" key={code} role="row">
+          </div>}):value.config.class_order.slice(start,end).map(code=><div className="mlClassRow" key={code} role="row">
             <span role="cell"><b>{code}</b>{code}</span>
             <input aria-label={`${code} threshold`} type="number" min="0" max="1" step="any" value={value.config.thresholds[code]} onChange={e=>detection({thresholds:{...value.config.thresholds,[code]:Number(e.target.value)}})}/>
             <select aria-label={`${code} verdict`} value={value.config.pass_classes.includes(code)?'OK':'NOK'} onChange={e=>detection({pass_classes:e.target.value==='OK'?[...value.config.pass_classes.filter(c=>c!==code),code]:value.config.pass_classes.filter(c=>c!==code),fail_classes:e.target.value==='NOK'?[...value.config.fail_classes.filter(c=>c!==code),code]:value.config.fail_classes.filter(c=>c!==code)})}><option value="NOK">NOK</option><option value="OK">OK</option></select>
           </div>)}
         </div>
-        {value.model_type==='classification'&&<button type="button" disabled={disabled||value.config.classes.length>=100} onClick={()=>classification({class_mapping_confirmed:false,classes:[...value.config.classes,{code:`C${value.config.classes.length}`,label:`Class ${value.config.classes.length}`,threshold:0.5,outcome:'NOK'}]})}>Add output class</button>}
-      </fieldset>
+        {value.model_type==='classification'&&<button type="button" disabled={disabled||value.config.classes.length>=100} onClick={()=>{classification({class_mapping_confirmed:false,classes:[...value.config.classes,{code:`C${value.config.classes.length}`,label:`Class ${value.config.classes.length}`,threshold:0.5,outcome:'NOK'}]});setClassOffset(classCount);}}>Add output class</button>}
+        <SettingsPagination page={page} pageSize={classPageSize} total={classCount} onPage={index=>setClassOffset(index * classPageSize)} label="Model class pages" />
+      </fieldset>}
     </div>}
     <div className="mlEditorFooter">
       <p role="status" className={error?'is-error':''}>{error||notice||(!editable?'Setup mode and Service/Admin access required.':dirty?'Unsaved model configuration':'Only load trusted local models. Stop inspection before saving.')}</p>

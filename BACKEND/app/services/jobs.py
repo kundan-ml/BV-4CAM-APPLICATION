@@ -558,7 +558,8 @@ def start_job(
 
 def cancel_job(job_id: str):
     job = JOBS[job_id]
-    job.status = "cancelled"
+    if job.status in {"queued", "running"}:
+        job.status = "cancelled"
     return job
 
 

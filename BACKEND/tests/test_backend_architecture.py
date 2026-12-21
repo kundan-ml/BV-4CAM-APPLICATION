@@ -310,9 +310,10 @@ for name in hardware_schemas:
     s['components']['schemas'].pop(name)
 for name in ('ChangePasswordRequest','ApplicationDiagnostic','ModelDiagnostic','PipelineDiagnostic','WorkerLaneDiagnostic','InferenceDiagnostic','RecordingDiagnostic','StorageDiagnostic','HardwareDiagnostic','WorkstationDiagnostic','StorageValidation','RecordingRetry','InspectionRecipe','RecipeDeletion','RecipeExport-Input','RecipeExport-Output','RecipeInput-Input','RecipeInput-Output','RecipeCamera','RecipeConfiguration-Input','RecipeConfiguration-Output','RecipeModel','JsonValue','RecipeList','RecipePipeline','HistoryItem','HistoryPage','HistorySummary','MetadataBackupPreview','Body_validate_metadata_backup_api_v1_maintenance_backup_validate_post','RetentionDataset','RetentionPreview'):
     s['components']['schemas'].pop(name)
-for field in ('inspection_model_type','ml_model_type','output_directory','inspection_pipeline','pipeline_execution'):
+for field in ('inspection_model_type','ml_model_type','output_directory','inspection_pipeline','pipeline_execution','defect_overlay_overlap'):
     s['components']['schemas']['SystemSettings']['properties'].pop(field)
-s['components']['schemas']['DefectPrediction']['properties'].pop('source_engine')
+for field in ('source_engine','class_outcome'):
+    s['components']['schemas']['DefectPrediction']['properties'].pop(field)
 s['components']['schemas']['CameraSlot']['properties'].pop('reverse_x')
 s['paths'].pop('/api/v1/config/ml-models/{model_type}')
 for path in ('/api/v1/auth/desktop-exit-ticket','/api/v1/auth/desktop-exit/validate','/api/v1/system/output-location','/api/v1/actions/lens-snapshot','/api/v1/setup/focus/import-snapshot','/api/v1/setup/focus/cameras','/api/v1/setup/focus/live/{head}'):

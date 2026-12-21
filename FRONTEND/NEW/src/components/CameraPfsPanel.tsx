@@ -16,8 +16,7 @@ export function CameraPfsPanel({camera,disabled,onApplied}:{camera:CameraAssignm
     try{await action()}catch(cause){setError(cause instanceof Error?cause.message:String(cause))}
     finally{setBusy(false)}
   }
-  return <details className="hardwarePfs">
-    <summary>Camera PFS backup</summary>
+  return <section className="hardwarePfs" aria-label="Camera PFS backup">
     <div>
       <button type="button" disabled={disabled||busy} onClick={()=>void run(async()=>{
         const data=await hardwareApi.exportPfs(camera.id);
@@ -45,5 +44,5 @@ export function CameraPfsPanel({camera,disabled,onApplied}:{camera:CameraAssignm
       </div>}
       {error&&<p role="alert">{error}</p>}
     </div>
-  </details>;
+  </section>;
 }

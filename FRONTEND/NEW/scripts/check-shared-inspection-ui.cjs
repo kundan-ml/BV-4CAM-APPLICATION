@@ -711,7 +711,7 @@ async function releaseDisplayChecks(){
   for(const viewer of viewers){
     await viewer.evaluate(`document.querySelector('.historyTable button[aria-label^="WT 1 position 1 "]').click()`);
     await checkPosition(viewer,1,'WT 1');
-    await viewer.evaluate(`Array.from(document.querySelectorAll('button')).find(button=>['Inspect selected','Open in Viewer'].includes(button.textContent.trim())).click()`);
+    await viewer.evaluate(`Array.from(document.querySelectorAll('button')).find(button=>['Inspect selected','Open in Viewer'].includes(button.getAttribute('aria-label')||button.textContent.trim())).click()`);
     await waitFor(viewer,`Array.from(document.querySelectorAll('.referenceInfoRow')).some(row=>row.innerText.includes('Inference time')&&row.innerText.includes('78.901 ms'))`,'manual reinspection updates the held inference timing');
     await waitFor(viewer,`(document.querySelector('.inspectionDefectList')||document.querySelector('.oakDefectList'))?.textContent.includes('Manual regression defect')`,'manual reinspection updates held defects');
     assert(await viewer.evaluate(`Array.from(document.querySelectorAll('.referenceInfoRow')).some(row=>row.innerText.includes('Result')&&row.innerText.includes('NOK'))`),'Held lens shows the new manual result');

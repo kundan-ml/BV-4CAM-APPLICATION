@@ -1,4 +1,4 @@
-import type {DatasetSummary,InspectionResult,InspectionHeartbeat,InspectionStreamCursor,LiveInspectionSnapshot,Job,LogRow,RegistrationResult,Sample,StatusSymbolLegend,SystemInfo,StorageRuntime} from '@/types';
+import type {DatasetSummary,InspectionResult,InspectionHeartbeat,InspectionOverlaySettings,InspectionStreamCursor,LiveInspectionSnapshot,Job,LogRow,RegistrationResult,Sample,StatusSymbolLegend,SystemInfo,StorageRuntime} from '@/types';
 import {resolvedPreviewUrl} from './preview-cache';
 import {needsChunkUpload, uploadFolderInChunks, type UploadProgress} from './folder-upload';
 import type {ModelConfiguration,MLModelType} from './ml-model-settings';
@@ -7,8 +7,7 @@ declare global{
 }
 /** Complete machine settings are preserved when PUT replaces the backend object. */
 export type PipelineExecution='all'|'filter'|'parallel';
-export interface MachineSettings extends Record<string,unknown>{
- inspection_pipeline?:('detection'|'classification'|'rule-based')[]|null;
+export interface MachineSettings extends Record<string,unknown>, InspectionOverlaySettings {
  pipeline_execution?:PipelineExecution;
  output_directory?:string;
  inspection_model_type?:'rule-based'|'ml'|'both';
@@ -77,6 +76,7 @@ export const api={
  datasets:async()=>{const rows=await request<DatasetSummary[]>('/datasets');return rows.filter(row=>row.source_type!=='setup-upload'&&!(row.source_type==='upload'&&/^(?:Registration|Focus Check) · Camera Head [1-4]$/.test(row.name)))},samples:(id:string,limit=1000)=>request<{total:number;items:Sample[]}>(`/datasets/${id}/samples?limit=${limit}`),results:(id:string)=>request<{items:InspectionResult[]}>(`/results/${id}?limit=1000`),
  localFolders:(path?:string)=>request<{path:string;parent:string|null;folders:{name:string;path:string}[];truncated:boolean}>(`/datasets/local-folders${path?`?path=${encodeURIComponent(path)}`:''}`),
  loadPath:(path:string,name?:string)=>request<DatasetSummary>('/datasets/from-path',{method:'POST',body:JSON.stringify({path,name})}),
+ uploadZip:(file:File,name?:string)=>{const body=new FormData();body.append('file',file);if(name)body.append('name',name);return request<DatasetSummary>('/datasets/upload-zip',{method:'POST',body})},
  uploadFolder:async(files:FileList,name:string,progress?:UploadProgress)=>{
    const images=Array.from(files).filter(file=>/\.(?:bmp|tiff?)$/i.test(file.name));
    if(!images.length)throw new Error('This folder contains no supported inspection images. Choose a folder with BMP, TIF, or TIFF files.');

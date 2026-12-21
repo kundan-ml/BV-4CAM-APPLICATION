@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,6 +17,7 @@ import {
   ChevronRight,
   CircleAlert,
   Columns3,
+  Crosshair,
   Eye,
   EyeOff,
   Flag,
@@ -36,6 +38,7 @@ import {
   Square,
   Target,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import { API, api, previewUrl, sampleThumbnailUrl, thumbnailUrl } from "@/lib/api";
 import { hardwareApi, type AutomaticCameraRun } from "@/lib/hardware";
@@ -66,7 +69,7 @@ import { InspectionStageResultsButton } from "./InspectionStageResults";
 import { TrendLineWorkspace } from "./TrendLineWorkspace";
 import { useUI } from "./UIProvider";
 import { useSharedInspection } from "./useSharedInspection";
-import {detectionDisplayName,displayFilterFrom,failDefects,lensStatusBadge,matchesDisplayFilter,type DisplayFilter} from '@/lib/inspection-display';
+import {applyDefectOverlapPolicy,detectionDisplayName,displayFilterFrom,failDefects,lensStatusBadge,matchesDisplayFilter,type DisplayFilter} from '@/lib/inspection-display';
 import {calculateInspectionYield} from '@/lib/inspection-yield';
 import {isInspectionError,inspectionResultLabel,inspectionErrorSymbol} from '@/lib/inspection-error';
 import {hasAdministratorAccess} from '@/lib/permissions';
@@ -148,9 +151,13 @@ export function InspectionDashboard({
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [loadedImageSize, setLoadedImageSize] = useState<{key:string;width:number;height:number} | null>(null);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
-  // -1 is the all-defects canvas overview. The panel still highlights its
-  // first row until an operator explicitly focuses a defect.
-  const [selectedDefect, setSelectedDefect] = useState(-1);
+  const [focusedDefect, setFocusedDefect] = useState<Defect | null>(null);
+  const [defectDetails, setDefectDetails] = useState<{
+    anchor: HTMLButtonElement;
+    defect: Defect;
+    imageKey: string;
+    classic: boolean;
+  } | null>(null);
   const [probe, setProbe] = useState<{
     x: number;
     y: number;
@@ -276,13 +283,18 @@ export function InspectionDashboard({
 
   const automaticActive = automaticRun?.status === "starting" || automaticRun?.status === "running";
   const automaticStopping = automaticRun?.status === "stopping";
+  const datasetRunning = job?.status === "running" || job?.status === "queued";
+  const datasetStopping = job?.status === "cancelled" && job.finished_at === null;
   async function changeOperationMode(setup = false) {
-    if (!loggedIn || !automaticRun || modeBusy || automaticStopping) return;
+    if (!loggedIn || modeBusy || automaticStopping || datasetStopping) return;
+    if (!datasetRunning && !automaticRun) return;
     modeActionVersion.current++;
     setModeBusy(true);
     setToast("");
     try {
-      if (setup) {
+      if (datasetRunning && !setup) {
+        await stop();
+      } else if (setup) {
         await api.setMode("SETUP");
         applyAutomaticRun(await hardwareApi.automaticStatus());
       } else if (automaticActive) {
@@ -308,17 +320,19 @@ export function InspectionDashboard({
       setModeBusy(false);
     }
   }
-  const datasetRunning=job?.status==='running'||job?.status==='queued';
   const modeControl = {
-    action: automaticStopping ? "Stopping Automatic" : automaticActive ? "Stop Automatic" : operationMode==='MANUAL'?'Switch to Automatic':datasetRunning?'Inspecting dataset':datasetId&&samples.length?'Inspect dataset':'Start cameras',
-    detail: automaticRun?.status === "starting" ? "Connecting cameras" :
+    action: datasetStopping ? "Stopping inspection" : datasetRunning ? "Stop inspection" : automaticStopping ? "Stopping Automatic" : automaticActive ? "Stop Automatic" : operationMode==='MANUAL'?'Switch to Automatic':datasetId&&samples.length?'Inspect dataset':'Start cameras',
+    detail: datasetStopping ? "Finishing current lens" :
+      datasetRunning ? `${job?.completed ?? 0} / ${job?.total ?? 0} lenses inspected` :
+      automaticRun?.status === "starting" ? "Connecting cameras" :
       automaticRun?.status === "running" ? `Head ${automaticRun.head} · ${automaticRun.completed} inspected` :
-      automaticStopping ? "Finishing current inspection" :
+      automaticStopping ? "Finishing current lens" :
       automaticRun?.status === "failed" ? "Camera inspection stopped" :
-      operationMode === "MANUAL" ? "Return to inspection mode" : datasetRunning?'Dataset inspection active':datasetId&&samples.length?`${samples.length} lenses · uploaded dataset`:"No dataset · live camera acquisition",
-    busy: modeBusy || automaticStopping || !automaticRun || datasetRunning,
+      operationMode === "MANUAL" ? "Return to inspection mode" : datasetId&&samples.length?`${samples.length} lenses · loaded dataset`:"No dataset · live camera acquisition",
+    busy: modeBusy || automaticStopping || datasetStopping || (!automaticRun && !datasetRunning),
+    stopping: datasetRunning || datasetStopping || automaticActive || automaticStopping,
     onClick: () => void changeOperationMode(),
-    onSetup: operationMode === "AUTO" && !automaticActive && !automaticStopping && !datasetRunning
+    onSetup: operationMode === "AUTO" && !automaticActive && !automaticStopping && !datasetRunning && !datasetStopping
       ? () => void changeOperationMode(true) : undefined,
   };
   async function rebuildGlobalHistory(allDatasets: DatasetSummary[], selectNewest = true, reuseMetadata = false) {
@@ -562,7 +576,7 @@ export function InspectionDashboard({
       setResults(sharedInspection.results);
       setCurrent(displayResult?.sample_id || cached.samples[0]?.id || null);
       setSelectedGlobalWt(null);
-      setSelectedDefect(-1);
+      setFocusedDefect(null);
       const latestSample = cached.samples.find(item => item.id === displayResult?.sample_id) || cached.samples[0];
       if (latestSample) setChannel(previous => latestSample.images[previous] ? previous
         : latestSample.images.h ? "h" : Object.keys(latestSample.images)[0] || "h");
@@ -657,16 +671,34 @@ export function InspectionDashboard({
       })
     : "—";
   const dataset = datasets.find((item) => item.id === datasetId);
-  const visibleDefects = useMemo(
-    () =>
-      errorMode === "none"
-        ? []
-        : failDefects(currentResult).filter(
-          (d) => errorMode === "all" || (d.tolerance || "AT") === "AT",
-        ),
-    [currentResult, errorMode],
-  );
-  const toggleDefectFocus = (index: number) => setSelectedDefect(current => current === index ? -1 : index);
+  const sharedDefectGeometry = !!currentResult?.channels.some(item => /dsm.*halcon|dsm-bv/i.test(item.engine));
+  const overlaySettings = info?.settings;
+  const visibleDefects = useMemo(() => {
+    if (errorMode === "none") return [];
+    const defects = failDefects(currentResult).filter(defect => errorMode === "all" || (defect.tolerance || "AT") === "AT");
+    return applyDefectOverlapPolicy(defects, channel, sharedDefectGeometry, overlaySettings, currentResult);
+  }, [currentResult, errorMode, channel, sharedDefectGeometry, overlaySettings]);
+  const selectedDefect = focusedDefect ? visibleDefects.indexOf(focusedDefect) : -1;
+  const selectDefect = (index: number) => setFocusedDefect(visibleDefects[index] ?? null);
+  const openDefectDetails = defectDetails
+    && defectDetails.defect === visibleDefects[selectedDefect]
+    && defectDetails.imageKey === imageSizeKey
+    && defectDetails.classic === prefs.manualSkeleton
+    && prefs.showDetails
+    ? defectDetails : null;
+  const closeDefectDetails = useCallback(() => setDefectDetails(null), []);
+  useEffect(() => {
+    if (defectDetails && !openDefectDetails) closeDefectDetails();
+  }, [defectDetails, openDefectDetails, closeDefectDetails]);
+  const toggleDefectFocus = (index: number, anchor: HTMLButtonElement) => {
+    if (openDefectDetails?.anchor === anchor) {
+      setFocusedDefect(null);
+      closeDefectDetails();
+      return;
+    }
+    selectDefect(index);
+    setDefectDetails({ anchor, defect: visibleDefects[index], imageKey: imageSizeKey, classic: prefs.manualSkeleton });
+  };
   const counts = useMemo(
     () =>
       results.reduce(
@@ -788,6 +820,17 @@ export function InspectionDashboard({
     n: "Diffuse",
     p: "Phase Contrast",
   };
+  const defectDetailsPopup = openDefectDetails && (
+    <SelectedDefectDetails
+      anchor={openDefectDetails.anchor}
+      defect={openDefectDetails.defect}
+      elapsed={currentInferenceTime}
+      legend={statusLegend}
+      channelLabels={channelLabels}
+      errorReason={currentInspectionErrorReason}
+      onClose={closeDefectDetails}
+    />
+  );
   const currentPreviewChannel = sample?.images[channel]
     ? channel
     : sample?.images.h
@@ -824,7 +867,7 @@ export function InspectionDashboard({
   const displayYield = yieldPct;
   const displayNok = nokRate;
   const isRunning =
-    busy || job?.status === "queued" || job?.status === "running";
+    busy || datasetRunning || datasetStopping;
   useEffect(() => {
     if (!datasetId || !sample || isRunning) return;
     const controller = new AbortController();
@@ -868,6 +911,7 @@ export function InspectionDashboard({
     setBusy(true);
     try {
       const j = await api.run(targetDatasetId);
+      setJob(sharedInspectionRef.current?.job?.id === j.id ? sharedInspectionRef.current.job : j);
       setToast(`Inspection ${j.status} · ${j.completed} of ${j.total} lenses`);
       // Every client (including this starter) consumes the exact same stream.
       // Discover fast/finished jobs even if their socket event was missed.
@@ -893,9 +937,11 @@ export function InspectionDashboard({
   async function stop() {
     if (!job || !["queued", "running"].includes(job.status)) return;
     try {
-      setJob(await api.cancel(job.id));
-    } catch (e) {
-      setToast((e as Error).message);
+      const cancelled = await api.cancel(job.id);
+      setJob(previous => previous?.id === cancelled.id && !previous.finished_at ? cancelled : previous);
+      resyncInspection();
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Unable to stop inspection");
     }
   }
   async function inspectSelected() {
@@ -906,7 +952,7 @@ export function InspectionDashboard({
       const r = await api.inspectOne(datasetId, sample.id);
       if (selectionVersion === selectionVersionRef.current) {
         setResults((p) => [...p.filter((x) => x.sample_id !== r.sample_id), r]);
-        setSelectedDefect(-1);
+        setFocusedDefect(null);
       }
       setHeldResult(previous => previous?.datasetId === r.dataset_id && previous.sampleId === r.sample_id
         ? { ...previous, result: r } : previous);
@@ -1028,7 +1074,7 @@ export function InspectionDashboard({
     setHold(true);setHeldResult({datasetId,sampleId:id,result:resultMap.get(id)});
     selectionVersionRef.current += 1;
     setCurrent(id);
-    setSelectedDefect(-1);
+    setFocusedDefect(null);
     const s = samples.find((x) => x.id === id);
     const historyEntry = globalHistory.find(entry => entry.datasetId === datasetId && entry.sample.id === id);
     if (historyEntry) setSelectedGlobalWt(historyEntry.wt);
@@ -1052,7 +1098,7 @@ export function InspectionDashboard({
       setResults(entries.flatMap(row => row.result ? [row.result] : []));
     }
     setCurrent(entry.sample.id);
-    setSelectedDefect(-1);
+    setFocusedDefect(null);
     const available = entry.sample.images;
     if (!available[channel]) setChannel(available.h ? "h" : available.d ? "d" : Object.keys(available)[0] || "h");
   }
@@ -1274,7 +1320,6 @@ export function InspectionDashboard({
         {prefs.manualSkeleton ? (
           <ClassicHeader
             onSwitchUser={()=>{setLoginView("login");setLoginError("");setLoginUser("");setLoginPassword("");setLoginOpen(true)}}
-            onDashboard={inspectionMode?()=>router.push('/dashboard'):undefined}
             onInspection={!inspectionMode?()=>router.push('/'):undefined}
             onImageFilter={()=>window.dispatchEvent(new Event("lens-open-image-filter"))}
             onRegistration={()=>window.dispatchEvent(new Event("lens-open-registration"))}
@@ -1433,7 +1478,7 @@ export function InspectionDashboard({
                 <h2>Current Business mode</h2>
                 {modeControl ? <>
                   <button className={`inspectionModeToggle ${operationMode.toLowerCase()}`} disabled={modeControl.busy||!loggedIn} aria-label={modeControl.action} onClick={modeControl.onClick}>
-                    {automaticActive||automaticStopping?<Square/>:<Play/>}
+                    {modeControl.stopping?<Square/>:<Play/>}
                     <span><b>{modeControl.action}</b><small>{modeControl.detail}</small></span>
                   </button>
                   {modeControl.onSetup&&<button className="inspectionModeSetup" disabled={modeControl.busy||!loggedIn} onClick={modeControl.onSetup}>Switch to Setup</button>}
@@ -1508,13 +1553,13 @@ export function InspectionDashboard({
               sample={sample}
               channel={channel}
               defects={visibleDefects}
-              sharedDefectGeometry={currentResult?.channels.some(item=>/dsm.*halcon|dsm-bv/i.test(item.engine))}
+              sharedDefectGeometry={sharedDefectGeometry}
               onChannel={setChannel}
               labels={channelLabels}
               hold={hold}
               onHold={toggleLensHold}
               selectedDefect={selectedDefect}
-              onSelectDefect={setSelectedDefect}
+              onSelectDefect={selectDefect}
               bottomLensOffset={bottomLensOffset}
               onProbe={setProbe}
               onDimensions={onImageDimensions}
@@ -1593,22 +1638,47 @@ export function InspectionDashboard({
               </div>
               <div className="inspectionDefectList">
                 {visibleDefects.length ? (
-                  visibleDefects.map((d, i) => { const configured = defectSymbol(d.name), failedInspection = /^inspection error\b/i.test(d.name); return (
-                    <button
-                      className={i === selectedDefect ? "selected" : ""}
-                      key={`${d.name}-${i}`}
-                      onClick={() => toggleDefectFocus(i)}
-                    >
-                      <i className="configuredDefectSymbol" style={{ backgroundColor: configured.color }}>{configured.symbol}</i>
-                      <span>
-                        <b>{detectionDisplayName(d.name,statusLegend)}</b>
-                        <small title={failedInspection ? currentInspectionErrorReason : undefined}>
-                          {failedInspection ? "Image could not be inspected" : defectLocationLabel(d) ||
-                            `${Math.round(d.confidence * 100)}% confidence`}
-                        </small>
-                      </span>
-                    </button>
-                  )})
+                  visibleDefects.map((defect, index) => {
+                    const configured = defectSymbol(defect.name);
+                    const name = detectionDisplayName(defect.name, statusLegend);
+                    const location = defectLocationLabel(defect);
+                    const size = defectSizeLabel(defect);
+                    const error = /^inspection error\b/i.test(defect.name)
+                      ? currentInspectionErrorReason || "Image could not be inspected"
+                      : undefined;
+                    const tooltip = [
+                      name,
+                      error,
+                      location && `Location: ${location}`,
+                      !error && `Confidence: ${(defect.confidence * 100).toFixed(1)}%`,
+                      !error && defect.severity && `Severity: ${defect.severity}`,
+                      defect.channel && `Illumination: ${channelLabels[defect.channel] || defect.channel}`,
+                      defect.tolerance && `Tolerance: ${defect.tolerance}`,
+                      size && `Size: ${size}`,
+                      currentInferenceTime !== "—" && `Lens inference: ${currentInferenceTime}`,
+                    ].filter(Boolean).join("\n");
+                    const initials = /^ML\s*:/i.test(defect.name)
+                      ? defect.name.slice(defect.name.indexOf(":") + 1).trim()
+                      : defectInitials(name);
+                    return (
+                      <button
+                        className={index === selectedDefect ? "selected" : ""}
+                        key={`${defect.name}-${index}`}
+                        aria-label={name}
+                        aria-pressed={index === selectedDefect}
+                        aria-haspopup="dialog"
+                        aria-expanded={index === selectedDefect && !!openDefectDetails}
+                        title={tooltip}
+                        onClick={event => toggleDefectFocus(index, event.currentTarget)}
+                      >
+                        <i aria-hidden="true" className="configuredDefectSymbol" style={{ backgroundColor: configured.color }}>{configured.symbol}</i>
+                        <span className="inspectionDefectSummary">
+                          <CompactDefectName name={name} initials={initials || name} />
+                          {location && <small className="inspectionDefectLocation">{location}</small>}
+                        </span>
+                      </button>
+                    );
+                  })
                 ) : (
                   <div className="inspectionNoDefect">
                     <CircleAlert />
@@ -1616,24 +1686,16 @@ export function InspectionDashboard({
                   </div>
                 )}
               </div>
-              <SelectedDefectDetails defect={visibleDefects[selectedDefect]} elapsed={currentInferenceTime} legend={statusLegend}/>
-              {/* <div className="inspectionDetailBox">
-                <small>Defect details</small>
-                <p>
-                  {visibleDefects[selectedDefect]?.name
-                    ? `${visibleDefects[selectedDefect].name} detected on ${channelLabels[visibleDefects[selectedDefect].channel || channel] || channel}.`
-                    : "Select a detected defect to inspect its details."}
-                </p>
-              </div> */}
-              <div className="inspectionLensActions">
-                <button onClick={snap} disabled={!sample || snapshotBusy}>
-                  <Camera />
-                  Lens snapshot
+              {defectDetailsPopup}
+              <div className="inspectionLensActions" role="group" aria-label="Lens actions">
+                <button onClick={snap} disabled={!sample || snapshotBusy} title="Lens snapshot" aria-label="Lens snapshot">
+                  <Camera aria-hidden="true" /> Snapshot
                 </button>
-                <button onClick={openLensInFocus} disabled={!sample||!loggedIn}><Target />Focus Check</button>
-                <button onClick={inspectSelected} disabled={!sample || busy}>
-                  <Target />
-                  Inspect selected
+                <button onClick={openLensInFocus} disabled={!sample || !loggedIn} title="Focus Check" aria-label="Focus Check">
+                  <Crosshair aria-hidden="true" /> Focus
+                </button>
+                <button onClick={inspectSelected} disabled={!sample || busy} title="Inspect selected lens" aria-label="Inspect selected">
+                  <Target aria-hidden="true" /> Inspect
                 </button>
               </div>
             </section>
@@ -2067,13 +2129,13 @@ export function InspectionDashboard({
             sample={sample}
             channel={channel}
             defects={visibleDefects}
-            sharedDefectGeometry={currentResult?.channels.some(item=>/dsm.*halcon|dsm-bv/i.test(item.engine))}
+            sharedDefectGeometry={sharedDefectGeometry}
             onChannel={setChannel}
             labels={channelLabels}
             hold={hold}
             onHold={toggleLensHold}
             selectedDefect={selectedDefect}
-            onSelectDefect={setSelectedDefect}
+            onSelectDefect={selectDefect}
             bottomLensOffset={bottomLensOffset}
             onProbe={setProbe}
             onDimensions={onImageDimensions}
@@ -2186,7 +2248,10 @@ export function InspectionDashboard({
                           : "defectItem"
                       }
                       key={`${d.name}-${i}`}
-                      onClick={() => toggleDefectFocus(i)}
+                      aria-pressed={i === selectedDefect}
+                      aria-haspopup="dialog"
+                      aria-expanded={i === selectedDefect && !!openDefectDetails}
+                      onClick={event => toggleDefectFocus(i, event.currentTarget)}
                     >
                       <i className="configuredDefectSymbol" style={{ backgroundColor: configured.color }}>{configured.symbol}</i>
                       <span>
@@ -2196,7 +2261,6 @@ export function InspectionDashboard({
                             `${d.tolerance || "AT"} · ${(d.confidence * 100).toFixed(1)}%`}
                         </small>
                       </span>
-                      <em className="configuredDefectTag" style={{ backgroundColor: configured.color }}>{configured.label}</em>
                     </button>
                   )})
                 ) : (
@@ -2206,7 +2270,7 @@ export function InspectionDashboard({
                   </div>
                 )}
               </div>
-              <SelectedDefectDetails defect={visibleDefects[selectedDefect]} elapsed={currentInferenceTime} legend={statusLegend}/>
+              {defectDetailsPopup}
             </section>
           )}
         </div>
@@ -2518,16 +2582,131 @@ function InfoRow({
   );
 }
 
-function SelectedDefectDetails({defect,elapsed,legend}:{defect?:Defect;elapsed:string;legend:StatusSymbolLegend|null}){
-  if(!defect)return null;
-  const size=typeof defect.size_px==='number'&&Number.isFinite(defect.size_px)?`${defect.size_px.toLocaleString(undefined,{maximumFractionDigits:2})} px`:null;
-  return <div className="inspectionSelectedDefect" aria-label="Selected defect details">
-    <strong>{detectionDisplayName(defect.name,legend)}</strong>
-    {defect.tolerance&&<span>Tolerance <b>{defect.tolerance}</b></span>}
-    {size&&<span>Size <b>{size}</b></span>}
-    {defect.position_text&&<span>Position <b>{defect.position_text}</b></span>}
-    {elapsed!=='—'&&<span title={INFERENCE_TIMING_DESCRIPTION}>Lens inference <b>{elapsed}</b></span>}
-  </div>;
+function CompactDefectName({ name, initials }: { name: string; initials: string }) {
+  const container = useRef<HTMLSpanElement>(null);
+  const probe = useRef<HTMLElement>(null);
+  const [abbreviated, setAbbreviated] = useState(false);
+  useEffect(() => {
+    const row = container.current;
+    const fullName = probe.current;
+    if (!row || !fullName) return;
+    const measure = () => setAbbreviated(fullName.offsetWidth > row.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    observer.observe(fullName);
+    return () => observer.disconnect();
+  }, [name]);
+
+  return (
+    <span className="inspectionDefectName" ref={container}>
+      <b className="inspectionDefectProbe" ref={probe} aria-hidden="true">{name}</b>
+      <b className="inspectionDefectLabel">{abbreviated ? initials : name}</b>
+    </span>
+  );
+}
+
+function defectSizeLabel(defect: Defect) {
+  const pixels = defect.size_px;
+  return typeof pixels === "number" && Number.isFinite(pixels)
+    ? `${pixels.toLocaleString(undefined, { maximumFractionDigits: 2 })} px`
+    : null;
+}
+
+function SelectedDefectDetails({
+  anchor, defect, elapsed, legend, channelLabels, errorReason, onClose,
+}: {
+  anchor: HTMLButtonElement;
+  defect: Defect;
+  elapsed: string;
+  legend: StatusSymbolLegend | null;
+  channelLabels: Record<string, string>;
+  errorReason?: string;
+  onClose: () => void;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const closeAndRestoreFocus = useCallback(() => {
+    anchor.focus({ preventScroll: true });
+    onClose();
+  }, [anchor, onClose]);
+
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    element.showPopover();
+
+    const position = () => {
+      const row = anchor.getBoundingClientRect();
+      const { width, height } = element.getBoundingClientRect();
+      const gap = 8;
+      const maxLeft = document.documentElement.clientWidth - width - gap;
+      const maxTop = document.documentElement.clientHeight - height - gap;
+      const fitsLeft = row.left >= width + gap * 2;
+      const fitsRight = row.right + gap <= maxLeft;
+      const left = fitsLeft ? row.left - width - gap : fitsRight ? row.right + gap : row.right - width;
+      const above = row.top - height - gap;
+      const top = fitsLeft || fitsRight ? row.top : above >= gap ? above : row.bottom + gap;
+      element.style.left = `${Math.max(gap, Math.min(left, maxLeft))}px`;
+      element.style.top = `${Math.max(gap, Math.min(top, maxTop))}px`;
+    };
+    position();
+    closeButton.current?.focus({ preventScroll: true });
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !anchor.contains(event.target) && !element.contains(event.target)) onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndRestoreFocus();
+    };
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      element.hidePopover();
+    };
+  }, [anchor, closeAndRestoreFocus, onClose]);
+
+  const name = detectionDisplayName(defect.name, legend);
+  const size = defectSizeLabel(defect);
+  const location = defectLocationLabel(defect);
+  const failed = /^inspection error\b/i.test(defect.name);
+  const measurements: [string, string | false | null | undefined][] = [
+    ["Location", location],
+    ["Illumination", defect.channel && (channelLabels[defect.channel] || defect.channel)],
+    ["Confidence", !failed && `${(defect.confidence * 100).toFixed(1)}%`],
+    ["Severity", !failed && defect.severity],
+    ["Tolerance", defect.tolerance],
+    ["Size", size],
+    ["Lens inference", elapsed !== "—" && elapsed],
+  ];
+  return (
+    <div ref={panel} popover="manual" className="inspectionSelectedDefect" role="dialog" aria-label={`${name} details`}>
+      <div className="inspectionSelectedDefectHead">
+        <strong>{name}</strong>
+        <button ref={closeButton} type="button" onClick={closeAndRestoreFocus} aria-label="Close defect details">
+          <X aria-hidden="true" />
+        </button>
+      </div>
+      {failed && <p>{errorReason || "Image could not be inspected"}</p>}
+      <dl>
+        {measurements.map(([label, value]) => value && (
+          <div key={label} title={label === "Lens inference" ? INFERENCE_TIMING_DESCRIPTION : undefined}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
 }
 
 function defectLocationLabel(defect: {position_text?:string;bbox_xywh_norm?:number[]}) {

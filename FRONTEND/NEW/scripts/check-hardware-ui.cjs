@@ -14,7 +14,7 @@ const errors=[],mutations=[];
 let chrome,browser,tab,image,sequence=0,role='Service';
 let headInspections=0,headInFlight=0,heldInspection=null,failHeadInspection=false;
 let focusCaptures=0;
-let stationMode='SETUP',modeDataset=false;
+let stationMode='SETUP',modeDataset=false,modeJob=null,modeSequence=0,loadedPath='';
 let idleSeconds=1800;
 const recipes=[];let recipeReads=0;
 const diagnostics={generated_at:new Date().toISOString(),application:{service:'BV 4CAM',backend_version:'3',python_version:'3.12',platform:'fixture',architecture:'x64',uptime_seconds:120},pipeline:{order:['detection'],execution:'all',ready:true,stages:[{model:'detection',selected:true,status:'ready',configuration_valid:true,model_file_present:true,runtime_available:true,channels:['n'],device:'cpu',revision:'fixture',message:'Configured. Loading is verified during real inference.'},{model:'classification',selected:false,status:'unavailable',configuration_valid:false,channels:['h'],message:'Model file not configured.'},{model:'rule-based',selected:false,status:'unverified',configuration_valid:true,channels:['h','d','n','p'],message:'Actual runtime validation is required.'}]},inference:{active_frames:0,resetting:false,cleanup_error:false,lanes:{ml:{workers:1,capacity:2,submitted:12,completed:12,failed:0,running:0,queued:0,waiting:0,last_execution_ms:25.2,last_queue_ms:0.3}}},recording:{active:true,scheduled:false,queue_available:true,pending_lenses:2,failed_lenses:1,queue_capacity:256,saved_lenses:10,saved_images:40,last_saved_at:new Date().toISOString()},storage:[{purpose:'data',path:'/fixture/data',exists:true,is_directory:true,writable:true,free_bytes:100*1024**3,total_bytes:256*1024**3,free_percent:39,reserve_bytes:1024**3,status:'ready',message:'Storage is available.'}],hardware:{camera_connections:4,production_trigger_ready:false,acquisition_mode:'manual commissioning'},warnings:[]};
@@ -44,7 +44,7 @@ async function fixture(event){
   let body={};
   let binary=false;
   let responseCode=200;
-  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/auth/activity')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings')||(process.argv.includes('--mode-only')&&(route.endsWith('/system/mode')||route.endsWith('/inspect/mode-fixture/run')))||(process.argv.includes('--workstation-only')&&(route.includes('/inspection-recipes')||route.startsWith('/api/backend/diagnostics/')||route.startsWith('/api/backend/maintenance/')||route.endsWith('/auth/password'))),'Only owned fixture mutations are expected')}
+  if(!['GET','HEAD','OPTIONS'].includes(method)){mutations.push({route,method});assert(route.includes('/hardware')||route.endsWith('/auth/activity')||route.endsWith('/setup/focus/live/1')||route.endsWith('/system/settings')||(process.argv.includes('--mode-only')&&(route.endsWith('/system/mode')||(route.endsWith('/inspect/mode-fixture/run')||route.endsWith('/jobs/mode-job/cancel')||route.endsWith('/datasets/from-path'))))||(process.argv.includes('--workstation-only')&&(route.includes('/inspection-recipes')||route.startsWith('/api/backend/diagnostics/')||route.startsWith('/api/backend/maintenance/')||route.endsWith('/auth/password'))),'Only owned fixture mutations are expected')}
   if(route.endsWith('/hardware')){if(method==='PUT')inventory.config=JSON.parse(event.request.postData);body=inventory}
   else if(route.endsWith('/hardware/profiles'))body={profiles:[{id:'fixture-head',name:'4-camera setup · Head 1',cameras:headCameras,network_reference:[]}]};
   else if(route.endsWith('/heads/1/connect')){inventory.connected=Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]));body=inventory}
@@ -70,7 +70,19 @@ async function fixture(event){
   else if(modeDataset&&route.endsWith('/datasets'))body=[{id:'mode-fixture',name:'Uploaded fixture',created_at:new Date().toISOString(),source_type:'upload',sample_count:1,image_count:1,channels:{h:1},categories:{fixture:1}}];
   else if(modeDataset&&route.endsWith('/datasets/mode-fixture/samples'))body={total:1,items:[{id:'mode-lens',base_name:'Lens',position:1,wt_index:1,category:'fixture',metadata:{},images:{h:{channel:'h',filename:'lens.h.bmp',relative_path:'lens.h.bmp',absolute_path:'fixture'}}}]};
   else if(modeDataset&&route.endsWith('/results/mode-fixture'))body={items:[]};
-  else if(modeDataset&&route.endsWith('/inspect/mode-fixture/run'))body={id:'mode-job',dataset_id:'mode-fixture',status:'completed',total:1,completed:1,started_at:new Date().toISOString(),finished_at:new Date().toISOString(),summary:{}};
+  else if(route.endsWith('/datasets/from-path')&&process.argv.includes('--mode-only')){
+    loadedPath=JSON.parse(event.request.postData).path;
+    body={id:'mode-fixture',sample_count:1};
+  }
+  else if(modeDataset&&route.endsWith('/inspect/mode-fixture/run')){
+    modeJob={id:'mode-job',dataset_id:'mode-fixture',status:'running',total:1,completed:0,started_at:new Date().toISOString(),finished_at:null,summary:{}};
+    modeSequence++;body=modeJob;
+  }
+  else if(route.endsWith('/jobs/mode-job/cancel')){
+    modeJob={...modeJob,status:'cancelled'};
+    modeSequence++;body=modeJob;
+    setTimeout(()=>{modeJob={...modeJob,finished_at:new Date().toISOString()};modeSequence++;},800);
+  }
   else if(route.endsWith('/hardware/automatic')){assert.equal(method,'GET','Mode changes must not start cameras');body={status:'idle',mode:stationMode,completed:0,head:null,error:null}}
   else if(route.endsWith('/system/info'))body={app:'Fixture',version:'3',mode:stationMode,bridge:'fixture-offline',settings:config,session:{username:'fixture',role,logged_in:true}};
   else if(route.endsWith('/system/settings')){if(method==='PUT')Object.assign(config,JSON.parse(event.request.postData));body=config}
@@ -97,7 +109,7 @@ async function fixture(event){
   else if(route.endsWith('/maintenance/retention'))body={mode:'preview-only',older_than_days:30,cutoff:new Date().toISOString(),eligible:[{dataset_id:'old-fixture',created_at:'2026-01-01T00:00:00Z',sample_count:16,image_count:64,result_count:16,managed_bytes:1024,external_inputs_retained:true}],dataset_count:1,managed_bytes:1024,warnings:['No files were deleted.'],invalid_catalogs:0};
   else if(route==='/api/ui-config/access')body={canCustomize:false,loggedIn:true,role};
   else if(route==='/api/ui-config')body={manualSkeleton:true,theme:'graphite'};
-  else if(route.endsWith('/inspection/live'))body={type:'snapshot',stream_id:'fixture',sequence:0,current_job_id:null,job:null,results:[]};
+  else if(route.endsWith('/inspection/live'))body={type:'snapshot',stream_id:'fixture',sequence:modeSequence,current_job_id:modeJob?.id||null,job:modeJob,results:[]};
   else if(route.endsWith('/datasets')||route.endsWith('/system/capabilities'))body=[];
   else if(route.endsWith('/logs'))body={items:[]};
   else if(route.endsWith('/config/image-filters'))body={error_classes:[]};
@@ -125,7 +137,7 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
   tab.on('Runtime.exceptionThrown',value=>errors.push(value.exceptionDetails.exception?.description||value.exceptionDetails.text));
   tab.on('Fetch.requestPaused',event=>fixture(event).catch(error=>errors.push(String(error))));
   await tab.send('Runtime.enable');await tab.send('Page.enable');await tab.send('Fetch.enable',{patterns:[{urlPattern:'*/api/*'}]});
-  await tab.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.WebSocket=class extends EventTarget{static OPEN=1;static CLOSED=3;constructor(){super();this.readyState=3}close(){}send(){}}`});
+  await tab.send('Page.addScriptToEvaluateOnNewDocument',{source:`const NativeWebSocket=window.WebSocket;window.WebSocket=class extends EventTarget{static OPEN=1;static CLOSED=3;constructor(url,protocols){super();if(!String(url).endsWith('/ws/inspection'))return new NativeWebSocket(url,protocols);this.readyState=3}close(){}send(){}}`});
   await tab.send('Emulation.setDeviceMetricsOverride',{width:1366,height:768,deviceScaleFactor:1,mobile:false});
   if(process.argv.includes('--remaining-features')){
     inventory={...inventory,config:{...inventory.config,cameras:headCameras},connected:Object.fromEntries(headCameras.map(item=>[item.id,cameraState(item)]))};
@@ -184,7 +196,22 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
     assert(!mutations.some(item=>item.route.endsWith('/hardware/automatic')),'Mode switching never triggers cameras');assert.deepEqual(errors,[]);
     modeDataset=true;await tab.send('Page.navigate',{url:base});
     await waitFor(`document.querySelector('[aria-label="Inspect dataset"]')`,'loaded dataset inspection action');await evaluate(`document.querySelector('[aria-label="Inspect dataset"]').click()`);
-    await waitFor(`${JSON.stringify(true)}&&document.body.textContent.includes('Inspection completed')`,'dataset inference acknowledged');
+    await waitFor(`document.querySelector('[aria-label="Stop inspection"]')?.disabled===false`,'running dataset can be stopped from the same control');
+    await evaluate(`document.querySelector('[aria-label="Stop inspection"]').click()`);
+    await waitFor(`document.querySelector('[aria-label="Stopping inspection"]')?.disabled===true`,'current lens is draining');
+    await waitFor(`document.querySelector('[aria-label="Inspect dataset"]')?.disabled===false`,'inspection can restart after the current lens finishes');
+    assert.equal(mutations.filter(item=>item.route.endsWith('/jobs/mode-job/cancel')).length,1);
+    assert.equal(await evaluate(`Array.from(document.querySelectorAll('.sharedClassicHeader button')).some(button=>button.textContent==='Dashboard')`),false);
+    await click('Switch to Setup','.inspectionControlBlock');
+    await waitFor(`document.querySelector('[aria-label="Switch to Automatic"]')`,'setup selected before importing');
+    await click('Dataset','.sharedClassicHeader');
+    await waitFor(`document.querySelector('#dataset-folder-path')`,'simplified dataset loader');
+    const fileUrl='file:///D:/Vision%20Data/Lot%201';
+    await evaluate(`(()=>{const field=document.querySelector('#dataset-folder-path');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,${JSON.stringify(fileUrl)});field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await evaluate(`document.querySelector('.datasetImportDialog form').requestSubmit()`);
+    await waitFor(`!document.querySelector('.datasetImportDialog')`,'file URL loaded');
+    assert.equal(loadedPath,'D:\\Vision Data\\Lot 1');
+
     assert.equal(mutations.filter(item=>item.route.endsWith('/inspect/mode-fixture/run')).length,1);assert(!mutations.some(item=>item.route.endsWith('/hardware/automatic')));assert.deepEqual(errors,[]);
     console.log('PASS Setup/Automatic: unsaved edits protected, settings applied, camera-independent switch, Classic/Modern Inspection controls and uploaded dataset inference.');return;
   }
@@ -195,10 +222,11 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
     await input('.workstationRecipeForm input','Production check');await click('Save current','.workstationTools');await waitFor(`document.querySelector('.workstationRecipe h4')?.textContent==='Production check'`,'recipe saved');
     await click('Preview','.workstationTools');await waitFor(`document.querySelector('.workstationDeleteConfirm')`,'recipe differences');await click('Activate recipe','.workstationTools');await waitFor(`document.querySelector('.workstationStatus').textContent.includes('activated')`,'recipe activated');assert.deepEqual(config.inspection_pipeline,['detection']);
     await click('Health & storage','.workstationToolTabs');await waitFor(`document.querySelector('.workstationMetrics')`,'diagnostics loaded');
+    await click('Models','.workstationDetailTabs');
     assert.equal(await evaluate(`document.querySelectorAll('.workstationModelHealth article').length`),3);
-    await click('Test write access','.workstationTools');await waitFor(`document.querySelector('.workstationTools').textContent.includes('Write checks passed')`,'storage validated');
-    await click('Retry failed recordings','.workstationTools');await waitFor(`document.querySelector('.workstationTools').textContent.includes('queued for retry')`,'recordings retried');
-    await click('Preview older data','.workstationTools');await waitFor(`document.querySelector('.workstationRetentionItems')?.textContent.includes('old-fixture')`,'retention preview');
+    await click('Storage','.workstationDetailTabs');await click('Test write access','.workstationTools');await waitFor(`document.querySelector('.workstationTools').textContent.includes('Write checks passed')`,'storage validated');
+    await click('Overview','.workstationDetailTabs');await click('Retry failed recordings','.workstationTools');await waitFor(`document.querySelector('.workstationTools').textContent.includes('queued for retry')`,'recordings retried');
+    await click('Retention','.workstationDetailTabs');await click('Preview older data','.workstationTools');await waitFor(`document.querySelector('.workstationRetentionItems')?.textContent.includes('old-fixture')`,'retention preview');
     for(const classic of [true,false])for(const theme of ['graphite','premium-white']){
       await appearance(theme,classic);
       for(const [width,height] of [[1920,1080],[1366,768],[1280,720]]){
@@ -209,6 +237,7 @@ async function appearance(theme,classic){await evaluate(`(()=>{const prefs=JSON.
       }
     }
     await click('History & reports','.workstationToolTabs');await waitFor(`document.querySelector('.workstationHistoryTable tbody tr')`,'history loaded');
+    await click('Filters','.workstationDetailTabs');
     await evaluate(`(()=>{const select=document.querySelector('.workstationHistoryFilters select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'NOK');select.dispatchEvent(new Event('change',{bubbles:true}));})()`);await click('Search','.workstationTools');await waitFor(`document.querySelector('.workstationHistoryTable').textContent.includes('NonCircular')`,'filtered history');
     assert.equal(await evaluate(`document.querySelector('.workstationHistoryTable tbody tr .workstationBadge').textContent`),'NOK');
     await click('Metadata backup','.workstationToolTabs');await waitFor(`document.querySelector('.workstationBackupActions')`,'backup controls');

@@ -22,6 +22,7 @@ class SystemSettings(BaseModel):
         list[Literal["detection", "classification", "rule-based"]] | None
     ) = Field(default=None, min_length=1, max_length=3)
     pipeline_execution: PipelineExecution = "all"
+    defect_overlay_overlap: Literal["show-both", "prefer-last"] = "show-both"
 
     @field_validator("inspection_pipeline")
     @classmethod

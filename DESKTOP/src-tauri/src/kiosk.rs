@@ -60,6 +60,13 @@ pub fn administrator_signed_in(port: u16, ticket: &str) -> bool {
 pub const SHORTCUT_GUARD: &str = r#"
 // Only the application webview is affected: no global keyboard hooks.
 window.addEventListener('keydown', (event) => {
+  const target = event.target;
+  const editable = target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLInputElement && /^(?:text|search|url|password|email|tel|number)$/.test(target.type)) ||
+    (target instanceof HTMLElement && target.isContentEditable);
+  if (editable && !event.altKey && (event.ctrlKey || event.metaKey) &&
+      (!event.shiftKey || /^v$/i.test(event.key)) &&
+      /^(?:a|c|v|x)$/i.test(event.key)) return;
   if (event.ctrlKey || event.altKey || event.metaKey || event.key === 'Escape' || /^F(?:[1-9]|1[0-2])$/.test(event.key)) {
     event.preventDefault();
     event.stopImmediatePropagation();

@@ -1,7 +1,29 @@
+[CmdletBinding()]
+param(
+    [string]$DeploymentFolder,
+    [string]$MLWheelhouse
+)
+
 $ErrorActionPreference = 'Stop'
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    if ($DeploymentFolder) {
+        $DeploymentFolder = [IO.Path]::GetFullPath($DeploymentFolder)
+        if (Test-Path -LiteralPath $DeploymentFolder) {
+            throw 'Choose a new deployment folder to preserve existing releases.'
+        }
+        if (!(Test-Path -LiteralPath 'ML-ASSETS/models/ml/epoch49.pt')) {
+            throw 'Build a deployment folder from the Windows source handoff containing ML-ASSETS.'
+        }
+    }
+    if ($MLWheelhouse) {
+        $MLWheelhouse = (Resolve-Path -LiteralPath $MLWheelhouse).Path
+        if (!(Test-Path -LiteralPath (Join-Path $MLWheelhouse 'classification-cpu') -PathType Container) -or
+            !(Get-ChildItem -LiteralPath $MLWheelhouse -Directory -Filter 'detection-*')) {
+            throw 'The wheelhouse must contain matching Windows detection and classification wheels.'
+        }
+    }
     $tools = Join-Path $PSScriptRoot 'build-cache/toolchains'
     $cachedNode = Join-Path $tools 'node-v22.22.0-win-x64/node.exe'
     $node = if (Test-Path -LiteralPath $cachedNode) {
@@ -45,6 +67,7 @@ try {
     $python = Join-Path $PSScriptRoot 'build-cache/windows-build-venv/Scripts/python.exe'
     $env:NEXT_TELEMETRY_DISABLED = '1'
     $buildArgs = @('scripts/build_desktop.py', '--target', 'windows', '--node', $node)
+    $buildStarted = [DateTime]::UtcNow
     if ((Test-Path -LiteralPath $python) -and
         (Test-Path -LiteralPath 'build-cache/windows-build-venv/Lib/site-packages/PyInstaller') -and
         (Test-Path -LiteralPath 'FRONTEND/NEW/node_modules/next') -and
@@ -58,7 +81,26 @@ try {
             & py -3.12 @buildArgs
         }
     }
-    exit $LASTEXITCODE
+    $buildExit = $LASTEXITCODE
+    if ($buildExit -ne 0) { exit $buildExit }
+    if ($DeploymentFolder) {
+        $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PSScriptRoot 'DESKTOP/src-tauri/target' }
+        $installer = Get-ChildItem -LiteralPath (Join-Path $target 'release/bundle/nsis') -File -Filter '*-setup.exe' |
+            Where-Object { $_.LastWriteTimeUtc -ge $buildStarted } |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if (!$installer) { throw 'No fresh Windows installer was found after the build.' }
+        New-Item -ItemType Directory -Path $DeploymentFolder | Out-Null
+        Copy-Item -LiteralPath $installer.FullName -Destination $DeploymentFolder
+        foreach ($file in @('Setup-ML-Windows.ps1','WINDOWS_HANDOFF.md','BACKEND/requirements-ml.txt','BACKEND/requirements-classification.txt')) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $DeploymentFolder
+        }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ML-ASSETS') -Destination $DeploymentFolder -Recurse
+        if ($MLWheelhouse) {
+            Copy-Item -LiteralPath $MLWheelhouse -Destination (Join-Path $DeploymentFolder 'ML-Wheels') -Recurse
+        }
+        Write-Host "Windows deployment folder: $DeploymentFolder"
+    }
+    exit 0
 } finally {
     Pop-Location
 }

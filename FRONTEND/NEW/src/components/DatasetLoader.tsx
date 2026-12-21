@@ -2,112 +2,151 @@
 
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {FolderInput,FolderUp,Loader2,X,Folder} from 'lucide-react';
+import {Clipboard,FolderOpen,FolderUp,Loader2,X} from 'lucide-react';
 import {api} from '@/lib/api';
+import {datasetFolderPath,readDatasetZip} from '@/lib/dataset-source';
 import {BackendFolderPicker} from './FilterPickerDialog';
+import './dataset-loader.css';
 
 export function DatasetLoader({open,onClose,onLoaded}:{open:boolean;onClose:()=>void;onLoaded:(id:string)=>void}){
-  const[path,setPath]=useState('');
-  const[name,setName]=useState('Inspection lot');
-  const[busy,setBusy]=useState(false);
-  const[err,setErr]=useState('');
-  const[uploadPercent,setUploadPercent]=useState<number|null>(null);
-  const[source,setSource]=useState<'server'|'upload'>('server');
-  const[folders,setFolders]=useState<Awaited<ReturnType<typeof api.localFolders>>|null>(null);
-  const[browsing,setBrowsing]=useState(false);
-  const[folderBusy,setFolderBusy]=useState(false);
-  const[folderError,setFolderError]=useState('');
-  const inputRef=useRef<HTMLInputElement>(null);
+  const [path,setPath]=useState('');
+  const [name,setName]=useState('Inspection lot');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [progress,setProgress]=useState<number|null>(null);
+  const [source,setSource]=useState<'server'|'upload'>('server');
+  const [folders,setFolders]=useState<Awaited<ReturnType<typeof api.localFolders>>|null>(null);
+  const [browsing,setBrowsing]=useState(false);
+  const [folderBusy,setFolderBusy]=useState(false);
+  const [folderError,setFolderError]=useState('');
+  const pathRef=useRef<HTMLInputElement>(null);
+  const uploadRef=useRef<HTMLInputElement>(null);
 
   useEffect(()=>{
-    if(!open)return;
-    const close=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy)onClose()};
+    if (!open) return;
+    pathRef.current?.focus();
+    function selected(event:Event) {
+      const {path:folder,error:problem}=(event as CustomEvent<{path?:string;error?:string}>).detail;
+      setFolderBusy(false);
+      if (folder) setPath(folder);
+      if (problem) setError(problem);
+    }
+    window.addEventListener('bv4cam-dataset-folder', selected);
+    return ()=>window.removeEventListener('bv4cam-dataset-folder', selected);
+  },[open]);
+
+  useEffect(()=>{
+    if (!open) return;
+    const close=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy&&!browsing&&!folderBusy)onClose()};
     window.addEventListener('keydown',close);
-    return()=>window.removeEventListener('keydown',close);
-  },[open,busy,onClose]);
+    return ()=>window.removeEventListener('keydown',close);
+  },[open,busy,browsing,folderBusy,onClose]);
 
   if(!open||typeof document==='undefined')return null;
 
-  async function browse(folder?:string){
-    setBrowsing(true);setFolderBusy(true);setFolderError('');
-    try{const listing=await api.localFolders(folder);setFolders(listing);}
-    catch(error){setFolderError(error instanceof Error?error.message:'Cannot browse the backend folder. You can enter its path directly.');}
-    finally{setFolderBusy(false);}
+  async function browseServer(folder?:string){
+    setBrowsing(true);
+    setFolderBusy(true);
+    setFolderError('');
+    try { setFolders(await api.localFolders(folder)); }
+    catch(cause) { setFolderError(cause instanceof Error ? cause.message : 'Cannot read backend folders.'); }
+    finally { setFolderBusy(false); }
+  }
+
+  function browse(){
+    setError('');
+    if(window.__BV4CAM_DESKTOP_TOOLS__===true){
+      setFolderBusy(true);
+      window.location.href='bv4cam-desktop://dataset-folder/';
+      return;
+    }
+    // Start at the backend roots so the operator can choose a different drive.
+    void browseServer();
+  }
+
+  async function paste(){
+    try{
+      setPath(await navigator.clipboard.readText());
+      setError('');
+    }catch{
+      setError('Paste into the folder field with Ctrl+V.');
+    }
+    pathRef.current?.focus();
+  }
+
+  async function importDataset(load:()=>Promise<{id:string;sample_count:number}>){
+    setBusy(true);
+    setError('');
+    try{
+      const dataset=await load();
+      if(!dataset.sample_count)throw new Error('No supported inspection images were found.');
+      onLoaded(dataset.id);
+      onClose();
+    }catch(cause){
+      setError(cause instanceof Error ? cause.message : 'Unable to load the dataset.');
+    }finally{
+      setBusy(false);
+      setProgress(null);
+      if(uploadRef.current)uploadRef.current.value='';
+    }
   }
 
   async function loadPath(){
-    setUploadPercent(null);
-    setBusy(true);setErr('');
-    try{
-      const d=await api.loadPath(path.trim(),name);
-      onLoaded(d.id);
-      onClose();
-    }catch(e){
-      setErr((e as Error).message);
-    }finally{
-      setBusy(false);
-    }
+    const value=path.trim();
+    setProgress(null);
+    await importDataset(async()=>{
+      if(/^https?:\/\//i.test(value)){
+        return api.uploadZip(await readDatasetZip(value),name.trim()||undefined);
+      }
+      return api.loadPath(datasetFolderPath(value),name.trim()||undefined);
+    });
   }
 
-  async function upload(files:FileList|null){
+  function upload(files:FileList|null){
     if(!files?.length)return;
-    setBusy(true);setErr('');setUploadPercent(0);
-    try{
-      const d=await api.uploadFolder(files,name,(uploaded,total)=>setUploadPercent(Math.round(uploaded/Math.max(1,total)*100)));
-      onLoaded(d.id);
-      onClose();
-    }catch(e){
-      setErr((e as Error).message);
-    }finally{
-      setBusy(false);
-      if(inputRef.current)inputRef.current.value='';
-    }
+    setProgress(0);
+    void importDataset(()=>api.uploadFolder(
+      files,name.trim()||'Inspection lot',(count,total)=>setProgress(Math.round(count/Math.max(1,total)*100)),
+    ));
   }
 
-  const dirProps={webkitdirectory:'',directory:''} as any;
-
-  return createPortal(<div className="modalBack uploadModalBack" onPointerDown={event=>{if(event.target===event.currentTarget&&!busy)onClose()}}>
-    <div className="modernModal uploadModalWindow" role="dialog" aria-modal="true" aria-labelledby="upload-folder-title">
-      <header className="uploadModalBrand">
-        <div className="modalBadge"><FolderInput/></div>
-        <span><small>EMAGE GROUP · DATA INTAKE</small><h2 id="upload-folder-title">Load inspection images</h2><p>Read backend-local images directly, or upload from a different computer.</p></span>
-        <button className="modalClose" onClick={onClose} disabled={busy} aria-label="Close upload folder"><X/></button>
+  const directoryAttributes={webkitdirectory:''};
+  return createPortal(<div className="modalBack uploadModalBack" onPointerDown={event=>{if(event.target===event.currentTarget&&!busy&&!folderBusy)onClose()}}>
+    <section className="datasetImportDialog" role="dialog" aria-modal="true" aria-labelledby="dataset-import-title">
+      <header>
+        <span><FolderOpen aria-hidden="true"/></span>
+        <h2 id="dataset-import-title">Load dataset</h2>
+        <button type="button" onClick={onClose} disabled={busy||folderBusy} aria-label="Close dataset loader"><X/></button>
       </header>
-      <div className="uploadModalBody">
-        <div className="uploadStatus"><i/><span>{busy?'Preparing inspection':source==='server'?'Direct disk access':'Folder upload'}</span><em>H · D · N · P</em></div>
-        <label>Dataset name
-          <input value={name} onChange={e=>setName(e.target.value)} placeholder="Inspection lot"/>
-        </label>
-        <div className="uploadSourceSelector"><button type="button" disabled={busy} aria-pressed={source==='server'} onClick={()=>setSource('server')}><Folder/><span><b>Backend folder</b><small>Read directly · no upload</small></span></button><button type="button" disabled={busy} aria-pressed={source==='upload'} onClick={()=>setSource('upload')}><FolderUp/><span><b>Upload folder</b><small>Images on another computer</small></span></button></div>
-        {source==='server'&&<div className="uploadRouteCard">
-          <div className="uploadRouteHead"><i>01</i><span><b>Server folder</b><small>Use images already available on the inspection PC</small></span></div>
-          <label>Folder path on backend machine
-            <div className="modalInline">
-              <input placeholder="D:\\Inspection Data\\Lot 01" value={path} onChange={e=>setPath(e.target.value)}/>
-              <button onClick={()=>void browse(path.trim()||undefined)} disabled={busy||folderBusy}>{folderBusy?<Loader2 className="spin"/>:<Folder/>}Browse server</button>
-              <button onClick={loadPath} disabled={busy||!path.trim()}>{busy?<Loader2 className="spin"/>:<FolderInput/>}Read directly</button>
-            </div>
-          </label>
-          {browsing&&<BackendFolderPicker title="Choose an image folder" folders={folders} busy={folderBusy} error={folderError} onNavigate={folder=>void browse(folder)} onSelect={folder=>{setPath(folder);setBrowsing(false)}} onClose={()=>setBrowsing(false)}/>}
-          <small>Original files remain in this folder. No upload or image copy is performed.</small>
-        </div>}
-        {source==='upload'&&<>
-        <input ref={inputRef} type="file" multiple {...dirProps} hidden onChange={e=>upload(e.target.files)}/>
-        <div className="uploadDropZone">
-          <span className="uploadDropGlow"/>
-          <button className="uploadFolder" onClick={()=>inputRef.current?.click()} disabled={busy}>{busy?<><Loader2 className="spin"/><span className="uploadFolderCopy"><small>PROCESSING FOLDER</small><b>{uploadPercent===100?'Validating camera images…':'Importing image folder…'}</b><em>{uploadPercent===null?'Preparing inspection data':`${uploadPercent}% uploaded · one dataset`}</em></span><i>{uploadPercent===null?'Wait':`${uploadPercent}%`}</i></>:<><FolderUp/><span className="uploadFolderCopy"><small>LOCAL IMAGE FOLDER</small><b>Choose and upload image folder</b><em>Preserves camera folders and file names</em></span><i>Browse</i></>}</button>
-        </div>
+      <form onSubmit={event=>{event.preventDefault();if(!busy&&!folderBusy&&source==='server'&&path.trim())void loadPath()}}>
+        <nav aria-label="Dataset source">
+          <button type="button" disabled={busy||folderBusy} aria-pressed={source==='server'} onClick={()=>setSource('server')}>Folder path or link</button>
+          <button type="button" disabled={busy||folderBusy} aria-pressed={source==='upload'} onClick={()=>setSource('upload')}>Upload folder</button>
+        </nav>
+        <label>Dataset name<input value={name} disabled={busy} onChange={event=>setName(event.target.value)} placeholder="Inspection lot"/></label>
+        {source==='server'?<>
+          <label htmlFor="dataset-folder-path">Folder path or ZIP link</label>
+          <div className="datasetImportPath">
+            <input ref={pathRef} id="dataset-folder-path" value={path} disabled={busy} onChange={event=>setPath(event.target.value)}
+              placeholder={'D:\\Inspection Data\\Lot 01'} autoComplete="off" spellCheck={false}/>
+            <button type="button" disabled={busy||folderBusy} onClick={()=>void paste()} aria-label="Paste folder path"><Clipboard/>Paste</button>
+            <button type="button" disabled={busy||folderBusy} onClick={browse}><FolderOpen/>{folderBusy?'Opening…':'Browse'}</button>
+          </div>
+          <small>Choose a folder on the inspection PC, paste its path or file URL, or use a direct ZIP link.</small>
+        </>:<>
+          <input ref={uploadRef} type="file" {...directoryAttributes} hidden multiple onChange={event=>upload(event.target.files)}/>
+          <small>Use this option when the images are on a different computer.</small>
         </>}
-        <div className="uploadAssurance"><span><i>✓</i> Folder structure retained</span><span><i>✓</i> Four camera channels validated</span><span><i>✓</i> Automatic queue available</span></div>
-        {err&&<div className="errorBox">{err}</div>}
-      </div>
-      <div className="uploadFlow" aria-label="Upload process"><span className="active"><i>01</i><b>Select</b><small>Source folder</small></span><span><i>02</i><b>Validate</b><small>Camera sets</small></span><span><i>03</i><b>Inspect</b><small>WT queue</small></span></div>
-      <footer className="formatLegend uploadModalFooter">
-        <span><b>BMP / TIF</b> Inspection images</span>
-        <span><b>#1–#4</b> Camera channels</span>
-        <span><b>Folders</b> Defect classes</span>
-        <span><b>WT</b> Admin-configured positions</span>
-      </footer>
-    </div>
+        {error&&<p role="alert">{error}</p>}
+        <footer>
+          {busy&&<span role="status"><Loader2 className="spin"/>{progress===null?'Loading dataset…':progress===100?'Checking image names…':`${progress}% uploaded`}</span>}
+          <button type="button" onClick={onClose} disabled={busy||folderBusy}>Cancel</button>
+          {source==='server'?<button type="submit" className="datasetImportPrimary" disabled={busy||folderBusy||!path.trim()}>Load dataset</button>
+            :<button type="button" className="datasetImportPrimary" disabled={busy} onClick={()=>uploadRef.current?.click()}><FolderUp/>Choose folder</button>}
+        </footer>
+      </form>
+    </section>
+    {browsing&&<BackendFolderPicker title="Choose an image folder" folders={folders} busy={folderBusy} error={folderError} onNavigate={folder=>void browseServer(folder)}
+      onSelect={folder=>{setPath(folder);setBrowsing(false)}} onClose={()=>setBrowsing(false)}/>}
   </div>,document.body);
 }

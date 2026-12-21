@@ -27,7 +27,7 @@ async function fixture(event){
   let body={};
   if(route.endsWith('/system/info'))body={app:'Fixture',version:'3',mode,bridge:'fixture-offline',settings:config,session:{username:'fixture',role,logged_in:true}};
   else if(route.endsWith('/system/settings')){if(method==='PUT'){config=JSON.parse(event.request.postData);saved.push(config)}body=config}
-  else if(route==='/api/ui-config/access')body={canCustomize:false};
+  else if(route==='/api/ui-config/access')body={canCustomize:false,loggedIn:true,role};
   else if(route==='/api/ui-config')body={manualSkeleton:true,theme:'graphite'};
   else if(route.endsWith('/inspection/live'))body={type:'snapshot',stream_id:'fixture',sequence:0,current_job_id:null,job:null,results:[]};
   else if(route.endsWith('/datasets'))body=[];
@@ -36,7 +36,7 @@ async function fixture(event){
   else if(route.endsWith('/config/status-symbol-legend'))body={statuses:[],defects:[]};
   else if(route.endsWith('/storage/state'))body={active:false,saved_lenses:0,saved_images:0,event_count:0,position_counts:{},error_counts:{}};
   else if(route.endsWith('/auth/current'))body={username:'fixture',role,logged_in:true};
-  if(!['GET','HEAD','OPTIONS'].includes(method)&&!route.endsWith('/system/settings'))throw Error(`Unexpected mutation intercepted: ${method} ${route}`);
+  if(!['GET','HEAD','OPTIONS'].includes(method)&&!route.endsWith('/system/settings')&&!route.endsWith('/auth/activity'))throw Error(`Unexpected mutation intercepted: ${method} ${route}`);
   await tab.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')});
 }
 async function size(width,height){await tab.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await delay(150)}
@@ -52,7 +52,7 @@ async function alignment(){return evaluate(`(()=>{const section=document.querySe
   tab.on('Runtime.exceptionThrown',value=>errors.push(value.exceptionDetails.exception?.description||value.exceptionDetails.text));
   tab.on('Fetch.requestPaused',event=>fixture(event).catch(error=>errors.push(String(error))));
   await tab.send('Runtime.enable');await tab.send('Page.enable');await tab.send('Fetch.enable',{patterns:[{urlPattern:'*/api/*'}]});
-  await tab.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.WebSocket=class{constructor(){this.readyState=3}close(){}send(){}}`});
+  await tab.send('Page.addScriptToEvaluateOnNewDocument',{source:`const NativeWebSocket=window.WebSocket;window.WebSocket=class extends EventTarget{constructor(url,protocols){super();if(!String(url).endsWith('/ws/inspection'))return new NativeWebSocket(url,protocols);this.readyState=3}close(){}send(){}}`});
   await size(1920,1080);await tab.send('Page.navigate',{url:`${base}/?settings=1`});
   await waitFor(`document.querySelector('.settingsImageFormat')&&!document.querySelector('.settingsImageFormat').disabled`,'service editable settings');
   await appearance('graphite',true);
@@ -77,5 +77,5 @@ async function alignment(){return evaluate(`(()=>{const section=document.querySe
   assert.deepEqual(errors,[],'No browser runtime/interception errors');
   console.log('Settings browser checks passed: Service editing, 3 desktop sizes without scrollbars, Classic dark / Modern white, live 16-position timing, format save, metadata preservation, Operator read-only. All API traffic was intercepted.');
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1}).finally(async()=>{
-  if(tab)tab.close();if(browser){try{await browser.send('Browser.close')}catch{}browser.close()}if(chrome&&!chrome.killed)chrome.kill('SIGTERM');fs.rmSync(profile,{recursive:true,force:true});
+  if(browser){try{await browser.send('Browser.close')}catch{}browser.close()}if(chrome&&!chrome.killed)chrome.kill('SIGTERM');if(tab)tab.close();fs.rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:100});
 });

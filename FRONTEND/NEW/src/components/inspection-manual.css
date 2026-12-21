@@ -3,8 +3,53 @@
 .viewerHoldControl:focus-visible,.canvasZoomControl input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .canvasZoomControl{position:absolute;left:16px;bottom:54px;display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:8px;background:rgba(15,17,21,.84);color:#dce2ec;max-width:calc(100% - 32px);z-index:4}
 .canvasZoomControl span{font-size:10px;font-weight:600;letter-spacing:.04em}.canvasZoomControl input{width:130px;max-width:28vw;min-height:28px;accent-color:var(--accent)}.canvasZoomControl output{font:600 10px var(--font-ui,system-ui);min-width:36px;text-align:right}
-.inspectionSelectedDefect{display:flex;flex-wrap:wrap;gap:6px 12px;padding:9px 12px;margin:6px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);color:var(--text-secondary);font-size:10px}
-.inspectionSelectedDefect>strong{width:100%;color:var(--text-primary);font-size:11px;overflow-wrap:anywhere}.inspectionSelectedDefect span{display:inline-flex;gap:4px;align-items:center}.inspectionSelectedDefect b{color:var(--text-primary);font-weight:600}
+.inspectionSelectedDefect {
+  position: fixed;
+  inset: auto;
+  width: min(285px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+  font-size: 12px;
+}
+.inspectionSelectedDefectHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 13px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.inspectionSelectedDefectHead strong { font-size: 13px; overflow-wrap: anywhere; }
+.inspectionSelectedDefectHead button {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.inspectionSelectedDefectHead button:hover { background: var(--surface-hover); }
+.inspectionSelectedDefectHead button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.inspectionSelectedDefectHead svg { width: 14px; height: 14px; }
+.inspectionSelectedDefect p { margin: 10px 13px; overflow-wrap: anywhere; }
+.inspectionSelectedDefect dl { display: grid; gap: 7px; margin: 0; padding: 10px 13px; }
+.inspectionSelectedDefect dl div { display: grid; grid-template-columns: 85px minmax(0, 1fr); gap: 8px; }
+.inspectionSelectedDefect dt { color: var(--text-secondary); }
+.inspectionSelectedDefect dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 .inspectionLogLevel{font-style:normal;font-size:9px;font-weight:700;letter-spacing:.035em;text-transform:uppercase;color:var(--text-muted);white-space:nowrap}
 .inspectionLogLevel.error{color:var(--error,var(--status-nok))}.inspectionLogLevel.warning{color:var(--warning,var(--status-warn))}
 .inspectionLogRows.referenceMessageRows>div{display:grid;grid-template-columns:64px 55px minmax(0,1fr);gap:8px;align-items:baseline}.referenceLogs>div .inspectionLogLevel{width:auto;height:auto;background:none;flex:none}

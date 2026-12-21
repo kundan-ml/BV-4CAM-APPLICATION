@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {openManual} from '@/lib/open-manual';
 import {useUI} from './UIProvider';
 import {ViewerThemeButton} from './ViewerThemeButton';
+import {DesktopMinimize} from './DesktopMinimize';
 
 type ClassicHeaderProps={
   onSwitchUser?:()=>void;
@@ -12,7 +13,6 @@ type ClassicHeaderProps={
   onSettings?:()=>void;
   onBvTest?:()=>void;
   onDataset?:()=>void;
-  onDashboard?:()=>void;
   onInspection?:()=>void;
   onInfo?:()=>void;
   onTrendLine?:()=>void;
@@ -20,7 +20,7 @@ type ClassicHeaderProps={
   onUi?:()=>void;
 };
 
-export function ClassicHeader({onSwitchUser,onImageFilter,onRegistration,onFocus,onSettings,onBvTest,onDataset,onDashboard,onInspection,onInfo,onTrendLine,onExit,onUi}:ClassicHeaderProps){
+export function ClassicHeader({onSwitchUser,onImageFilter,onRegistration,onFocus,onSettings,onBvTest,onDataset,onInspection,onInfo,onTrendLine,onExit,onUi}:ClassicHeaderProps){
   const[helpError,setHelpError]=useState('');
   const{loggedIn,canCustomize,canExitApplication}=useUI();
   const go=(href:string)=>{window.location.href=href};
@@ -36,9 +36,9 @@ export function ClassicHeader({onSwitchUser,onImageFilter,onRegistration,onFocus
     <button disabled={!loggedIn} aria-label="Open Trend Line" onClick={onTrendLine||(()=>go('/?trendline=1'))}>Trendline</button>
     <button disabled={!canExitApplication} title={canExitApplication?'Close application':'Sign in as an administrator to close'} onClick={onExit}>Exit</button>
     <span/>
-    {onDashboard&&<button disabled={!loggedIn} onClick={onDashboard}>Dashboard</button>}
     {onInspection&&<button onClick={onInspection}>Inspection</button>}
     <button disabled={!loggedIn} onClick={onDataset}>Dataset</button>
     {canCustomize?<button onClick={onUi}>UI</button>:<ViewerThemeButton/>}
+    <DesktopMinimize/>
   </div>{helpError&&<button className="inspectionHelpNotice" role="alert" onClick={()=>setHelpError('')}>{helpError}</button>}</>;
 }

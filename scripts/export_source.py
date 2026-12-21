@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Export tracked public release sources, never local data or build caches."""
+"""Export release sources and an optional, explicit Windows model payload."""
 import argparse
+from configparser import ConfigParser
 import json
 from pathlib import Path
 import shutil
@@ -12,18 +13,62 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from check_release import check_inventory, digest, private_name
 
 
+def windows_model_payload(destination: Path) -> list[str]:
+    assets = destination / "ML-ASSETS"
+    config = assets / "config"
+    config.mkdir(parents=True)
+    models = {
+        "models/ml/epoch49.pt": ROOT / "MODELS/epoch49.pt",
+        "models/classification/Checkpoint-0149.hdf5.pb": ROOT / "MODELS/Checkpoint-0149.hdf5.pb",
+    }
+    for filename, source in models.items():
+        target = assets / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+
+    detection = ConfigParser(interpolation=None, delimiters=("=",))
+    detection.optionxform = str
+    with (ROOT / "data/config/ml-inspection.ini").open(encoding="utf-8-sig") as source:
+        detection.read_file(source)
+    detection["model"].update(model_path="models/ml/epoch49.pt", python_executable="", device="auto")
+    with (config / "ml-inspection.ini").open("w", encoding="utf-8") as target:
+        detection.write(target)
+
+    classification = json.loads((ROOT / "data/config/classification-inspection.json").read_text(encoding="utf-8-sig"))
+    classification.update(
+        model_path="models/classification/Checkpoint-0149.hdf5.pb",
+        python_executable="",
+        device="cpu",
+    )
+    (config / "classification-inspection.json").write_text(
+        json.dumps(classification, indent=2) + "\n", encoding="utf-8"
+    )
+    return [path.relative_to(destination).as_posix() for path in sorted(assets.rglob("*")) if path.is_file()]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    destination = parser.parse_args().destination.resolve()
+    parser.add_argument("--windows-handoff", action="store_true", help="Include working sources, trusted model files and portable model settings for a local Windows transfer")
+    args = parser.parse_args()
+    destination = args.destination.resolve()
     if destination.exists():
         raise ValueError("Choose a new destination; existing exports are never overwritten")
+    if destination.is_relative_to(ROOT):
+        raise ValueError("Export to a folder outside the source tree")
     check_inventory()
-    names = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+    git_args = ["git", "ls-files", "-z"]
+    if args.windows_handoff:
+        git_args += ["--cached", "--others", "--exclude-standard"]
+    names = dict.fromkeys(subprocess.check_output(git_args, cwd=ROOT).decode().split("\0"))
     files = []
     excluded_logs = []
+    excluded_outputs = []
     for name in filter(None, names):
         source = ROOT / name
+        if args.windows_handoff and name.startswith("output/"):
+            excluded_outputs.append(name)
+            continue
         # Diagnostic logs can contain machine paths and dataset identifiers,
         # even when an older commit accidentally tracked them.
         if source.suffix.lower() == ".log":
@@ -37,6 +82,9 @@ def main():
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+    staged_names = [name for name, _ in files]
+    if args.windows_handoff:
+        staged_names += windows_model_payload(destination)
     manifest = {
         "schema_version": 1,
         "source_commit": subprocess.check_output(
@@ -46,12 +94,13 @@ def main():
             ["git", "status", "--porcelain"], cwd=ROOT
         )),
         "excluded_logs": excluded_logs,
-        "files": {name: digest(destination / name) for name, _ in files},
+        "excluded_outputs": excluded_outputs,
+        "files": {name: digest(destination / name) for name in staged_names},
     }
     (destination / "SOURCE-MANIFEST.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"Exported {len(files)} public source files to {destination}")
+    print(f"Exported {len(staged_names)} files to {destination}")
 
 
 if __name__ == "__main__":

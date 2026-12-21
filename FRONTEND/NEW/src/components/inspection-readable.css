@@ -74,6 +74,101 @@ html[data-workspace] .pdfMenuStrip.sharedClassicHeader button {
   overflow-wrap: anywhere;
 }
 
+/* Recover vertical space by fitting the existing lens actions on one row. */
+.oakWorkstationPage .inspectionCurrentPanel .inspectionLensActions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.oakWorkstationPage .inspectionCurrentPanel .inspectionLensActions button {
+  min-width: 0;
+  min-height: 30px;
+  height: auto;
+  padding: 3px 4px;
+  gap: 4px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.inspectionCurrentPanel .inspectionLensActions svg {
+  flex-shrink: 0;
+  height: 13px;
+}
+
+/* Preserve field order and make room for more defect rows. */
+.oakWorkstationPage .inspectionCurrentPanel .inspectionCurrentFields .referenceInfoRow {
+  height: auto;
+  min-height: 22px;
+}
+
+.oakWorkstationPage .inspectionCurrentFields .referenceInfoRow>:is(span, b) {
+  font-size: 11.5px !important;
+}
+
+.oakWorkstationPage .inspectionCurrentPanel .inspectionDefectList>button {
+  grid-template-columns: 13px minmax(0, 1fr);
+  align-items: center;
+  min-height: 28px;
+  padding-block: 4px;
+}
+
+.oakWorkstationPage .inspectionDefectList .inspectionDefectSummary {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.oakWorkstationPage .inspectionDefectList .inspectionDefectLocation {
+  min-width: 0;
+  max-width: 60%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oakWorkstationPage .inspectionDefectList .inspectionDefectName {
+  display: block;
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.inspectionDefectProbe {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.inspectionDefectLabel {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (min-width: 1060px) and (max-height: 820px) {
+  .oakWorkstationPage .inspectionCurrentPanel .inspectionCurrentFields {
+    padding-block: 4px;
+  }
+
+  .oakWorkstationPage .inspectionCurrentPanel .inspectionCurrentFields .referenceInfoRow {
+    min-height: 19px;
+  }
+}
+
+@media (any-pointer: coarse) {
+  .oakWorkstationPage .inspectionCurrentPanel :is(.inspectionLensActions button, .inspectionDefectList>button) {
+    min-height: 42px;
+  }
+}
+
 /* Fit saved desktop widths into the available window. Inner panels retain
    scrolling when their content needs more room; the page stays in one view. */
 @media (min-width:1060px) {
@@ -135,7 +230,7 @@ html[data-workspace] .pdfMenuStrip.sharedClassicHeader button {
 
   html[data-workspace="manual"] .inspectionReferencePage .inspectionDefectTitle {
     height: auto;
-    min-height: 40px;
+    min-height: 34px;
     flex-wrap: wrap;
     padding-block: 5px;
   }

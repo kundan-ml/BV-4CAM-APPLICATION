@@ -1,15 +1,16 @@
 'use client';
 
 import {useEffect,useMemo,useState} from 'react';
-import {Activity,ChartNoAxesCombined,BookOpen,ChevronDown,CircleUserRound,Database,FolderUp,LogIn,Palette,RefreshCw,Settings2,ShieldCheck} from 'lucide-react';
+import {Activity,ChartNoAxesCombined,BookOpen,ChevronDown,CircleUserRound,Database,FolderUp,LogIn,Palette,RefreshCw,Settings2,ShieldCheck,Square} from 'lucide-react';
 import {api} from '@/lib/api';
 import type {SystemInfo} from '@/types';
 import {openManual} from '@/lib/open-manual';
 import {useUI} from './UIProvider';
 import {ViewerThemeButton} from './ViewerThemeButton';
+import {DesktopMinimize} from './DesktopMinimize';
 
 type DashboardStats={yieldPct:number;total:number;nokRate:number;evaluated:number};
-type Props={info:SystemInfo|null;onRefresh:()=>void;stats?:DashboardStats;workstation?:boolean;onUpload?:()=>void;onTrendLine?:()=>void;onLayout?:()=>void;operationMode?:'AUTO'|'MANUAL';modeControl?:{action:string;detail:string;busy:boolean;onClick:()=>void;onSetup?:()=>void}};
+type Props={info:SystemInfo|null;onRefresh:()=>void;stats?:DashboardStats;workstation?:boolean;onUpload?:()=>void;onTrendLine?:()=>void;onLayout?:()=>void;operationMode?:'AUTO'|'MANUAL';modeControl?:{action:string;detail:string;busy:boolean;stopping?:boolean;onClick:()=>void;onSetup?:()=>void}};
 
 export function TopBar({info,onRefresh,stats,workstation=false,onUpload,onTrendLine,onLayout,operationMode,modeControl}:Props){
   const{canCustomize,loggedIn}=useUI();
@@ -32,12 +33,12 @@ export function TopBar({info,onRefresh,stats,workstation=false,onUpload,onTrendL
 
   if(workstation){
     return <header className="oakMachineHeader referenceMachineHeader">
-      <div className="referenceTitle emageHeaderTitle"><img src="/brand/emage-mark.png" alt="Emage Group"/><span><b>DSM BV 4Cam Inspection System</b><small>Emage Group · Optical Quality Inspection</small></span><div className="referenceTitleActions">{onTrendLine&&<button disabled={!loggedIn} onClick={onTrendLine} title="Open Trend Line" aria-label="Open Trend Line"><ChartNoAxesCombined/></button>}<button disabled={!loggedIn} onClick={onUpload} title="Upload image folder"><FolderUp/></button>{canCustomize?<button onClick={onLayout} title="Adjust dashboard layout"><Settings2/></button>:<ViewerThemeButton/>}<button disabled={!loggedIn} onClick={()=>void openManual().catch(error=>setNotice(error.message))} title="Open English manual" aria-label="Open English manual"><BookOpen/></button></div></div>
+      <div className="referenceTitle emageHeaderTitle"><img src="/brand/emage-mark.png" alt="Emage Group"/><span><b>DSM BV 4Cam Inspection System</b><small>Emage Group · Optical Quality Inspection</small></span><div className="referenceTitleActions">{onTrendLine&&<button disabled={!loggedIn} onClick={onTrendLine} title="Open Trend Line" aria-label="Open Trend Line"><ChartNoAxesCombined/></button>}<button disabled={!loggedIn} onClick={onUpload} title="Upload image folder"><FolderUp/></button>{canCustomize?<button onClick={onLayout} title="Adjust dashboard layout"><Settings2/></button>:<ViewerThemeButton/>}<button disabled={!loggedIn} onClick={()=>void openManual().catch(error=>setNotice(error.message))} title="Open English manual" aria-label="Open English manual"><BookOpen/></button><DesktopMinimize/></div></div>
       <div className="referenceContextCard"><small>Line</small><b>{info?.settings.line_name||'—'}</b></div>
       <div className="referenceContextCard"><small>Station {info?.settings.station_index??'—'}</small><b>{info?.settings.station_name||'—'}</b></div>
       {modeControl ? <div className="dashboardModeControls">
         <button className={`oakMode referenceMode ${modeClass}`} onClick={modeControl.onClick} disabled={busy||modeControl.busy||!loggedIn} aria-label={modeControl.action} title={modeControl.action}>
-          <Activity/><span><b>{modeControl.action}</b><small>{modeDetail}</small></span>
+          {modeControl.stopping?<Square/>:<Activity/>}<span><b>{modeControl.action}</b><small>{modeDetail}</small></span>
         </button>
         {modeControl.onSetup&&<button className="dashboardSetupButton" onClick={modeControl.onSetup} disabled={busy||modeControl.busy||!loggedIn}>Setup</button>}
       </div> : <div className={`oakMode referenceMode ${modeClass} modeReadout`}><Activity/><span><b>{mode}</b><small>{modeDetail}</small></span></div>}

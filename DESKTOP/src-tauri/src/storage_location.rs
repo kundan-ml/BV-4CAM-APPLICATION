@@ -80,11 +80,22 @@ pub fn resolve(
 }
 
 pub fn choose_directory() -> io::Result<PathBuf> {
+    choose_folder("BV 4CAM — Choose workstation data storage")?.ok_or_else(|| {
+        io::Error::other("Storage selection cancelled. No workstation services started.")
+    })
+}
+
+pub fn choose_dataset_directory() -> io::Result<Option<PathBuf>> {
+    choose_folder("BV 4CAM — Choose an inspection image folder")
+}
+
+fn choose_folder(title: &str) -> io::Result<Option<PathBuf>> {
     #[cfg(windows)]
     let output = {
         use std::os::windows::process::CommandExt;
         Command::new("powershell.exe").args(["-NoProfile", "-STA", "-Command",
-            "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); Add-Type -AssemblyName System.Windows.Forms; $dialog=New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description='BV 4CAM: choose the folder for all workstation data, history, images and recordings'; if($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK){exit 1}; [Console]::Write($dialog.SelectedPath)"])
+            "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); Add-Type -AssemblyName System.Windows.Forms; $dialog=New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description=$env:BV4CAM_FOLDER_TITLE; $dialog.RootFolder=[Environment+SpecialFolder]::MyComputer; if($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK){exit 2}; [Console]::Write($dialog.SelectedPath)"])
+            .env("BV4CAM_FOLDER_TITLE", title)
             .creation_flags(0x08000000).output()?
     };
     #[cfg(not(windows))]
@@ -92,24 +103,25 @@ pub fn choose_directory() -> io::Result<PathBuf> {
         .args([
             "--file-selection",
             "--directory",
-            "--title=BV 4CAM — Choose workstation data storage",
         ])
+        .arg(format!("--title={title}"))
         .output()
         .map_err(|error| {
             io::Error::other(format!(
                 "Cannot open the storage picker. Install zenity or set LENS_DATA_DIR: {error}"
             ))
         })?;
-    if !output.status.success() {
-        return Err(io::Error::other(
-            "Storage selection cancelled. No workstation services started.",
-        ));
+    if output.status.code() == Some(if cfg!(windows) { 2 } else { 1 }) {
+        return Ok(None);
     }
-    Ok(PathBuf::from(
+    if !output.status.success() {
+        return Err(io::Error::other("Could not open the native folder picker"));
+    }
+    Ok(Some(PathBuf::from(
         String::from_utf8(output.stdout)
             .map_err(io::Error::other)?
             .trim(),
-    ))
+    )))
 }
 
 #[cfg(test)]
