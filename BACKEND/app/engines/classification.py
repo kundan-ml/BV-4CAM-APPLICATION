@@ -86,7 +86,9 @@ class ClassificationEngine:
                     ) from error
                 input_shape, output_shape = image.shape, probabilities.shape
                 if image.dtype != tf.float32 or probabilities.dtype != tf.float32:
-                    raise ValueError("Frozen classification input and output must be float32")
+                    raise ValueError(
+                        "Frozen classification input and output must be float32"
+                    )
                 predict = wrapped.prune(image, probabilities)
             else:
                 model = tf.keras.models.load_model(str(path), compile=False)
@@ -132,7 +134,11 @@ class ClassificationEngine:
                 ):
                     self.close()
                     self._worker = MLWorker(config.python_executable, "classification")
-                call = self._worker.inspect_available if available_only else self._worker.inspect
+                call = (
+                    self._worker.inspect_available
+                    if available_only
+                    else self._worker.inspect
+                )
                 result = call(dict(images), config.worker_timeout_seconds)
                 self._tested_worker = self._worker
                 return result

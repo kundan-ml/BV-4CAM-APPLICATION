@@ -104,6 +104,25 @@ class RetentionPreviewTests(unittest.TestCase):
         output = preview_retention(self.root, 30, now=NOW)
         self.assertEqual([item.dataset_id for item in output.eligible], ["eligible"])
 
+    def test_batch_archives_are_counted_and_recent_stopped_runs_protect_catalogues(self):
+        from app.models.inspection import JobState
+        from app.persistence.inspection_runs import BatchRun, run_result_path, save_run
+
+        old = self.catalog("old")
+        self.catalog("recent")
+        with patch.object(settings, "storage_root", str(self.root)):
+            for dataset, age in (("old", 40), ("recent", 1)):
+                job = JobState(
+                    id=f"{dataset}-job", dataset_id=dataset, status="cancelled",
+                    total=2, completed=1, started_at=NOW - timedelta(days=age),
+                    finished_at=NOW - timedelta(days=age),
+                )
+                save_run(BatchRun(job=job))
+                run_result_path(job.id).write_bytes(b"saved archive")
+        output = preview_retention(self.root, 30, now=NOW)
+        self.assertEqual([item.dataset_id for item in output.eligible], ["old"])
+        self.assertEqual(output.managed_bytes, old.stat().st_size + len(b"saved archive"))
+
     def test_corrupt_or_pending_history_is_excluded_and_reported(self):
         self.catalog("invalid-result")
         (self.root / "results" / "invalid-result.jsonl").write_text("not json\n")

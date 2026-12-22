@@ -65,7 +65,9 @@ def load_classification_config() -> ClassificationConfig:
     return ClassificationConfig.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def validate_classification_available(config: ClassificationConfig | None = None) -> ClassificationConfig:
+def validate_classification_available(
+    config: ClassificationConfig | None = None,
+) -> ClassificationConfig:
     config = config if config is not None else load_classification_config()
     if not config.class_mapping_confirmed:
         raise ValueError(
@@ -73,7 +75,9 @@ def validate_classification_available(config: ClassificationConfig | None = None
         )
     path = config.weights_path()
     if path.suffix.lower() not in CLASSIFICATION_WEIGHT_SUFFIXES or not path.is_file():
-        raise ValueError(f"Classification model file is missing or has an unsupported format: {path}")
+        raise ValueError(
+            f"Classification model file is missing or has an unsupported format: {path}"
+        )
     if config.python_executable:
         if not Path(config.python_executable).expanduser().is_file():
             raise ValueError("The classification Python executable does not exist")

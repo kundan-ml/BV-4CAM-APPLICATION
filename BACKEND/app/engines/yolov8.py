@@ -115,7 +115,11 @@ class YoloV8Engine:
                 ):
                     self.close()
                     self._worker = MLWorker(config.python_executable)
-                call = self._worker.inspect_available if available_only else self._worker.inspect
+                call = (
+                    self._worker.inspect_available
+                    if available_only
+                    else self._worker.inspect
+                )
                 result = call(dict(images), config.worker_timeout_seconds)
                 self._tested_worker = self._worker
                 return result

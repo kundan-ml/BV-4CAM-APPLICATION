@@ -5,7 +5,7 @@ import {createPortal} from 'react-dom';
 import {CalendarClock,ChevronLeft,ChevronRight,FolderOpen,Loader2,X} from 'lucide-react';
 import type {api} from '@/lib/api';
 
-export function FilterPickerDialog({title,subtitle,onClose,children,variant='folder'}:{title:string;subtitle:string;onClose:()=>void;children:ReactNode;variant?:'folder'|'date'|'time'}){
+export function FilterPickerDialog({title,subtitle,onClose,children,variant='folder'}:{title:string;subtitle:string;onClose:()=>void;children:ReactNode;variant?:'folder'|'date'|'time'|'runs'}){
   const root=useRef<HTMLDivElement>(null);
   const close=useRef(onClose);close.current=onClose;
   useEffect(()=>{
@@ -14,7 +14,7 @@ export function FilterPickerDialog({title,subtitle,onClose,children,variant='fol
     const key=(event:KeyboardEvent)=>{
       if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close.current();}
       if(event.key==='Tab'){
-        const items=Array.from(root.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]')||[]);
+        const items=Array.from(root.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),a[href],[tabindex="0"]')||[]);
         const first=items[0],last=items[items.length-1];
         if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}
         else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}
@@ -25,17 +25,18 @@ export function FilterPickerDialog({title,subtitle,onClose,children,variant='fol
   },[]);
   return createPortal(<div className="filterPickerBackdrop" onPointerDown={event=>{if(event.target===event.currentTarget)onClose()}}>
     <div ref={root} className={`filterPickerDialog filterPicker-${variant}`} role="dialog" aria-modal="true" aria-label={title}>
-      <header><i className="filterPickerBadge">{variant==='folder'?<FolderOpen size={22}/>:<CalendarClock size={22}/>}</i><span><small>{variant==='folder'?'BACKEND FOLDERS':'SCHEDULE TIMING'}</small><h2>{title}</h2><p>{subtitle}</p></span><button type="button" aria-label="Close picker" onClick={onClose}><X size={20}/></button></header>
+      <header><i className="filterPickerBadge">{variant==='folder'?<FolderOpen size={22}/>:<CalendarClock size={22}/>}</i><span>{variant!=='runs'&&<small>{variant==='folder'?'BACKEND FOLDERS':'SCHEDULE TIMING'}</small>}<h2>{title}</h2><p>{subtitle}</p></span><button type="button" aria-label={variant==='runs'?'Close inspection runs':'Close picker'} onClick={onClose}><X size={20}/></button></header>
       {children}
     </div>
   </div>,document.body);
 }
 
 export function BackendFolderPicker({folders,busy,error,onNavigate,onSelect,onClose,title='Choose a destination'}:{folders:Awaited<ReturnType<typeof api.localFolders>>|null;busy:boolean;error:string;onNavigate:(path:string)=>void;onSelect:(path:string)=>void;onClose:()=>void;title?:string}){
+  const parent=folders?.parent;
   return <FilterPickerDialog title={title} subtitle="Select a folder on the inspection backend computer." onClose={onClose}>
-    <div className="filterFolderPath"><FolderOpen size={18}/><code>{folders?.path||'Loading folders…'}</code><button type="button" disabled={busy||!folders?.parent} onClick={()=>{if(folders?.parent)onNavigate(folders.parent)}}>Up one level</button></div>
+    <div className="filterFolderPath"><FolderOpen size={18}/><code>{folders ? folders.path || 'Approved folders' : 'Loading folders…'}</code><button type="button" disabled={busy||parent==null} onClick={()=>{if(parent!=null)onNavigate(parent)}}>Up one level</button></div>
     <div className="filterFolderList" aria-busy={busy}>{busy?<p><Loader2 className="spin"/>Loading folders…</p>:error?<p role="alert">{error}</p>:folders?.folders.map(folder=><button type="button" key={folder.path} onClick={()=>onNavigate(folder.path)}><FolderOpen size={20}/><span>{folder.name}</span><ChevronRight size={16}/></button>)}{!busy&&!error&&folders&&!folders.folders.length&&<p>No subfolders. You can select this folder.</p>}{folders?.truncated&&<p>Showing the first 500 folders. Enter an exact path in the main form if needed.</p>}</div>
-    <footer><span>{busy?'Reading directory…':`${folders?.folders.length||0} folders`}</span><button type="button" onClick={onClose}>Cancel</button><button type="button" className="filterPickerConfirm" disabled={busy||!!error||!folders} onClick={()=>{if(folders)onSelect(folders.path)}}>Use this folder</button></footer>
+    <footer><span>{busy?'Reading directory…':`${folders?.folders.length||0} folders`}</span><button type="button" onClick={onClose}>Cancel</button><button type="button" className="filterPickerConfirm" disabled={busy||!!error||!folders?.path} onClick={()=>{if(folders?.path)onSelect(folders.path)}}>Use this folder</button></footer>
   </FilterPickerDialog>;
 }
 

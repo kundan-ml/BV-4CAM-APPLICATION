@@ -135,11 +135,18 @@ async function fixtureRequest(viewer, event) {
   else if (/\/datasets\/[^/]+\/samples$/.test(route)) { const id = route.split('/').at(-2); body = { total: sampleRows[id].length, items: sampleRows[id] }; }
   else if (/\/results\/[^/]+$/.test(route)) { const id = route.split('/').at(-1); body = { items: id === 'old' ? Array.from({ length: 16 }, (_, i) => result('old', i + 1)) : snapshot.job?.dataset_id === id ? snapshot.results : [] }; }
   else if (route.endsWith('/logs')) body = { items: fixtureLogs };
-  else if (route.endsWith('/datasets/local-folders')) body = {path:'/fixture/images',parent:'/fixture',folders:[{name:'Inspection set',path:'/fixture/images/set'}],truncated:false};
+  else if (route.endsWith('/datasets/local-folders')) {
+    const requested = new URL(event.request.url).searchParams.get('path');
+    body = !requested && viewer.approvedFolderFixture
+      ? {path:'',parent:null,folders:[{name:'Approved root',path:'/fixture/images'}],truncated:false}
+      : {path:'/fixture/images',parent:viewer.approvedFolderFixture?'':'/fixture',folders:[{name:'Inspection set',path:'/fixture/images/set'}],truncated:false};
+  }
   else if (route.endsWith('/auth/current')) body = { username: 'fixture', role: viewer.role||'Operator', logged_in: viewer.role!=='NoUser' };
+  else if (route.endsWith('/auth/activity')) body = {logged_in:viewer.role!=='NoUser',remaining_seconds:1800};
   else body = {};
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    if(setupPreviewFixtures && (route.includes('/datasets/uploads')||route.endsWith('/setup/focus-check')||route.endsWith('/registration/run')||route.endsWith('/system/mode')||route.includes('/inspect/setup-preview/sample/')))setupFixtureWrites.push({route,method});
+    if(route.endsWith('/auth/activity') && method==='POST') { /* Session keepalive. */ }
+    else if(setupPreviewFixtures && (route.includes('/datasets/uploads')||route.endsWith('/setup/focus-check')||route.endsWith('/registration/run')||route.endsWith('/system/mode')||route.includes('/inspect/setup-preview/sample/')))setupFixtureWrites.push({route,method});
     else if(manualInspectionFixtures&&route.endsWith('/inspect/old/sample/old-1')&&method==='POST')manualFixtureWrites.push({route,method});
     else if(imageFilterFixtures&&(route.endsWith('/config/image-filters')||route.endsWith('/storage/start')||route.endsWith('/storage/stop')))imageFilterWrites.push({route,method});
     else viewer.mutations.push({ route, method });
@@ -627,13 +634,20 @@ async function releaseDisplayChecks(){
   await openWt(classic);
   reports.push({case:'System messages refresh without waiting for job completion'});
   await classic.evaluate(`Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()==='Dataset').click()`);
-  await waitFor(classic,`!!document.querySelector('.uploadSourceSelector')`,'dataset source selector');
-  await classic.evaluate(`Array.from(document.querySelectorAll('.uploadModalWindow button')).find(button=>button.textContent.includes('Browse server')).click()`);
+  await waitFor(classic,`!!document.querySelector('.datasetImportDialog nav[aria-label="Dataset source"]')`,'dataset source selector');
+  classic.approvedFolderFixture = true;
+  await classic.evaluate(`Array.from(document.querySelectorAll('.datasetImportDialog button')).find(button=>button.textContent.trim()==='Browse').click()`);
+  await waitFor(classic,`document.querySelector('.filterFolderList')?.textContent.includes('Approved root')`,'approved roots are listed');
+  assert(await classic.evaluate(`document.querySelector('.filterPickerConfirm').disabled`),'The list of roots is not an importable folder');
+  await classic.evaluate(`document.querySelector('.filterFolderList button').click()`);
   await waitFor(classic,`document.querySelector('.filterFolderList')?.textContent.includes('Inspection set')`,'backend folder popup');
+  await classic.evaluate(`document.querySelector('.filterFolderPath button').click()`);
+  await waitFor(classic,`document.querySelector('.filterFolderList')?.textContent.includes('Approved root')`,'Up returns to approved roots');
   await classic.evaluate(`document.querySelector('.filterPickerDialog button[aria-label="Close picker"]').click()`);
-  assert(await classic.evaluate(`(()=>{const element=document.querySelector('.uploadModalWindow'),r=element.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&getComputedStyle(document.querySelector('.uploadSourceSelector')).display==='grid'})()`),'Dataset popup and source options fit the viewport');
+  assert(await classic.evaluate(`(()=>{const r=document.querySelector('.datasetImportDialog').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()`),'Dataset popup fits the viewport');
   if(process.env.UPLOAD_QA_SCREENSHOT){const capture=await classic.cdp.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(process.env.UPLOAD_QA_SCREENSHOT,Buffer.from(capture.data,'base64'));}
-  await classic.evaluate(`document.querySelector('.uploadModalWindow .modalClose').click()`);
+  await classic.evaluate(`document.querySelector('.datasetImportDialog button[aria-label="Close dataset loader"]').click()`);
+  classic.approvedFolderFixture = false;
   reports.push({case:'Theme-matched dataset popup and direct folder browser fit viewport'});
   await modern.cdp.send('Page.reload', { ignoreCache: true });
   await waitFor(modern, '!!document.querySelector(".viewerPositionPill")', 'reload hydration');
@@ -759,6 +773,14 @@ async function releaseDisplayChecks(){
   await pause(200);
   assert((await inspect(idle)).selected.startsWith('WT 1 position 1'), 'Idle bootstrap heartbeats must not undo explicit history selection');
   reports.push({ case: 'initial idle bootstrap preserves historical dataset loading', idle: await inspect(idle) });
+  if(process.env.INSPECTION_RUNS_QA_ONLY==='1'){
+    for(const viewer of viewers){
+      assert.deepEqual(viewer.errors,[]);
+      assert.deepEqual(viewer.mutations,[]);
+    }
+    console.log(JSON.stringify({passed:reports.map(report=>report.case),browserErrors:0,inspectionMutations:0},null,2));
+    return;
+  }
   // Real file-input selection, but every upload/preview request is intercepted.
   // This catches popup/ref/event wiring errors in addition to transport tests.
   setupPreviewFixtures=true;
@@ -775,10 +797,10 @@ async function releaseDisplayChecks(){
     const imageSelector=kind==='registration'?'.registrationPreviewFrame img':'.focusCardImage img';
     await waitFor(idle,`Array.from(document.querySelectorAll('${imageSelector}')).filter(image=>image.complete&&image.naturalWidth>0).length===4`,`${kind} four large TIFF previews`,30000);
     if(kind==='focus'){
-      assert.equal(await idle.evaluate('document.querySelectorAll(".focusHeads button").length'),2,'Configured head count');
-      await idle.evaluate(`Array.from(document.querySelectorAll('.focusTabs button')).find(button=>button.innerText==='Lens').click()`);
-      await waitFor(idle,`document.querySelector('.focusPrimary')?.textContent.includes('Run check')`,'lens tab render');
-      await idle.evaluate(`document.querySelector('.focusPrimary').click()`);
+      assert.equal(await idle.evaluate('document.querySelectorAll(\'select[aria-label="Camera head"] option\').length'),2,'Configured head count');
+      await idle.evaluate(`Array.from(document.querySelectorAll('.focusTabs button')).find(button=>button.textContent.trim().endsWith('Lens')).click()`);
+      await waitFor(idle,`document.querySelector('.focusFooter .focusPrimary')?.textContent.includes('Run check')`,'lens tab render');
+      await idle.evaluate(`document.querySelector('.focusFooter .focusPrimary').click()`);
       await waitFor(idle,`document.querySelector('.focusNotice')?.textContent.includes('complete')||document.querySelector('.focusFooter')?.textContent.includes('complete')`,'null geometric focus results');
       assert(await idle.evaluate(`Array.from(document.querySelectorAll('.focusCompactMetric')).some(row=>row.innerText.includes('Outer diameter')&&row.innerText.includes('—'))`),'Unavailable geometry rendered without a crash');
       assert(await idle.evaluate(`!Array.from(document.querySelector('.focusCameraCard').querySelectorAll('.focusCompactMetric')).some(row=>row.innerText.includes('Brightness'))`),'Channel-disabled metric is hidden');

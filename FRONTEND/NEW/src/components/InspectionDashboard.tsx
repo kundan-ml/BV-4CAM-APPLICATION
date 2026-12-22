@@ -49,6 +49,7 @@ import type {
   DatasetSummary,
   Defect,
   InspectionResult,
+  InspectionRun,
   Job,
   LogRow,
   Sample,
@@ -59,6 +60,7 @@ import type {
   StorageRuntime,
 } from "@/types";
 import { DatasetLoader } from "./DatasetLoader";
+import { FilterPickerDialog } from "./FilterPickerDialog";
 import { ClassicHeader } from "./ClassicHeader";
 import { LensViewer } from "./LensViewer";
 import { StatusMatrix, type GlobalHistoryEntry } from "./StatusMatrix";
@@ -134,6 +136,8 @@ export function InspectionDashboard({
   const [current, setCurrent] = useState<string | null>(null);
   const [channel, setChannel] = useState("h");
   const [job, setJob] = useState<Job | null>(null);
+  const [savedRuns, setSavedRuns] = useState<{datasetId: string; items: InspectionRun[]} | null>(null);
+  const [runsOpen, setRunsOpen] = useState(false);
   const [logs, setLogs] = useState<LogRow[]>([]);
   const [logsError, setLogsError] = useState('');
   const [loader, setLoader] = useState(false);
@@ -200,6 +204,7 @@ export function InspectionDashboard({
   const appliedSharedRef = useRef({ key: "", latestFrame: "", terminal: "" });
   const selectionVersionRef = useRef(0);
   const historyVersionRef = useRef(0);
+  const historyRequestRef = useRef<AbortController | null>(null);
   const datasetSnapshotsRef = useRef(new Map<string, { samples: Sample[]; results: InspectionResult[] }>());
   const wtCapacity = info?.settings.wt_capacity || 16;
 
@@ -285,7 +290,18 @@ export function InspectionDashboard({
   const automaticStopping = automaticRun?.status === "stopping";
   const datasetRunning = job?.status === "running" || job?.status === "queued";
   const datasetStopping = job?.status === "cancelled" && job.finished_at === null;
-  async function changeOperationMode(setup = false) {
+  const datasetRuns = savedRuns?.datasetId === datasetId ? savedRuns.items : [];
+  const resumableRun = datasetRuns.find(item => item.resumable);
+  useEffect(() => {
+    if (!loggedIn || !datasetId || datasetRunning || datasetStopping) return;
+    let active = true;
+    api.inspectionRuns(datasetId).then(response => {
+      if (active) setSavedRuns({datasetId, items: response.items ?? []});
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [loggedIn, datasetId, datasetRunning, datasetStopping, job?.finished_at]);
+
+  async function changeOperationMode(setup = false, reinspect = false) {
     if (!loggedIn || modeBusy || automaticStopping || datasetStopping) return;
     if (!datasetRunning && !automaticRun) return;
     modeActionVersion.current++;
@@ -305,7 +321,7 @@ export function InspectionDashboard({
         setToast("Automatic mode enabled. Click Inspect dataset to run your loaded images, or load a dataset.");
       } else if (datasetId && samples.length) {
         setHold(false);setHeldResult(null);setFollowLiveTray(true);
-        await run(datasetId,samples.length);
+        await run(datasetId, samples.length, reinspect ? undefined : resumableRun?.id);
       } else {
         const run = await hardwareApi.startAutomatic();
         setHold(false);
@@ -321,24 +337,30 @@ export function InspectionDashboard({
     }
   }
   const modeControl = {
-    action: datasetStopping ? "Stopping inspection" : datasetRunning ? "Stop inspection" : automaticStopping ? "Stopping Automatic" : automaticActive ? "Stop Automatic" : operationMode==='MANUAL'?'Switch to Automatic':datasetId&&samples.length?'Inspect dataset':'Start cameras',
+    action: datasetStopping ? "Stopping inspection" : datasetRunning ? "Stop inspection" : automaticStopping ? "Stopping Automatic" : automaticActive ? "Stop Automatic" : operationMode==='MANUAL'?'Switch to Automatic':datasetId&&samples.length ? resumableRun ? 'Resume inspection' : datasetRuns.length ? 'Reinspect dataset' : 'Inspect dataset' : 'Start cameras',
     detail: datasetStopping ? "Finishing current lens" :
       datasetRunning ? `${job?.completed ?? 0} / ${job?.total ?? 0} lenses inspected` :
       automaticRun?.status === "starting" ? "Connecting cameras" :
       automaticRun?.status === "running" ? `Head ${automaticRun.head} · ${automaticRun.completed} inspected` :
       automaticStopping ? "Finishing current lens" :
       automaticRun?.status === "failed" ? "Camera inspection stopped" :
-      operationMode === "MANUAL" ? "Return to inspection mode" : datasetId&&samples.length?`${samples.length} lenses · loaded dataset`:"No dataset · live camera acquisition",
+      operationMode === "MANUAL" ? "Return to inspection mode" :
+      resumableRun ? `${resumableRun.completed} / ${resumableRun.total} lenses completed` :
+      datasetId&&samples.length?`${samples.length} lenses · loaded dataset`:"No dataset · live camera acquisition",
     busy: modeBusy || automaticStopping || datasetStopping || (!automaticRun && !datasetRunning),
     stopping: datasetRunning || datasetStopping || automaticActive || automaticStopping,
     onClick: () => void changeOperationMode(),
+    onRuns: datasetRuns.length ? () => setRunsOpen(true) : undefined,
     onSetup: operationMode === "AUTO" && !automaticActive && !automaticStopping && !datasetRunning && !datasetStopping
       ? () => void changeOperationMode(true) : undefined,
   };
   async function rebuildGlobalHistory(allDatasets: DatasetSummary[], selectNewest = true, reuseMetadata = false) {
     const historyVersion = ++historyVersionRef.current;
+    historyRequestRef.current?.abort();
+    const request = new AbortController();
+    historyRequestRef.current = request;
     const ordered = [...allDatasets].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-    const loaded = await Promise.all(ordered.map(async dataset => {
+    async function fetchDataset(dataset: DatasetSummary) {
       try {
         const sharedAtStart = sharedInspectionRef.current;
         const existing = datasetSnapshotsRef.current.get(dataset.id);
@@ -347,9 +369,12 @@ export function InspectionDashboard({
         const cached = reuseMetadata && existing && existing.samples.length >= requiredSamples ? existing : undefined;
         const [sampleResponse, resultResponse] = cached
           ? [{ items: cached.samples }, { items: cached.results }]
-          : await Promise.all([api.samples(dataset.id, Math.max(1000, dataset.sample_count,
-            sharedAtStart?.job?.dataset_id === dataset.id ? sharedAtStart.job.total : 0)), sharedAtStart?.job?.dataset_id === dataset.id
-            ? Promise.resolve({ items: sharedAtStart.results }) : api.results(dataset.id)]);
+          : await Promise.all([
+            api.samples(dataset.id, Math.max(1, requiredSamples), request.signal),
+            sharedAtStart?.job?.dataset_id === dataset.id
+              ? Promise.resolve({ items: sharedAtStart.results })
+              : api.results(dataset.id, Math.max(1, requiredSamples), request.signal),
+          ]);
         const shared = sharedInspectionRef.current;
         const latestResults = shared?.job?.dataset_id === dataset.id ? shared.results : resultResponse.items;
         if (historyVersion === historyVersionRef.current) datasetSnapshotsRef.current.set(dataset.id, { samples: sampleResponse.items, results: latestResults });
@@ -358,20 +383,26 @@ export function InspectionDashboard({
           .sort((a, b) => a.wt_index - b.wt_index || a.position - b.position || a.id.localeCompare(b.id))
           .map(sample => ({ datasetId: dataset.id, sample, result: resultBySample.get(sample.id) }));
       } catch (error) {
-        if (dataset.id === sharedInspectionRef.current?.job?.dataset_id) throw error;
+        if (!request.signal.aborted && dataset.id === sharedInspectionRef.current?.job?.dataset_id) throw error;
         return [];
       }
-    }));
+    }
+    const loaded: Awaited<ReturnType<typeof fetchDataset>>[] = [];
+    let nextIndex = 0;
+    async function loadHistory() {
+      while (!request.signal.aborted && nextIndex < ordered.length) {
+        const index = nextIndex++;
+        loaded[index] = await fetchDataset(ordered[index]);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, ordered.length) }, loadHistory));
     if (historyVersion !== historyVersionRef.current) return [];
     // WT numbers remain global, while each uploaded dataset begins a fresh tray
     // at P1.  Never let a partially filled previous upload make the next upload
     // start at P9/P10/etc.
     let wtOffset = 0;
     const flat = loaded.flatMap((datasetEntries) => {
-      const localWtCount = Math.max(
-        1,
-        ...datasetEntries.map((entry) => entry.sample.wt_index || 1),
-      );
+      const localWtCount = datasetEntries.reduce((total, entry) => Math.max(total, entry.sample.wt_index || 1), 1);
       const entries = datasetEntries.map((entry, index) => ({
         ...entry,
         wt: wtOffset + (entry.sample.wt_index || Math.floor(index / wtCapacity) + 1),
@@ -391,7 +422,7 @@ export function InspectionDashboard({
       if (cached) datasetSnapshotsRef.current.set(shared.job.dataset_id, { ...cached, results: shared.results });
     }
     setGlobalHistory(committed);
-    const newestWt = flat.length ? Math.max(...flat.map((entry) => entry.wt)) : null;
+    const newestWt = flat.at(-1)?.wt ?? null;
     if (selectNewest) setSelectedGlobalWt(currentWt => currentWt && newestWt && currentWt <= newestWt ? currentWt : newestWt);
     return committed;
   }
@@ -408,7 +439,7 @@ export function InspectionDashboard({
       if (prefer) setSelectedGlobalWt(rebuiltHistory.find(entry => entry.datasetId === prefer)?.wt ?? null);
       const id = prefer || datasetId || ds[0]?.id || "";
       if (id) {
-        return await loadDataset(id);
+        return await loadDataset(id, ds.find(dataset => dataset.id === id)?.sample_count);
       }
       setSamples([]); setResults([]); setCurrent(null);
       return [];
@@ -417,13 +448,13 @@ export function InspectionDashboard({
       return [];
     }
   }
-  async function loadDataset(id: string) {
+  async function loadDataset(id: string, sampleCount?: number) {
     const selectionVersion = ++selectionVersionRef.current;
     try {
       const cached = datasetSnapshotsRef.current.get(id);
       const [s, r] = cached
         ? [{ items: cached.samples }, { items: cached.results }]
-        : await Promise.all([api.samples(id), api.results(id)]);
+        : await Promise.all([api.samples(id, sampleCount), api.results(id, sampleCount)]);
       if (selectionVersion !== selectionVersionRef.current) return [];
       // Commit identity and metadata together, never new dataset + old frame.
       setDatasetId(id);
@@ -456,6 +487,7 @@ export function InspectionDashboard({
     refreshSystem();
     refreshDatasets();
     return () => {
+      historyRequestRef.current?.abort();
       selectionVersionRef.current += 1;
       historyVersionRef.current += 1;
     };
@@ -712,7 +744,7 @@ export function InspectionDashboard({
   );
   const yieldResults=useMemo(()=>[...globalHistory.flatMap(entry=>entry.result?[entry.result]:[]),...results],[globalHistory,results]);
   const trendTrayLabels=useMemo(()=>new Map(globalHistory.map(entry=>[JSON.stringify([entry.datasetId,entry.sample.wt_index]),entry.wt])),[globalHistory]);
-  const yieldPct = calculateInspectionYield(yieldResults);
+  const yieldPct = useMemo(() => calculateInspectionYield(yieldResults), [yieldResults]);
   const okRate = results.length ? (counts.OK / results.length) * 100 : 0;
   const nokRate = results.length ? (counts.NOK / results.length) * 100 : 0;
   const warnRate = results.length ? (counts.WARN / results.length) * 100 : 0;
@@ -774,12 +806,16 @@ export function InspectionDashboard({
   }, [trayThumbnailScope, channel,job?.status]);
   const visibleGlobalHistory = useMemo(() => {
     if (!liveDatasetId) return globalHistory;
-    const liveEntries=globalHistory.filter(entry=>entry.datasetId===liveDatasetId);
-    if (!liveEntries.length) return globalHistory.filter(entry=>entry.datasetId!==liveDatasetId);
-    const firstLiveWt=Math.min(...liveEntries.map(entry=>entry.wt));
-    const inferredWts=liveEntries.filter(entry=>entry.result).map(entry=>entry.wt);
-    const newestStartedWt=inferredWts.length?Math.max(...inferredWts):firstLiveWt;
-    return globalHistory.filter(entry=>entry.datasetId!==liveDatasetId||entry.wt<=newestStartedWt);
+    let firstLiveWt: number | undefined;
+    let newestStartedWt: number | undefined;
+    for (const entry of globalHistory) {
+      if (entry.datasetId !== liveDatasetId) continue;
+      firstLiveWt ??= entry.wt;
+      if (entry.result) newestStartedWt = entry.wt;
+    }
+    const lastVisible = newestStartedWt ?? firstLiveWt;
+    if (lastVisible === undefined) return globalHistory;
+    return globalHistory.filter(entry=>entry.datasetId!==liveDatasetId||entry.wt<=lastVisible);
   },[globalHistory,liveDatasetId]);
   const wtChannelImages = useMemo(
     () =>
@@ -900,7 +936,7 @@ export function InspectionDashboard({
     }, 250);
   }
 
-  async function run(targetDatasetId = datasetId, targetSampleCount = samples.length) {
+  async function run(targetDatasetId = datasetId, targetSampleCount = samples.length, resumeId?: string) {
     if(!loggedIn)return;
     const sharedStatus = sharedInspectionRef.current?.job?.status;
     if (!targetDatasetId || isRunning || sharedStatus === "queued" || sharedStatus === "running") return;
@@ -910,8 +946,8 @@ export function InspectionDashboard({
     }
     setBusy(true);
     try {
-      const j = await api.run(targetDatasetId);
-      setJob(sharedInspectionRef.current?.job?.id === j.id ? sharedInspectionRef.current.job : j);
+      const j = resumeId ? await api.resumeRun(targetDatasetId, resumeId) : await api.run(targetDatasetId);
+      setJob(!resumeId && sharedInspectionRef.current?.job?.id === j.id ? sharedInspectionRef.current.job : j);
       setToast(`Inspection ${j.status} · ${j.completed} of ${j.total} lenses`);
       // Every client (including this starter) consumes the exact same stream.
       // Discover fast/finished jobs even if their socket event was missed.
@@ -1303,6 +1339,41 @@ export function InspectionDashboard({
     });
   }
 
+  const runsDialog = runsOpen && loggedIn && (
+    <FilterPickerDialog
+      title="Inspection runs"
+      subtitle={datasets.find(dataset => dataset.id === datasetId)?.name || "Selected dataset"}
+      variant="runs"
+      onClose={() => setRunsOpen(false)}
+    >
+      <ul className="inspectionRunList">
+        {datasetRuns.map(item => (
+          <li key={item.id}>
+            <div>
+              <strong>{new Date(item.started_at).toLocaleString()}</strong>
+              <small>{item.kind === "legacy" ? "Legacy results" : item.status === "cancelled" ? "Stopped" : item.status} · {item.completed}/{item.total} lenses</small>
+            </div>
+            {item.resumable ? <span>Ready to resume</span> : item.status === "completed" && (
+              <a href={`${API}/inspection-runs/${datasetId}/${item.id}/results?download=true`} download>
+                Download results
+              </a>
+            )}
+          </li>
+        ))}
+      </ul>
+      <footer>
+        <span>A reinspection starts from the first lens and keeps previous results.</span>
+        <button type="button" onClick={() => setRunsOpen(false)}>Close</button>
+        {resumableRun && operationMode === "AUTO" && (
+          <button type="button" disabled={modeControl.busy || modeControl.stopping}
+            onClick={() => { setRunsOpen(false); void changeOperationMode(false, true); }}>
+            Reinspect dataset
+          </button>
+        )}
+      </footer>
+    </FilterPickerDialog>
+  );
+
   const layoutClass =
     !showHistory && !showDetails
       ? "viewerOnly"
@@ -1481,7 +1552,10 @@ export function InspectionDashboard({
                     {modeControl.stopping?<Square/>:<Play/>}
                     <span><b>{modeControl.action}</b><small>{modeControl.detail}</small></span>
                   </button>
-                  {modeControl.onSetup&&<button className="inspectionModeSetup" disabled={modeControl.busy||!loggedIn} onClick={modeControl.onSetup}>Switch to Setup</button>}
+                  {(modeControl.onSetup || modeControl.onRuns) && <div className="inspectionModeActions">
+                    {modeControl.onSetup&&<button className="inspectionModeSetup" disabled={modeControl.busy||!loggedIn} onClick={modeControl.onSetup}>Switch to Setup</button>}
+                    {modeControl.onRuns&&<button className="inspectionModeSetup" disabled={!loggedIn} onClick={modeControl.onRuns}>Runs</button>}
+                  </div>}
                 </> : <div className={`inspectionModeToggle modeReadout ${operationMode.toLowerCase()}`}>
                   {operationMode === "AUTO" ? <Play /> : <Pause />}
                   <span>
@@ -1968,6 +2042,7 @@ export function InspectionDashboard({
           onClose={() => setLoader(false)}
           onLoaded={(id) => { void handleLotLoaded(id) }}
         />
+        {runsDialog}
         {trendPopupOpen&&<TrendLineWorkspace history={globalHistory} modal liveDefects initialView="live" onClose={()=>setTrendPopupOpen(false)} results={yieldResults} capacity={wtCapacity} legend={statusLegend} trayLabels={trendTrayLabels} liveResultAt={sharedInspection?.results.at(-1)?.created_at} running={job?.status==='running'||job?.status==='queued'}/>}
       </div>
     );
@@ -2525,6 +2600,7 @@ export function InspectionDashboard({
         onClose={() => setLoader(false)}
         onLoaded={(id) => { void handleLotLoaded(id) }}
       />
+      {runsDialog}
     </div>
   );
 }

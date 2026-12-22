@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
-from configparser import ConfigParser, Error as ConfigParserError
+from configparser import ConfigParser
+from configparser import Error as ConfigParserError
 from io import StringIO
 from pathlib import Path
 from typing import Literal
@@ -53,7 +54,9 @@ class MLConfig(BaseModel):
         if set(self.thresholds) != classes or any(
             not 0 < value <= 1 for value in self.thresholds.values()
         ):
-            raise ValueError("Provide a threshold greater than 0 and at most 1 for every ML class")
+            raise ValueError(
+                "Provide a threshold greater than 0 and at most 1 for every ML class"
+            )
         if self.confidence > min(self.thresholds.values()):
             raise ValueError("Global confidence cannot exceed a class threshold")
         return self
@@ -90,7 +93,9 @@ def parse_ml_configuration(path: Path, data: bytes) -> MLConfig:
     model_settings = parser["model"]
     if model_settings.keys() - (MLConfig.model_fields.keys() - _CLASS_FIELDS):
         raise ValueError("Unknown setting in the detection INI [model] section")
-    channels = [channel.strip() for channel in model_settings.get("channels", "").split(",")]
+    channels = [
+        channel.strip() for channel in model_settings.get("channels", "").split(",")
+    ]
     thresholds, pass_classes, fail_classes = {}, [], []
     for code, value in parser["classes"].items():
         threshold, separator, outcome = value.partition(",")

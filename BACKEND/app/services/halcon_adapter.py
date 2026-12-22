@@ -78,6 +78,69 @@ def _selected_engine(engine_name: str | None) -> str:
     )
 
 
+def inspection_input_profile() -> tuple[set[str], dict[str, str]]:
+    from app.services.ml_settings import read_configuration
+
+    selected = _selected_engine(None)
+    settings_snapshot = state.SYSTEM_SETTINGS
+    stages = (
+        settings_snapshot.inspection_pipeline or []
+        if selected == "pipeline"
+        else ["rule-based", settings_snapshot.ml_model_type]
+        if selected == "both"
+        else [{"halcon": "rule-based", "yolov8": "detection"}.get(selected, selected)]
+    )
+    profile = {
+        "stages": ",".join(stages),
+        "execution": settings_snapshot.pipeline_execution,
+    }
+    required: set[str] = set()
+    for stage in stages:
+        if stage == "rule-based":
+            required.update(CHANNELS)
+        else:
+            model = read_configuration(stage)
+            profile[stage] = model.revision
+            required.update(model.config.channels)
+    return required, profile
+
+
+def validate_inspection_inputs(
+    samples: list[SampleRecord], required: set[str], requested: list[str] | None
+) -> None:
+    if not samples:
+        raise ValueError("This dataset has no supported inspection images.")
+    expected = required.union(requested or ())
+    examples = []
+    count = 0
+    for sample in samples:
+        missing = sorted(expected.difference(sample.images))
+        unknown = set(sample.images).difference(CHANNELS)
+        if not missing and not unknown:
+            continue
+        count += 1
+        if len(examples) == 3:
+            continue
+        details = []
+        if missing:
+            details.append(
+                "missing " + ", ".join(channel.upper() for channel in missing)
+            )
+        if unknown:
+            details.append("unidentified illumination suffix")
+        filename = (
+            next(iter(sample.images.values())).relative_path
+            if sample.images
+            else sample.base_name
+        )
+        examples.append(f"{filename} ({'; '.join(details)})")
+    if count:
+        raise ValueError(
+            f"{count} of {len(samples)} lenses have invalid illumination sets for "
+            "the selected models. " + "; ".join(examples)
+        )
+
+
 def inspect_frame_paths(
     images: dict[str, str],
     *,
@@ -225,7 +288,10 @@ def inspect_sample(
 
     from app.services.inspection_provenance import result_measurements
 
-    measurements = {**raw.get("measurements", {}), **result_measurements(_selected_engine(engine_name), raw)}
+    measurements = {
+        **raw.get("measurements", {}),
+        **result_measurements(_selected_engine(engine_name), raw),
+    }
     return [
         ChannelInspection(
             channel=channel,

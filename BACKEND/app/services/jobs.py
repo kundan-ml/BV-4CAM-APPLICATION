@@ -6,7 +6,6 @@ import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
-from pathlib import Path
 
 from fastapi import HTTPException
 
@@ -20,11 +19,19 @@ from app.models.inspection import (
     JobState,
     SampleInspection,
 )
+from app.persistence.inspection_runs import (
+    BatchRun,
+    dataset_runs,
+    load_run,
+    run_result_path,
+    save_run,
+)
 from app.persistence.job_archive import archive_jobs, archived_baseline, archived_job
 from app.persistence.results import (
     append_result,
-    clear_results,
+    read_result_file,
     read_results,
+    replace_result_file,
     result_path,
 )
 from app.services import system_state
@@ -35,8 +42,7 @@ from app.services.frame_inspection import (
     run_recording_step,
 )
 from app.services.halcon_adapter import inspect_sample
-from app.services.output_storage import save_inspection_images
-from app.services.storage_service import enqueue_store
+from app.services.storage_service import enqueue_inspection_originals, enqueue_store
 from app.services.system_state import add_log
 
 JOBS: dict[str, JobState] = {}
@@ -52,6 +58,10 @@ JOB_RESULTS: dict[str, list[dict]] = {}
 _INSPECTION_DATASETS: dict[str, tuple[int, bool]] = {}
 _CACHE_ERROR: str | None = None
 _COMPACTING = False
+
+
+def _archive_manual_jobs(records: list[tuple[JobState, list[dict]]]) -> None:
+    archive_jobs([(job, rows) for job, rows in records if load_run(job.id) is None])
 
 
 def _overflow_jobs() -> list[str]:
@@ -115,7 +125,7 @@ async def compact_completed_jobs() -> None:
     ]
     _COMPACTING = True
     try:
-        await run_data_io(archive_jobs, records)
+        await run_data_io(_archive_manual_jobs, records)
     except Exception as error:
         _CACHE_ERROR = str(error)
         logging.getLogger(__name__).exception("Could not archive completed jobs")
@@ -142,7 +152,15 @@ async def compact_completed_jobs() -> None:
 
 
 def get_job(job_id: str) -> JobState | None:
-    return JOBS.get(job_id) or archived_job(job_id)
+    if job_id in JOBS:
+        return JOBS[job_id]
+    run = load_run(job_id)
+    if run is None:
+        return archived_job(job_id)
+    if run.job.status in {"queued", "running"}:
+        run.job.status = "failed"
+        run.job.error = "Inspection was interrupted by a service restart."
+    return run.job
 
 
 def job_cache_status() -> dict:
@@ -269,10 +287,20 @@ def _cached_manual_baseline(manifest: DatasetManifest) -> list[dict] | None:
 
 
 def _persisted_manual_baseline(manifest: DatasetManifest) -> list[dict]:
-    rows = archived_baseline(manifest.id)
-    if rows is not None:
-        return rows
-    return get_results(manifest.id, limit=max(len(manifest.samples), 1))
+    archived = archived_baseline(manifest.id)
+    limit = max(len(manifest.samples), 1)
+    runs = dataset_runs(manifest.id, limit=1)
+    if runs:
+        latest = runs[0].job
+        if latest.status in {"completed", "cancelled"} and latest.completed:
+            path = run_result_path(latest.id)
+            last = read_result_file(path, limit=1)
+            if last and (
+                not archived
+                or last[-1].get("created_at", "") > archived[-1].get("created_at", "")
+            ):
+                return read_result_file(path, limit=limit)
+    return archived if archived is not None else get_results(manifest.id, limit=limit)
 
 
 async def manual_baseline(manifest: DatasetManifest) -> list[dict]:
@@ -338,10 +366,6 @@ def publish_single_inspection(
     _publish_live(live_snapshot())
 
 
-def _result_file(dataset_id: str) -> Path:
-    return result_path(dataset_id)
-
-
 async def publish(job_id: str, payload: dict):
     for q in list(SUBSCRIBERS.get(job_id, set())):
         try:
@@ -353,8 +377,6 @@ async def publish(job_id: str, payload: dict):
 
 
 def new_job(dataset_id: str, total: int) -> JobState:
-    # Clear rerun data before announcing the queued job to late-joining tabs.
-    clear_results(dataset_id)
     job = JobState(
         id=uuid.uuid4().hex[:12],
         dataset_id=dataset_id,
@@ -363,10 +385,83 @@ def new_job(dataset_id: str, total: int) -> JobState:
         completed=0,
         started_at=datetime.now(timezone.utc),
     )
+    job.results_path = str(run_result_path(job.id))
+    _register_run(job, [])
+    return job
+
+
+def _register_run(job: JobState, rows: list[dict]) -> None:
+    # Reinsert so a resumed run takes precedence over previously selected views.
+    JOBS.pop(job.id, None)
     JOBS[job.id] = job
-    JOB_RESULTS[job.id] = []
+    JOB_RESULTS[job.id] = rows
     if _is_visible_job(job):
-        _publish_live({"type": "started", "job": job.model_dump(mode="json")})
+        _publish_live(
+            live_snapshot()
+            if rows
+            else {"type": "started", "job": job.model_dump(mode="json")}
+        )
+
+
+def _preserve_legacy_results(dataset_id: str) -> None:
+    source = result_path(dataset_id)
+    if not source.is_file() or dataset_runs(dataset_id, limit=1):
+        return
+    rows = read_results(dataset_id, limit=0)
+    if not rows:
+        return
+    job_id = uuid.uuid4().hex[:12]
+    destination = run_result_path(job_id)
+    replace_result_file(source, destination)
+    save_run(
+        BatchRun(
+            kind="legacy",
+            job=JobState(
+                id=job_id,
+                dataset_id=dataset_id,
+                status="completed",
+                total=len(rows),
+                completed=len(rows),
+                started_at=datetime.fromisoformat(rows[0]["created_at"]),
+                finished_at=datetime.fromisoformat(rows[-1]["created_at"]),
+                summary=_summarize(rows),
+                results_path=str(destination),
+            ),
+        )
+    )
+
+
+def _summarize(rows: list[dict]) -> dict:
+    totals = dict.fromkeys(("OK", "NOK", "WARN"), 0)
+    for row in rows:
+        totals[row["status"]] += 1
+    return {**totals, "yield": round(totals["OK"] / max(len(rows), 1) * 100, 2)}
+
+
+def prepare_resume(dataset_id: str, job_id: str) -> tuple[BatchRun, list[dict]]:
+    stored = dataset_runs(dataset_id, limit=1)
+    run = stored[0] if stored else None
+    if (
+        run is None
+        or run.job.id != job_id
+        or run.job.status != "cancelled"
+        or run.job.finished_at is None
+        or run.job.completed >= run.job.total
+    ):
+        raise HTTPException(409, "Only the latest stopped inspection can be resumed.")
+    rows = read_result_file(run_result_path(job_id), limit=0)
+    if len(rows) != run.job.completed:
+        raise HTTPException(409, "Saved progress is incomplete. Reinspect the dataset.")
+    return run, rows
+
+
+def resume_job(run: BatchRun, rows: list[dict]) -> JobState:
+    job = run.job
+    job.status = "queued"
+    job.finished_at = None
+    job.current_sample_id = None
+    job.results_path = str(run_result_path(job.id))
+    _register_run(job, rows)
     return job
 
 
@@ -401,19 +496,18 @@ def _inspection_error_rows(
 
 
 async def run_job(
-    job_id: str, channels: list[str] | None, max_samples: int | None, delay_ms: int
+    job_id: str,
+    channels: list[str] | None,
+    max_samples: int | None,
+    delay_ms: int,
+    *,
+    run: BatchRun | None = None,
 ):
     job = JOBS[job_id]
-    manifest = load_manifest(job.dataset_id)
-    samples = sorted(
-        manifest.samples, key=lambda sample: (sample.wt_index, sample.position)
-    )[: max_samples or None]
-    job.total = len(samples)
-    if job.status != "cancelled":
-        job.status = "running"
-    result_path = _result_file(manifest.id)
-    ok = nok = warn = 0
-    add_log("info", f"Inspection job {job.id} started for {manifest.name}")
+    run_path = run_result_path(job_id)
+    run = run or BatchRun(job=job, channels=channels)
+    counts = _summarize(JOB_RESULTS[job_id])
+    ok, nok, warn = counts["OK"], counts["NOK"], counts["WARN"]
     timings = {
         "inference": 0.0,
         "result_write": 0.0,
@@ -422,7 +516,15 @@ async def run_job(
     }
     measured = 0
     try:
-        for sample in samples:
+        manifest = load_manifest(job.dataset_id)
+        samples = ordered_samples(manifest, max_samples)
+        job.total = len(samples)
+        if job.status != "cancelled":
+            job.status = "running"
+        add_log("info", f"Inspection job {job.id} started for {manifest.name}")
+        await run_recording_step(_preserve_legacy_results, job.dataset_id)
+        await run_recording_step(save_run, run)
+        for sample in samples[job.completed :]:
             if job.status == "cancelled":
                 break
             # One lens transaction: all four illuminations -> HALCON ->
@@ -436,8 +538,8 @@ async def run_job(
                     job_id, {"type": "progress", "job": job.model_dump(mode="json")}
                 )
                 if system_state.SYSTEM_SETTINGS.output_directory:
-                    await run_worker(
-                        WorkLane.IO, save_inspection_images, manifest.id, sample
+                    await run_recording_step(
+                        enqueue_inspection_originals, manifest.id, sample
                     )
                 started = time.perf_counter()
                 inspection_failed = False
@@ -482,7 +584,7 @@ async def run_job(
                     created_at=datetime.now(timezone.utc),
                 )
                 started = time.perf_counter()
-                await run_recording_step(append_result, result_path, result)
+                await run_recording_step(append_result, run_path, result)
                 timings["result_write"] += (time.perf_counter() - started) * 1000
                 started = time.perf_counter()
                 if inspection_failed:
@@ -523,11 +625,15 @@ async def run_job(
                 measured += 1
             if delay_ms:
                 await asyncio.sleep(delay_ms / 1000)
-        if job.status != "cancelled":
+        if job.status != "cancelled" or job.completed == job.total:
+            await run_recording_step(
+                replace_result_file, run_path, result_path(manifest.id)
+            )
             job.status = "completed"
         job.finished_at = datetime.now(timezone.utc)
-        job.results_path = str(result_path)
+        job.results_path = str(run_path)
         job.current_sample_id = None
+        await run_recording_step(save_run, run)
         if measured:
             add_log(
                 "info",
@@ -543,15 +649,35 @@ async def run_job(
         job.status = "failed"
         job.error = repr(exc)
         job.finished_at = datetime.now(timezone.utc)
+        job.current_sample_id = None
+        try:
+            await run_recording_step(save_run, run)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not save failed inspection run"
+            )
         add_log("error", f"Job {job.id} failed: {exc}")
         await publish(job_id, {"type": "failed", "job": job.model_dump(mode="json")})
     await compact_completed_jobs()
 
 
+def ordered_samples(manifest: DatasetManifest, limit: int | None) -> list[SampleRecord]:
+    return sorted(
+        manifest.samples, key=lambda sample: (sample.wt_index, sample.position)
+    )[:limit]
+
+
 def start_job(
-    job_id: str, channels: list[str] | None, max_samples: int | None, delay_ms: int
+    job_id: str,
+    channels: list[str] | None,
+    max_samples: int | None,
+    delay_ms: int,
+    *,
+    run: BatchRun | None = None,
 ):
-    task = asyncio.create_task(run_job(job_id, channels, max_samples, delay_ms))
+    task = asyncio.create_task(
+        run_job(job_id, channels, max_samples, delay_ms, run=run)
+    )
     TASKS[job_id] = task
     task.add_done_callback(lambda _: TASKS.pop(job_id, None))
 
@@ -575,4 +701,8 @@ async def stop_jobs() -> None:
 
 
 def get_results(dataset_id: str, limit: int = 1000) -> list[dict]:
-    return read_results(dataset_id, limit)
+    path = result_path(dataset_id)
+    if path.is_file():
+        return read_results(dataset_id, limit)
+    runs = dataset_runs(dataset_id, limit=1)
+    return read_result_file(run_result_path(runs[0].job.id), limit) if runs else []

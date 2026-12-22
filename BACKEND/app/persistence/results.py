@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from threading import RLock
@@ -41,7 +42,10 @@ def clear_results(dataset_id: str) -> None:
 
 
 def read_results(dataset_id: str, limit: int = 1000) -> list[dict]:
-    path = result_path(dataset_id)
+    return read_result_file(result_path(dataset_id), limit)
+
+
+def read_result_file(path: Path, limit: int = 1000) -> list[dict]:
     # Keep polling readers from observing a partially appended JSON document.
     # Stripes bound lock memory independently of the number of old datasets.
     with _lock(path):
@@ -55,6 +59,23 @@ def read_results(dataset_id: str, limit: int = 1000) -> list[dict]:
             with path.open(encoding="utf-8") as stream:
                 lines = list(stream)[-limit:]
     return [json.loads(line) for line in lines if line.strip()]
+
+
+def replace_result_file(source: Path, destination: Path) -> None:
+    """Copy a complete result file atomically, including on Windows."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with _lock(destination):
+        descriptor, temporary = tempfile.mkstemp(dir=destination.parent)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                if source.exists():
+                    with source.open("rb") as rows:
+                        shutil.copyfileobj(rows, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, destination)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
 
 
 def _recover_tail(path: Path) -> None:

@@ -36,8 +36,10 @@ def initialize_queue_database(db: sqlite3.Connection, path: Path) -> None:
         "CREATE TABLE IF NOT EXISTS recording_tasks "
         "(id INTEGER PRIMARY KEY AUTOINCREMENT, run_key TEXT NOT NULL, "
         "payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT, "
-        "position TEXT NOT NULL, defect_keys TEXT NOT NULL, images INTEGER NOT NULL)"
+        "position TEXT NOT NULL, defect_keys TEXT NOT NULL, images INTEGER NOT NULL, raw_target TEXT)"
     )
+    if tasks and "raw_target" not in tasks:
+        db.execute("ALTER TABLE recording_tasks ADD COLUMN raw_target TEXT")
     for column in sorted(missing_runs):
         db.execute(f"ALTER TABLE recording_runs ADD COLUMN {column} TEXT")
     for column in sorted(missing_tasks):
@@ -83,6 +85,16 @@ def initialize_queue_database(db: sqlite3.Connection, path: Path) -> None:
     db.execute(
         "CREATE INDEX IF NOT EXISTS recording_tasks_run ON recording_tasks(run_key)"
     )
-    db.execute("PRAGMA user_version=2")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS recording_runs_capture ON recording_runs(capture_key)"
+    )
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS recording_tasks_raw_target "
+        "ON recording_tasks(raw_target) WHERE raw_target IS NOT NULL"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS recording_tasks_pending ON recording_tasks(status,id)"
+    )
+    db.execute("PRAGMA user_version=3")
     # Restart is the only automatic retry boundary, not a tight disk-error loop.
     db.execute("UPDATE recording_tasks SET status='pending', error=NULL")

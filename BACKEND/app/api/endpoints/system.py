@@ -6,11 +6,11 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from app.api.dependencies import _require, _require_setup
-from app.core.config import settings
 from app.core.build_identity import NOT_REPORTED, build_identity
-from app.core.workers import WorkLane, run_worker
+from app.core.config import settings
 from app.core.engine_workers import engine_workers
 from app.core.upload_workers import active_upload_operations
+from app.core.workers import WorkLane, run_worker
 from app.engines.selection import validate_selected_ml as validate_ml_available
 from app.hardware.station import hardware_summary
 from app.models.system import (
@@ -130,7 +130,7 @@ def capabilities():
                 title="Basler camera commissioning",
                 implemented=True,
                 mode="local-pylon",
-                notes="Local SDK discovery, serial/illumination assignment, connection, exposure/gain, full-frame snapshots and available-illumination ML tests. Requires installed SDK/drivers. PLC triggering and PFS backup are not implemented.",
+                notes="Local SDK discovery, camera assignments, exposure/gain, full-frame snapshots, ML tests and PFS import. Requires installed SDK and drivers; production triggering requires PLC integration.",
             ),
             FeatureCapability(
                 id="statistics",
@@ -266,17 +266,23 @@ def tray_layout():
 @router.get("/system/version", response_model=VersionInfo)
 def version_info():
     reg = registration_service.current()
-    from app.services.workstation_diagnostics import selected_pipeline
     from app.engines.pipeline import _configuration_snapshot
+    from app.services.workstation_diagnostics import selected_pipeline
 
     bridge = getattr(BRIDGE, "version", None)
     models = [name for name in selected_pipeline() if name != "rule-based"]
     return VersionInfo(
         software_version=build_identity().get("application_version", NOT_REPORTED),
         parameter_versions={},
-        library_version=bridge if isinstance(bridge, str) and bridge != "dsm-halcon-unavailable" else NOT_REPORTED,
+        library_version=bridge
+        if isinstance(bridge, str) and bridge != "dsm-halcon-unavailable"
+        else NOT_REPORTED,
         machine_learning_active=bool(models),
-        ml_model_id=", ".join(_configuration_snapshot(name).get("configured_model", NOT_REPORTED) for name in models) or NOT_REPORTED,
+        ml_model_id=", ".join(
+            _configuration_snapshot(name).get("configured_model", NOT_REPORTED)
+            for name in models
+        )
+        or NOT_REPORTED,
         smart_cuvette_memory_active=False,
         last_registration=reg.get("created_at") or NOT_REPORTED,
         lookup_table=NOT_REPORTED,

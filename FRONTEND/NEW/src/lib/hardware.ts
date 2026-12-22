@@ -57,6 +57,12 @@ export const hardwareApi={
   disconnectHead:async(head:number)=>changed(await request<HardwareInventory>(`${headPath(head)}/disconnect`,{method:'POST'},60000)),
   captureHead:(head:number)=>request<HeadCapture>(`${headPath(head)}/capture`,{method:'POST',body:JSON.stringify({timeout_ms:3000})},45000),
   inspectHead:(head:number,engine:'ml'|'station')=>request<InspectionResult>(`${headPath(head)}/inspect`,{method:'POST',body:JSON.stringify({timeout_ms:3000,engine})},180000),
-  focusCameras:()=>request<FocusCameraInventory>('/setup/focus/cameras'),
+  focusCameras:async()=>{
+    const inventory=await request<FocusCameraInventory>('/setup/focus/cameras');
+    if(!Array.isArray(inventory?.config?.cameras)||!inventory.connected||typeof inventory.connected!=='object'){
+      throw new Error('The backend did not return camera assignments.');
+    }
+    return inventory;
+  },
   focusFrame:(head:number,tab:FocusTab,cameraId?:string)=>request<{frames:CameraFrame[];results:LiveFocusResult[]}>(`/setup/focus/live/${head}`,{method:'POST',body:JSON.stringify({tab,camera_id:cameraId,timeout_ms:3000})},45000),
 };

@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from app.models.focus import MetricLimit
 from app.services import system_state as state
-from app.services.catalog import get_sample, load_manifest
+from app.services.catalog import SETUP_IMAGE_SUFFIXES, get_sample, load_manifest
 
 
 def _manifest(id):
@@ -28,9 +28,14 @@ def _sample(ds, sid):
 
 
 def _normalize_scan_root(root: Path) -> Path:
-    direct_bmps = list(root.glob("*.bmp"))
-    dirs = [p for p in root.iterdir() if p.is_dir()] if root.exists() else []
-    if not direct_bmps and len(dirs) == 1 and any(dirs[0].rglob("*.bmp")):
+    entries = list(root.iterdir()) if root.is_dir() else []
+    if any(
+        path.is_file() and path.suffix.lower() in SETUP_IMAGE_SUFFIXES
+        for path in entries
+    ):
+        return root
+    dirs = [path for path in entries if path.is_dir()]
+    if len(dirs) == 1 and any(dirs[0].rglob("*.bmp")):
         return dirs[0]
     return root
 

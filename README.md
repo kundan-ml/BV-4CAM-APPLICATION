@@ -110,6 +110,30 @@ development, and Windows/Linux installer builds. The original release folder
 is unchanged. All app paths are resolved from this checkout, including when
 its directory name contains spaces.
 
+## Dataset imports and inspection runs
+
+Dataset imports require an Operator-level session. The desktop application and
+the loopback development server can read local folders directly. For a backend
+served to other computers, set `DATASET_IMPORT_ROOTS` to a JSON list of absolute
+directories. For example, in the backend's environment:
+
+```dotenv
+DATASET_IMPORT_ROOTS='["D:/Inspection Data","E:/Incoming Lenses"]'
+```
+
+Use the same allowlist when exposing a loopback backend through a proxy or
+tunnel. In the standalone JSON configuration, use the `dataset_import_roots`
+key. Set `ALLOW_ARBITRARY_LOCAL_PATHS=false` to disable server-folder browsing
+and direct reads entirely. Browser folder and ZIP uploads remain available to
+signed-in operators.
+
+Each batch has its own run ID and result file. **Stop inspection** finishes
+the current lens. **Resume inspection** continues that stopped run from its
+next lens, including after an application restart. **Reinspect dataset**
+starts a separate run from the first lens. Open **Runs** to download past
+completed results or start over instead of resuming. A rerun replaces the
+dataset's default results only after it completes successfully.
+
 ## Develop on Linux
 
 Use Python 3.12/3.13 and Node.js 22+ (Rust is needed for desktop preview).
@@ -226,6 +250,9 @@ frames, drawing overlays on all four illuminations, PNG encoding and sidecars ru
 on a separate `bv4cam-image-writer` thread with lower OS scheduling priority
 (best effort on Windows/Linux). No decoded image arrays accumulate in the queue.
 Overlay PNGs use fast, lossless compression; raw image bytes are unchanged.
+When an output directory is configured, the separate `Inspection Images` copies
+for dataset inspections use the same durable writer. These copies preserve the
+selected output directory and do not count toward Image Filter quotas.
 
 The existing Image Filter / Storage controls still select the destination,
 positions, classes and quotas. Pending frames reserve quotas immediately, so a
@@ -244,8 +271,8 @@ available until saving finishes. Clearing history is blocked while recordings
 still own those sources. Correct disk/path/source errors shown in System Messages
 before restarting to retry failed requests.
 
-The disk-backed queue accepts at most 2,048 outstanding lens sets, including
-failed requests. If storage cannot keep up indefinitely, a full queue explicitly
+The disk-backed queue accepts at most 2,048 outstanding save requests, including
+failed requests and `Inspection Images` copies. If storage cannot keep up indefinitely, a full queue explicitly
 fails the inspection job instead of silently losing selected frames or growing
 memory without limit. Inference no longer waits for image export, but the two
 workers still share physical CPU, memory and disk bandwidth; identical native

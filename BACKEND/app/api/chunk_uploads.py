@@ -15,13 +15,19 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app.api.dependencies import _require
 from app.core.config import settings
 from app.core.storage_budget import ensure_storage_space
 from app.core.upload_workers import run_upload
-from app.services.catalog import list_manifest_summaries, load_manifest, scan_dataset
+from app.services.catalog import (
+    DatasetInputError,
+    list_manifest_summaries,
+    load_manifest,
+    scan_dataset,
+)
 
 CHUNK_BYTES = 2 * 1024 * 1024
 _LOCKS = [asyncio.Lock() for _ in range(128)]
@@ -92,7 +98,14 @@ async def _body(request: Request) -> bytes:
 
 
 def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRouter:
-    router = APIRouter(prefix="/datasets/uploads", tags=["dataset uploads"])
+    def require_operator() -> None:
+        _require("Operator")
+
+    router = APIRouter(
+        prefix="/datasets/uploads",
+        tags=["dataset uploads"],
+        dependencies=[Depends(require_operator)],
+    )
 
     def response(manifest, state: dict) -> dict:
         return manifest.model_dump(
@@ -248,11 +261,14 @@ def create_chunk_upload_router(normalize_root: Callable[[Path], Path]) -> APIRou
             raise HTTPException(409, "Folder upload is incomplete")
         if not destination.exists():
             (folder / "images").replace(destination)
-        manifest = scan_dataset(
-            normalize_root(destination),
-            source_type="setup-upload" if state["purpose"] == "setup" else "upload",
-            name=state["name"],
-        )
+        try:
+            manifest = scan_dataset(
+                normalize_root(destination),
+                source_type="setup-upload" if state["purpose"] == "setup" else "upload",
+                name=state["name"],
+            )
+        except DatasetInputError as exc:
+            raise HTTPException(422, str(exc)) from exc
         state["dataset_id"] = manifest.id
         _save(folder, state)
         from app.services.system_state import add_log

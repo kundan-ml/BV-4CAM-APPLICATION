@@ -155,13 +155,12 @@ class BatchInspectionErrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(event["type"] == "result" for event in list(self.queue._queue)))
 
     async def test_failed_lens_result_write_failure_stops_before_next_lens(self) -> None:
-        target = self.jobs._result_file(self.manifest.id)
         job = self.jobs.new_job(self.manifest.id, 3)
+        target = Path(job.results_path)
         class ReadFailureBridge:
             version = "fixture-only-no-halcon"
 
             def inspect_lens(self, images: dict[str, str]) -> dict:
-                target.unlink()
                 target.mkdir()
                 return {"status": "OK", "defects": [], "error": "Input failed"}
 

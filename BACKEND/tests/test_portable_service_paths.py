@@ -88,12 +88,14 @@ class PortableServicePathTests(unittest.TestCase):
         images.mkdir(parents=True)
         (images / "Camera").mkdir()
         service = load_service("local_folders")
-        with patch.object(settings, "allow_arbitrary_local_paths", True):
+        with patch.object(settings, "allow_arbitrary_local_paths", True), \
+                patch.object(settings, "app_host", "127.0.0.1"):
             listing = service.list_local_folders()
         self.assertEqual(listing["path"], str(images))
         self.assertEqual([folder["name"] for folder in listing["folders"]], ["Camera"])
         with patch.object(type(settings), "default_dataset_path", new_callable=PropertyMock, return_value=self.data / "missing"), \
-                patch.object(settings, "allow_arbitrary_local_paths", True):
+                patch.object(settings, "allow_arbitrary_local_paths", True), \
+                patch.object(settings, "app_host", "127.0.0.1"):
             self.assertEqual(service.list_local_folders()["path"], str(self.root))
 
     def test_manual_route_serves_resolved_path_without_loading_native_library(self):

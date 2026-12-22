@@ -9,13 +9,16 @@ leaves every raw input, recording, snapshot and database untouched.
 from __future__ import annotations
 
 import os
+import sqlite3
 import stat
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.core.identifiers import validate_dataset_id
 from app.models.datasets import DatasetManifest
 from app.models.retention import RetentionDataset, RetentionPreview
+from app.persistence.inspection_runs import BatchRun
 from app.services.inspection_history import dataset_history_counts
 
 MAX_CATALOGS = 10000
@@ -63,6 +66,39 @@ def _managed_size(path: Path) -> tuple[int, bool]:
     return size, incomplete
 
 
+def _batch_usage(directory: Path) -> dict[str, tuple[datetime, int, bool]]:
+    database = directory / "runs.sqlite3"
+    if _linked(directory) or _linked(database):
+        raise ValueError("Retention preview does not follow linked run archives")
+    if not database.is_file():
+        return {}
+    usage: dict[str, tuple[datetime, int, bool]] = {}
+    with closing(
+        sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    ) as db:
+        for job_id, dataset_id, payload in db.execute(
+            "SELECT job_id,dataset_id,state_json FROM runs"
+        ):
+            job = BatchRun.model_validate_json(payload).job
+            if job.id != job_id or job.dataset_id != dataset_id:
+                raise ValueError("Run archive identity mismatch")
+            last = job.finished_at or job.started_at
+            if last.utcoffset() is None:
+                last = last.replace(tzinfo=timezone.utc)
+            size, partial = _managed_size(
+                directory / f"{validate_dataset_id(job_id)}.jsonl"
+            )
+            if dataset_id in usage:
+                latest, total, incomplete = usage[dataset_id]
+                last, size, partial = (
+                    max(last, latest),
+                    size + total,
+                    partial or incomplete,
+                )
+            usage[dataset_id] = last, size, partial
+    return usage
+
+
 def preview_retention(
     root: Path, older_than_days: int, *, now: datetime | None = None
 ) -> RetentionPreview:
@@ -87,6 +123,7 @@ def preview_retention(
             "Retention preview does not follow linked managed storage folders"
         )
     counts = dataset_history_counts(root)
+    runs = _batch_usage(root / "results" / "runs")
     eligible: list[RetentionDataset] = []
     invalid_catalogs, partial_sizes, count = 0, False, 0
     for path in catalog_folder.glob("*.json"):
@@ -125,6 +162,9 @@ def preview_retention(
                 if result and result.last_inspected_ts is not None
                 else None
             )
+            run = runs.get(dataset_id)
+            if run is not None and (last is None or run[0] > last):
+                last = run[0]
             if last is not None and last >= cutoff:
                 continue
             if result and (
@@ -132,7 +172,8 @@ def preview_retention(
             ):
                 invalid_catalogs += 1
                 continue
-            size = 0
+            size = run[1] if run is not None else 0
+            partial_sizes |= run is not None and run[2]
             for managed in (
                 path,
                 root / "results" / f"{dataset_id}.jsonl",

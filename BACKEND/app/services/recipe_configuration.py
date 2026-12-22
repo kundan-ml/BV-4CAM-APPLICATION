@@ -5,10 +5,18 @@ from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
 
-from app.engines.classification_config import ClassificationConfig, validate_classification_available
+from app.engines.classification_config import (
+    ClassificationConfig,
+    validate_classification_available,
+)
 from app.engines.ml_config import MLConfig, validate_ml_available
 from app.models.hardware import CameraParameters
-from app.models.inspection_recipe import RecipeCamera, RecipeConfiguration, RecipeInput, RecipeModel
+from app.models.inspection_recipe import (
+    RecipeCamera,
+    RecipeConfiguration,
+    RecipeInput,
+    RecipeModel,
+)
 from app.persistence.files import replace_bytes
 from app.services import ml_settings
 
@@ -53,7 +61,10 @@ def snapshot(recipe: RecipeInput, inventory: dict) -> RecipeInput:
             continue
         config = ml_settings.read_configuration(name).config
         path = config.weights_path()
-        models[name] = RecipeModel(weights_sha256=_weight_digest(path, file_identity(path)), configuration=portable_configuration(config))
+        models[name] = RecipeModel(
+            weights_sha256=_weight_digest(path, file_identity(path)),
+            configuration=portable_configuration(config),
+        )
     cameras = []
     for assignment in inventory["config"]["cameras"]:
         if not assignment["enabled"]:
@@ -67,8 +78,19 @@ def snapshot(recipe: RecipeInput, inventory: dict) -> RecipeInput:
             if key in CameraParameters.model_fields and node and node.get("writable")
         }
         if values:
-            cameras.append(RecipeCamera(head=assignment["head"], channel=assignment["channel"], parameters=CameraParameters.model_validate(values)))
-    return RecipeInput.model_validate({**recipe.model_dump(), "configuration": RecipeConfiguration(models=models, cameras=cameras)})
+            cameras.append(
+                RecipeCamera(
+                    head=assignment["head"],
+                    channel=assignment["channel"],
+                    parameters=CameraParameters.model_validate(values),
+                )
+            )
+    return RecipeInput.model_validate(
+        {
+            **recipe.model_dump(),
+            "configuration": RecipeConfiguration(models=models, cameras=cameras),
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -90,10 +112,14 @@ def prepare(recipe: RecipeInput) -> dict[str, PreparedModel]:
         updated = _SCHEMAS[name].model_validate({**entry.configuration, **local})
         path = updated.weights_path()
         if not path.is_file():
-            raise ValueError(f"{name}: configure the matching local model file before activation")
+            raise ValueError(
+                f"{name}: configure the matching local model file before activation"
+            )
         identity = file_identity(path)
         if _weight_digest(path, identity) != entry.weights_sha256:
-            raise ValueError(f"{name}: local model weights do not match the recipe checksum")
+            raise ValueError(
+                f"{name}: local model weights do not match the recipe checksum"
+            )
         target = current.model_copy(update={"config": updated})
         ml_settings.validate_configuration(target, current)
         if isinstance(updated, MLConfig):
@@ -104,12 +130,19 @@ def prepare(recipe: RecipeInput) -> dict[str, PreparedModel]:
     return result
 
 
-def commit_models(prepared: dict[str, PreparedModel], rollback_dir: Path) -> dict[Path, bytes]:
+def commit_models(
+    prepared: dict[str, PreparedModel], rollback_dir: Path
+) -> dict[Path, bytes]:
     previous = {}
     for name, item in prepared.items():
         path = ml_settings.configuration_path(name)
-        if ml_settings.read_configuration(name).revision != item.current.revision or file_identity(item.weight_file) != item.identity:
-            raise ValueError(f"{name}: local model or configuration changed. Preview the recipe again.")
+        if (
+            ml_settings.read_configuration(name).revision != item.current.revision
+            or file_identity(item.weight_file) != item.identity
+        ):
+            raise ValueError(
+                f"{name}: local model or configuration changed. Preview the recipe again."
+            )
         previous[path] = path.read_bytes()
     for path, data in previous.items():
         replace_bytes(rollback_dir / path.name, data)
@@ -130,4 +163,6 @@ def restore_models(previous: dict[Path, bytes]) -> None:
         except OSError as error:
             errors.append(error)
     if errors:
-        raise OSError("Model rollback was incomplete. Previous configuration is in the recipe rollback folder.") from ExceptionGroup("Recipe rollback", errors)
+        raise OSError(
+            "Model rollback was incomplete. Previous configuration is in the recipe rollback folder."
+        ) from ExceptionGroup("Recipe rollback", errors)

@@ -113,5 +113,5 @@ def export_recipe(root: Path, identifier: str) -> RecipeExport:
             description=recipe.description,
             pipeline=recipe.pipeline,
             configuration=recipe.configuration,
-        )
+        ),
     )

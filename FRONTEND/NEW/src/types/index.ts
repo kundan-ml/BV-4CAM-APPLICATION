@@ -15,6 +15,11 @@ export interface Defect{name:string;class_outcome?:'OK'|'NOK'|null;confidence:nu
 export interface ChannelResult{channel:string;image_path:string;status:'OK'|'NOK'|'WARN';defects:Defect[];measurements:Record<string,string|number>;engine:string;elapsed_ms:number}
 export interface InspectionResult{dataset_id:string;sample_id:string;position:number;wt_index:number;category:string;status:'OK'|'NOK'|'WARN';expected_label?:string;channels:ChannelResult[];defects:Defect[];created_at:string}
 export interface Job{id:string;dataset_id:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';total:number;completed:number;current_sample_id?:string;finished_at?:string|null;error?:string;summary:Record<string,number>}
+export interface InspectionRun extends Pick<Job, 'id' | 'status' | 'total' | 'completed' | 'summary' | 'finished_at'> {
+  kind: 'batch' | 'legacy';
+  started_at: string;
+  resumable: boolean;
+}
 export interface InspectionStreamCursor {stream_id:string;sequence:number}
 export interface LiveInspectionSnapshot extends InspectionStreamCursor {type:'snapshot';current_job_id?:string|null;job:Job|null;results:InspectionResult[]}
 export interface InspectionHeartbeat extends InspectionStreamCursor {type:'heartbeat';current_job_id?:string|null}

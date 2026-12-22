@@ -28,7 +28,10 @@ def initialize_sessions(connection: sqlite3.Connection) -> None:
     columns = {row[1] for row in connection.execute("PRAGMA table_info(auth_sessions)")}
     if "last_activity_at" not in columns:
         connection.execute("ALTER TABLE auth_sessions ADD COLUMN last_activity_at REAL")
-        connection.execute("UPDATE auth_sessions SET last_activity_at=? WHERE purpose='browser'", (time.time(),))
+        connection.execute(
+            "UPDATE auth_sessions SET last_activity_at=? WHERE purpose='browser'",
+            (time.time(),),
+        )
     connection.execute(
         "CREATE INDEX IF NOT EXISTS auth_sessions_expiry ON auth_sessions(expires_at)"
     )
@@ -86,7 +89,9 @@ def _browser_row(connection, digest: str):
     ).fetchone()
 
 
-def session_status(token: str | None, *, touch: bool = False) -> tuple[UserSession, float | None]:
+def session_status(
+    token: str | None, *, touch: bool = False
+) -> tuple[UserSession, float | None]:
     if not token or len(token) > 256 or not user_store.DB_PATH.is_file():
         return UserSession(), None
     digest = token_hash(token)
@@ -107,9 +112,14 @@ def session_status(token: str | None, *, touch: bool = False) -> tuple[UserSessi
             )
             return UserSession(), None
         if touch:
-            connection.execute("UPDATE auth_sessions SET last_activity_at=? WHERE token_hash=?", (now, digest))
+            connection.execute(
+                "UPDATE auth_sessions SET last_activity_at=? WHERE token_hash=?",
+                (now, digest),
+            )
             deadline = min(row["expires_at"], now + idle)
-        return UserSession(username=row["username"], role=row["role"], logged_in=True), deadline - now
+        return UserSession(
+            username=row["username"], role=row["role"], logged_in=True
+        ), deadline - now
 
 
 def session_user(token: str | None) -> UserSession:

@@ -229,6 +229,85 @@ class RecordingQueueTests(unittest.TestCase):
         self.assertEqual(self.state.STORAGE_RUNTIME.saved_lenses, 3)
         self.assertEqual(len(list((self.root / "output").rglob("*.json"))), 12)
 
+    def test_slow_original_copy_does_not_block_inspection_or_count_toward_recording(self):
+        from app.services import jobs
+        from app.services.catalog import save_manifest
+        from app.services.output_storage import save_image_set
+
+        samples = [
+            self.sample.model_copy(update={"id": f"lens-{i}", "position": i})
+            for i in range(1, 3)
+        ]
+        manifest = self.manifest.model_copy(update={"samples": samples, "sample_count": 2})
+        save_manifest(manifest)
+        entered, release = threading.Event(), threading.Event()
+        self.releases.append(release)
+        chosen = self.root / "original-output"
+
+        def copy(target, images):
+            entered.set()
+            if not release.wait(6):
+                raise TimeoutError("Original image writer was not released")
+            save_image_set(target, images)
+
+        async def inspect():
+            job = jobs.new_job(manifest.id, 2)
+            await asyncio.wait_for(jobs.run_job(job.id, None, None, 0), 4)
+            return job
+
+        with ExitStack() as isolated:
+            for attr in ("JOBS", "TASKS", "JOB_RESULTS", "SUBSCRIBERS", "_INSPECTION_DATASETS"):
+                isolated.enter_context(patch.object(jobs, attr, {}))
+            isolated.enter_context(patch.object(jobs, "LIVE_SUBSCRIBERS", set()))
+            isolated.enter_context(patch.object(jobs, "LIVE_SEQUENCE", 0))
+            isolated.enter_context(patch.object(jobs, "inspect_sample", return_value=[
+                ChannelInspection(channel="h", image_path=self.sample.images["h"].absolute_path,
+                                  status="OK", defects=[], engine="test-only", elapsed_ms=1)
+            ]))
+            isolated.enter_context(patch("app.recording.queue.save_image_set", side_effect=copy))
+            isolated.enter_context(patch.object(self.state.SYSTEM_SETTINGS, "output_directory", str(chosen)))
+            try:
+                job = asyncio.run(inspect())
+                self.assertTrue(entered.wait(1))
+                self.assertEqual(job.status, "completed", job.error)
+                self.assertEqual(job.completed, 2)
+                self.assertEqual(self.storage.pending_recordings(), 2)
+                # A rerun must not issue a second task for a target already owned by the queue.
+                self.storage.enqueue_inspection_originals(manifest.id, samples[0])
+                self.assertEqual(self.storage.pending_recordings(), 2)
+                self.state.SYSTEM_SETTINGS.output_directory = str(self.root / "changed")
+            finally:
+                release.set()
+                self.storage.shutdown_recording()
+
+        self.assertEqual(self.state.STORAGE_RUNTIME.saved_lenses, 0)
+        saved = list((chosen / "Inspection Images").rglob("*.png"))
+        self.assertEqual(len(saved), 8)
+        for file in saved:
+            self.assertEqual(file.read_bytes(), (self.root / file.name).read_bytes())
+        self.assertFalse((self.root / "changed").exists())
+
+    def test_recording_filter_indexes_the_legend_once_and_refreshes_after_edit(self):
+        from app.persistence.files import replace_bytes
+        from app.recording import filters
+        from app.services import status_legend
+
+        path = self.root / "legend.json"
+
+        def write_legend(key):
+            replace_bytes(path, json.dumps({"defects": [{"key": key, "match_terms": ["surface"]}]}).encode())
+
+        with patch.object(status_legend, "STATUS_LEGEND_PATH", path), patch.object(
+            filters, "get_status_legend", wraps=filters.get_status_legend,
+        ) as read:
+            write_legend("old")
+            for _ in range(4):
+                self.assertIn("old", filters._selected_defect_keys(self.result))
+            self.assertEqual(read.call_count, 1)
+            write_legend("new")
+            self.assertIn("new", filters._selected_defect_keys(self.result))
+            self.assertEqual(read.call_count, 2)
+
     def test_stop_keeps_accepted_frames_and_frozen_destination_metadata(self):
         self.storage.start()
         queue, entered, release = self.blocked_queue()
@@ -549,7 +628,7 @@ class RecordingQueueTests(unittest.TestCase):
                 {"key", "counts", "sequence"},
             )
         with closing(sqlite3.connect(path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
             self.assertTrue(
                 {"baseline", "capture_key"}
                 <= {r[1] for r in db.execute("PRAGMA table_info(recording_runs)")}

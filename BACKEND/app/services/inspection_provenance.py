@@ -10,7 +10,11 @@ from app.core.config import settings
 from app.engines.pipeline import _configuration_snapshot
 from app.engines.registry import engines
 
-_MODELS = {"rule-based": "halcon", "detection": "yolov8", "classification": "classification"}
+_MODELS = {
+    "rule-based": "halcon",
+    "detection": "yolov8",
+    "classification": "classification",
+}
 _seen: dict[str, tuple[str, str]] = {}
 _cache_lock = Lock()
 _algorithm_digest: tuple[tuple, str] | None = None
@@ -21,7 +25,11 @@ def _algorithm_signature() -> tuple:
     if root is None:
         return ()
     paths = [root / name for name in ("DSM_BV.hdev", "DSM_BV.hdpl")]
-    return tuple((path, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) for path in paths for stat in [path.stat()])
+    return tuple(
+        (path, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        for path in paths
+        for stat in [path.stat()]
+    )
 
 
 @lru_cache(maxsize=4)
@@ -55,9 +63,16 @@ def result_measurements(engine: str, raw: dict) -> dict[str, str]:
     measurements = raw.get("measurements", {})
     result = dict(build_identity())
     if engine == "pipeline":
-        stages = [name for name in _MODELS if measurements.get(f"{name}_execution") == "executed"]
+        stages = [
+            name
+            for name in _MODELS
+            if measurements.get(f"{name}_execution") == "executed"
+        ]
     elif engine == "both":
-        stages = ["rule-based", "classification" if "classification_model" in measurements else "detection"]
+        stages = [
+            "rule-based",
+            "classification" if "classification_model" in measurements else "detection",
+        ]
     else:
         stages = [name for name, adapter in _MODELS.items() if adapter == engine]
     timestamp = datetime.now(timezone.utc).isoformat()
@@ -98,22 +113,36 @@ def version_details() -> dict:
         loaded = getattr(runtime, "runtime_loaded", None)
         if name == "rule-based":
             revision = algorithm
-            configured = "DSM_BV.hdev + DSM_BV.hdpl" if revision != NOT_REPORTED else NOT_REPORTED
+            configured = (
+                "DSM_BV.hdev + DSM_BV.hdpl"
+                if revision != NOT_REPORTED
+                else NOT_REPORTED
+            )
         else:
             snapshot = _configuration_snapshot(name)
             revision = snapshot.get("configuration_sha256", NOT_REPORTED)
             configured = snapshot.get("configured_model", NOT_REPORTED)
         with _cache_lock:
             last = _seen.get(name)
-        reports.append({
-            "stage": name, "selected": name in selected, "configured": configured,
-            "configuration_id": revision, "loaded": loaded if isinstance(loaded, bool) else None,
-            "last_completed_inspection": last[1] if last and last[0] == revision and revision != NOT_REPORTED else None,
-        })
+        reports.append(
+            {
+                "stage": name,
+                "selected": name in selected,
+                "configured": configured,
+                "configuration_id": revision,
+                "loaded": loaded if isinstance(loaded, bool) else None,
+                "last_completed_inspection": last[1]
+                if last and last[0] == revision and revision != NOT_REPORTED
+                else None,
+            }
+        )
     library = getattr(BRIDGE, "version", None)
     return {
         **build_identity(),
-        "native_bridge_version": library if isinstance(library, str) and library != "dsm-halcon-unavailable" else NOT_REPORTED,
-        "halcon_runtime_version": getattr(BRIDGE, "halcon_version", None) or NOT_REPORTED,
+        "native_bridge_version": library
+        if isinstance(library, str) and library != "dsm-halcon-unavailable"
+        else NOT_REPORTED,
+        "halcon_runtime_version": getattr(BRIDGE, "halcon_version", None)
+        or NOT_REPORTED,
         "stages": reports,
     }

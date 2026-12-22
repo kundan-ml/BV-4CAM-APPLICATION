@@ -278,3 +278,44 @@ html[data-workspace] .pdfMenuStrip.sharedClassicHeader button {
     grid-template-rows: none !important;
   }
 }
+.inspectionModeActions {
+  display: flex;
+  gap: 6px;
+}
+
+.inspectionRunList {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 22px;
+  overflow: auto;
+  list-style: none;
+}
+
+.inspectionRunList li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.inspectionRunList small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  text-transform: capitalize;
+}
+
+.inspectionRunList a {
+  padding: 4px 0;
+  color: var(--text-primary);
+  text-underline-offset: 3px;
+}
+
+.inspectionRunList a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}

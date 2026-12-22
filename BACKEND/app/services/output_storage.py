@@ -33,10 +33,10 @@ def output_folder(category: str, legacy: str | None = None) -> Path:
     )
 
 
-def save_inspection_images(dataset_id: str, sample: SampleRecord) -> None:
-    """Preserve the inspected originals from uploaded and local-path datasets."""
-    if not state.SYSTEM_SETTINGS.output_directory:
-        return
+def inspection_image_set(
+    dataset_id: str, sample: SampleRecord
+) -> tuple[Path, dict[str, Path]]:
+    """Freeze the destination and source paths for the inspection copy."""
     target = (
         output_folder("Inspection Images")
         / validate_dataset_id(dataset_id)
@@ -45,7 +45,7 @@ def save_inspection_images(dataset_id: str, sample: SampleRecord) -> None:
     sources = {
         channel: Path(image.absolute_path) for channel, image in sample.images.items()
     }
-    save_image_set(target, sources)
+    return target, sources
 
 
 def save_image_set(target: Path, images: dict[str, Path]) -> None:

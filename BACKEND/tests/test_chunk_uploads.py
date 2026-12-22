@@ -17,6 +17,8 @@ class ChunkUploadTests(unittest.TestCase):
         self.storage.start()
         self.layout = patch("app.services.tray_layout.get_tray_layout", return_value={"images_per_tray": 16})
         self.layout.start()
+        self.operator = patch("app.api.chunk_uploads._require")
+        self.operator.start()
         app = FastAPI()
         app.include_router(create_chunk_upload_router(lambda root: root), prefix="/api/v1")
         self.client = TestClient(app)
@@ -25,6 +27,7 @@ class ChunkUploadTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.layout.stop()
+        self.operator.stop()
         self.storage.stop()
         self.temp.cleanup()
 

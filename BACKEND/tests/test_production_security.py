@@ -69,6 +69,58 @@ class SessionSecurityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response
 
+    def test_all_dataset_import_methods_require_an_operator_session(self):
+        api = "/api/v1/datasets"
+        chunk = f"{api}/uploads/{'a' * 32}"
+        for method, path, body in (
+            ("GET", f"{api}/local-folders", {}),
+            ("POST", f"{api}/from-path", {"json": {"path": str(self.root)}}),
+            ("POST", f"{api}/upload-folder", {}),
+            ("POST", f"{api}/upload-zip", {}),
+            ("POST", f"{api}/uploads", {"json": {"file_count": 1, "total_bytes": 3}}),
+            ("PUT", f"{chunk}/files/0?path=lens.h.bmp&size=3&offset=0", {"content": b"abc"}),
+            ("POST", f"{chunk}/finish", {}),
+            ("DELETE", chunk, {}),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.other.request(method, path, **body).status_code, 403)
+
+    def test_capabilities_reports_the_local_camera_mode(self):
+        response = self.client.get("/api/v1/system/capabilities")
+        self.assertEqual(response.status_code, 200, response.text)
+        camera = next(item for item in response.json() if item["id"] == "camera")
+        self.assertEqual(camera["mode"], "local-pylon")
+
+    def test_network_import_browses_only_approved_roots_and_reads_without_copy(self):
+        self.login(username="operator", password="OperatorPassword1!")
+        allowed = (self.root / "approved").resolve()
+        source = allowed / "lot"
+        source.mkdir(parents=True)
+        (source / "lens.h.bmp").touch()
+        folders = "/api/v1/datasets/local-folders"
+        import_path = "/api/v1/datasets/from-path"
+        with (
+            patch.object(settings, "app_host", "0.0.0.0"),
+            patch.object(settings, "allow_arbitrary_local_paths", True),
+            patch.object(settings, "dataset_import_roots", []),
+        ):
+            self.assertEqual(self.client.get(folders).status_code, 403)
+            with patch.object(settings, "dataset_import_roots", [str(allowed)]):
+                listing = self.client.get(folders).json()
+                self.assertEqual([entry["path"] for entry in listing["folders"]], [str(allowed)])
+                self.assertEqual(self.client.get(folders, params={"path": str(allowed)}).json()["parent"], "")
+                self.assertEqual(self.client.get(folders, params={"path": str(self.root)}).status_code, 403)
+                self.assertEqual(self.client.post(import_path, json={"path": str(self.root)}).status_code, 403)
+                loaded = self.client.post(f"{import_path}?include_samples=false", json={"path": str(source)})
+                self.assertEqual(loaded.status_code, 200, loaded.text)
+                self.assertEqual(loaded.json()["sample_count"], 1)
+                self.assertEqual(loaded.json()["samples"], [])
+                persisted = self.client.get(f"/api/v1/datasets/{loaded.json()['id']}/samples").json()
+                self.assertEqual(len(persisted["items"]), 1)
+                self.assertFalse((self.root / "uploads").exists())
+            with patch.object(settings, "app_host", "127.0.0.1"):
+                self.assertEqual(self.client.get(folders, headers={"Forwarded": "for=192.0.2.1"}).status_code, 403)
+
     def test_two_clients_never_inherit_privileges_and_cookie_is_http_only(self):
         self.assertFalse(self.other.get("/api/v1/auth/current").json()["logged_in"])
         login = self.login()

@@ -11,7 +11,10 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.core.runtime_paths import ensure_config_file
-from app.engines.classification_config import CLASSIFICATION_WEIGHT_SUFFIXES, ClassificationConfig
+from app.engines.classification_config import (
+    CLASSIFICATION_WEIGHT_SUFFIXES,
+    ClassificationConfig,
+)
 from app.engines.ml_config import (
     MLConfig,
     detection_ini_text,
@@ -53,7 +56,9 @@ def read_configuration(model_type: ModelType) -> ModelConfiguration:
     )
 
 
-def validate_configuration(request: ModelConfiguration, previous: ModelConfiguration) -> None:
+def validate_configuration(
+    request: ModelConfiguration, previous: ModelConfiguration
+) -> None:
     expected = MLConfig if request.model_type == "detection" else ClassificationConfig
     if not isinstance(request.config, expected):
         raise ValueError("Configuration does not match the selected model type")
@@ -96,7 +101,9 @@ def save_configuration(request: ModelConfiguration) -> ModelConfiguration:
     path = configuration_path(request.model_type)
     previous = read_configuration(request.model_type)
     if previous.revision != request.revision:
-        raise ConfigurationConflict("Model configuration changed in another session. Reload before saving.")
+        raise ConfigurationConflict(
+            "Model configuration changed in another session. Reload before saving."
+        )
     validate_configuration(request, previous)
     config = request.config
     contents = (

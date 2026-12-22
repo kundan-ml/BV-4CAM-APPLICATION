@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     halcon_startup_timeout_s: float = Field(default=60, ge=1, le=300)
     dsm_algo_dir: str = ""
     allow_arbitrary_local_paths: bool = True
+    dataset_import_roots: list[str] = Field(default_factory=list)
     max_upload_mb: int = 4096
     max_upload_files: int = Field(default=20000, ge=4, le=50000)
     max_frame_mb: int = Field(default=128, ge=1, le=4096)

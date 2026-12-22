@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import HTTPException, Request, Response
 from fastapi.routing import APIRoute
 
+from app.api.dependencies import _require
 from app.core.config import settings
 
 
@@ -17,6 +18,7 @@ class FolderUploadRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def upload_handler(request: Request) -> Response:
+            _require("Operator")
             # Allow bounded multipart overhead in addition to the image limit.
             max_request_bytes = (
                 settings.max_upload_mb * 1024 * 1024 + settings.max_upload_files * 8192

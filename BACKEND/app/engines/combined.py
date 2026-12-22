@@ -17,7 +17,9 @@ class CombinedEngine:
         started = time.perf_counter()
         # Freeze the model family and each branch's path mapping before dispatch.
         ml_name = selected_ml_engine()
-        ml_lane = EngineLane.CLASSIFICATION if ml_name == "classification" else EngineLane.ML
+        ml_lane = (
+            EngineLane.CLASSIFICATION if ml_name == "classification" else EngineLane.ML
+        )
         rule_call, ml_call = engine_workers.run_pair(
             lambda: engines.get("halcon").inspect_lens(dict(images)),
             lambda: engines.get(ml_name).inspect_lens(dict(images)),

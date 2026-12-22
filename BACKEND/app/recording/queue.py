@@ -18,8 +18,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.recording.export import RecordingRequest, export_lens
+from app.recording.export import OriginalImages, RecordingRequest, export_lens
 from app.recording.schema import initialize_queue_database
+from app.services.output_storage import save_image_set
 
 logger = logging.getLogger(__name__)
 MAX_PENDING_LENSES = 2048
@@ -120,13 +121,7 @@ class RecordingQueue:
             if self._closing:
                 raise RuntimeError("Image recording is shutting down")
             with self._database() as db:
-                count = db.execute("SELECT COUNT(*) FROM recording_tasks").fetchone()[0]
-                if count >= self.capacity:
-                    raise OSError(
-                        f"Image storage queue full ({self.capacity} lenses). "
-                        "Inspection stopped rather than dropping a selected frame. "
-                        "Check storage speed/free space and System Messages."
-                    )
+                self._require_capacity(db)
                 db.execute(
                     "INSERT OR IGNORE INTO recording_runs(key,counts,sequence,baseline,capture_key) VALUES (?, ?, ?, ?, ?)",
                     (
@@ -162,6 +157,43 @@ class RecordingQueue:
             self.start()
             self._condition.notify_all()
 
+    def _require_capacity(self, db: sqlite3.Connection) -> None:
+        count = db.execute("SELECT COUNT(*) FROM recording_tasks").fetchone()[0]
+        if count >= self.capacity:
+            raise OSError(
+                f"Image storage queue full ({self.capacity} requests). "
+                "Inspection stopped rather than dropping images. "
+                "Check storage speed/free space and System Messages."
+            )
+
+    def enqueue_originals(self, request: OriginalImages) -> None:
+        if request.target.is_dir():
+            return
+        with self._condition:
+            if self._closing:
+                raise RuntimeError("Image recording is shutting down")
+            with self._database() as db:
+                if (
+                    db.execute(
+                        "SELECT 1 FROM recording_tasks WHERE raw_target=?",
+                        (str(request.target),),
+                    ).fetchone()
+                    or request.target.is_dir()
+                ):
+                    return
+                self._require_capacity(db)
+                db.execute(
+                    "INSERT INTO recording_tasks(run_key,payload,position,defect_keys,images,raw_target) "
+                    "VALUES ('inspection-originals', ?, '', '[]', ?, ?)",
+                    (
+                        request.model_dump_json(),
+                        len(request.sources),
+                        str(request.target),
+                    ),
+                )
+            self.start()
+            self._condition.notify_all()
+
     def counts(self, run_key: str, baseline: dict) -> tuple[dict, dict]:
         """Completed counters and reservations, including failed retained tasks."""
         with self._database() as db:
@@ -185,18 +217,19 @@ class RecordingQueue:
                     )
                     saved["images"] += completed["images"] - original["images"]
             reserved = json.loads(json.dumps(saved))
-            for position, keys, images in db.execute(
-                "SELECT position,defect_keys,images FROM recording_tasks WHERE run_key=?",
+            for position, keys, lenses, images in db.execute(
+                "SELECT position,defect_keys,COUNT(*),SUM(images) FROM recording_tasks "
+                "WHERE run_key=? GROUP BY position,defect_keys",
                 (run_key,),
             ):
-                reserved["lenses"] += 1
-                reserved["total_lenses"] += 1
+                reserved["lenses"] += lenses
+                reserved["total_lenses"] += lenses
                 reserved["images"] += images
                 reserved["positions"][position] = (
-                    reserved["positions"].get(position, 0) + 1
+                    reserved["positions"].get(position, 0) + lenses
                 )
                 for key in json.loads(keys):
-                    reserved["errors"][key] = reserved["errors"].get(key, 0) + 1
+                    reserved["errors"][key] = reserved["errors"].get(key, 0) + lenses
             return saved, reserved
 
     def pending(self) -> int:
@@ -239,7 +272,7 @@ class RecordingQueue:
             with self._condition:
                 with self._database() as db:
                     row = db.execute(
-                        "SELECT id,payload FROM recording_tasks "
+                        "SELECT id,payload,raw_target FROM recording_tasks "
                         "WHERE status='pending' ORDER BY id LIMIT 1"
                     ).fetchone()
                 if row is None:
@@ -247,8 +280,16 @@ class RecordingQueue:
                         return
                     self._condition.wait()
                     continue
-            identifier, payload = row
+            identifier, payload, raw_target = row
             try:
+                if raw_target is not None:
+                    originals = OriginalImages.model_validate_json(payload)
+                    save_image_set(originals.target, originals.sources)
+                    with self._database() as db:
+                        db.execute(
+                            "DELETE FROM recording_tasks WHERE id=?", (identifier,)
+                        )
+                    continue
                 request = RecordingRequest.model_validate_json(payload)
                 staging = Path(request.root) / f".recording-{identifier}"
                 self.writer(request, staging)

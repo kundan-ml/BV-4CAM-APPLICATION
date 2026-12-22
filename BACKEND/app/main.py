@@ -11,8 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.core.browser_lifecycle import router as browser_router
 from app.core.browser_lifecycle import tabs
-from app.core.camera_operations import automatic_camera
 from app.core.build_identity import BACKEND_API_VERSION
+from app.core.camera_operations import automatic_camera
 from app.core.config import settings
 from app.core.request_budget import RequestBudgetMiddleware
 from app.core.workers import WorkLane, run_worker, shutdown_workers
@@ -92,7 +92,9 @@ async def lifespan(app: FastAPI):
     from app.core.workers import WorkLane, run_worker
     from app.services.inspection_provenance import algorithm_identity
 
-    version_scan = asyncio.create_task(run_worker(WorkLane.MAINTENANCE, algorithm_identity, refresh=True))
+    version_scan = asyncio.create_task(
+        run_worker(WorkLane.MAINTENANCE, algorithm_identity, refresh=True)
+    )
     try:
         yield
     finally:

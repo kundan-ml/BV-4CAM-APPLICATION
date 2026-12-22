@@ -25,6 +25,11 @@ class RecordingRequest(BaseModel):
     sequence: int = 0
 
 
+class OriginalImages(BaseModel):
+    target: Path
+    sources: dict[str, Path]
+
+
 def export_lens(request: RecordingRequest, staging: Path) -> None:
     """Publish raw bytes + overlays on all illuminations; safe to retry.
 

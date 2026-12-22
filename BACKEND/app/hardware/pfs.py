@@ -24,14 +24,18 @@ def identified_stream(native: bytes, serial: str, model: str) -> bytes:
     if not native.startswith(_MAGIC):
         raise CameraError("pylon did not produce a recognized native feature stream")
     raw = native if native.endswith(b"\n") else native + b"\n"
-    stamp = json.dumps({"serial": serial, "model": model, "sha256": sha256(raw).hexdigest()}).encode("ascii")
+    stamp = json.dumps(
+        {"serial": serial, "model": model, "sha256": sha256(raw).hexdigest()}
+    ).encode("ascii")
     result = raw + _MARKER + stamp + b"\n"
     if len(result) > MAXIMUM_BYTES:
         raise CameraError("Camera settings exceed the PFS size limit")
     return result
 
 
-def imported_parameters(data: bytes, serial: str, model: str) -> tuple[CameraParameters, list[str]]:
+def imported_parameters(
+    data: bytes, serial: str, model: str
+) -> tuple[CameraParameters, list[str]]:
     if len(data) > MAXIMUM_BYTES or not data.startswith(_MAGIC):
         raise CameraError("Choose a valid native PFS file within the 512 KiB limit")
     raw, marker, stamp = data.rpartition(_MARKER)
@@ -39,8 +43,14 @@ def imported_parameters(data: bytes, serial: str, model: str) -> tuple[CameraPar
         metadata = json.loads(stamp) if marker else None
     except (ValueError, UnicodeError) as error:
         raise CameraError("The PFS camera identity is invalid") from error
-    if metadata != {"serial": serial, "model": model, "sha256": sha256(raw).hexdigest()}:
-        raise CameraError("Use an unmodified BV 4CAM PFS export from this camera serial and model")
+    if metadata != {
+        "serial": serial,
+        "model": model,
+        "sha256": sha256(raw).hexdigest(),
+    }:
+        raise CameraError(
+            "Use an unmodified BV 4CAM PFS export from this camera serial and model"
+        )
     rows: dict[str, list[str]] = {}
     skipped = set()
     try:
@@ -51,7 +61,11 @@ def imported_parameters(data: bytes, serial: str, model: str) -> tuple[CameraPar
             key = columns[0]
             if len(columns) < 2 or not _NODE.fullmatch(key):
                 raise CameraError("The PFS contains a malformed feature line")
-            if len(columns) == 2 or (len(columns) == 3 and columns[1] == "{LineSelector=Line1}" and key in CAMERA_FEATURES["line_debouncer_time_us"]):
+            if len(columns) == 2 or (
+                len(columns) == 3
+                and columns[1] == "{LineSelector=Line1}"
+                and key in CAMERA_FEATURES["line_debouncer_time_us"]
+            ):
                 rows.setdefault(key, []).append(columns[-1])
             else:
                 skipped.add(key)

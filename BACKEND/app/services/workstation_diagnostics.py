@@ -16,7 +16,6 @@ import io
 import json
 import os
 import platform
-from app.core.build_identity import BACKEND_API_VERSION
 import shutil
 import sqlite3
 import tempfile
@@ -25,10 +24,14 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.core.build_identity import BACKEND_API_VERSION
 from app.core.config import settings
 from app.core.engine_workers import engine_workers
 from app.core.runtime_paths import config_file
-from app.engines.classification_config import CLASSIFICATION_WEIGHT_SUFFIXES, ClassificationConfig
+from app.engines.classification_config import (
+    CLASSIFICATION_WEIGHT_SUFFIXES,
+    ClassificationConfig,
+)
 from app.engines.ml_config import ml_configuration_path, parse_ml_configuration
 from app.hardware.station import hardware_summary
 from app.models.diagnostics import (

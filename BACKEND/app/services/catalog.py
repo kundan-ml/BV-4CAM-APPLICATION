@@ -19,11 +19,16 @@ def _dataset_id(source: str) -> str:
     return hashlib.sha1(raw).hexdigest()[:12]
 
 
-def _sample_id(category: str, base_name: str) -> str:
-    return hashlib.sha1(f"{category}/{base_name}".encode()).hexdigest()[:16]
+def _sample_id(folder: str, base_name: str) -> str:
+    return hashlib.sha1(f"{folder}/{base_name}".encode()).hexdigest()[:16]
+
+
+class DatasetInputError(ValueError):
+    """A source folder cannot be mapped unambiguously to lenses."""
 
 
 _SUPPORTED_IMAGE_SUFFIXES = {".bmp", ".tif", ".tiff"}
+SETUP_IMAGE_SUFFIXES = _SUPPORTED_IMAGE_SUFFIXES | {".png"}
 _POSITION_PATTERN = re.compile(
     r"(?:^|_)Position(?P<position>\d{1,2})(?:_|$)", re.IGNORECASE
 )
@@ -47,7 +52,7 @@ def scan_dataset(
     if not root.exists() or not root.is_dir():
         raise FileNotFoundError(f"Dataset folder does not exist: {root}")
     suffixes = (
-        _SUPPORTED_IMAGE_SUFFIXES | {".png"}
+        SETUP_IMAGE_SUFFIXES
         if source_type == "setup-upload"
         else _SUPPORTED_IMAGE_SUFFIXES
     )
@@ -59,6 +64,11 @@ def scan_dataset(
     channel_counter: Counter[str] = Counter()
     for image_path in image_files:
         relative = image_path.relative_to(root)
+        if not image_path.resolve().is_relative_to(root):
+            raise DatasetInputError(
+                f"Image points outside the dataset folder: {relative}"
+            )
+        folder = relative.parent.as_posix()
         category = (
             relative.parent.parts[-1] if relative.parent.parts else "uncategorized"
         )
@@ -69,17 +79,25 @@ def scan_dataset(
             not in {"uncategorized", "good", "ok", "normal", "no defect"}
             else metadata.defect_label
         )
-        key = (category, base_name)
+        key = (folder, base_name.casefold())
         if key not in grouped:
             grouped[key] = SampleRecord(
-                id=_sample_id(category, base_name),
+                id=_sample_id(folder, base_name),
                 category=category,
                 base_name=base_name,
                 metadata=metadata,
                 images={},
             )
             category_counter[category] += 1
-        grouped[key].images[channel] = ImageRecord(
+        sample = grouped[key]
+        if channel in sample.images:
+            existing = sample.images[channel].relative_path
+            label = channel.upper() if channel != "default" else "unidentified"
+            raise DatasetInputError(
+                f"Duplicate {label} illumination for {base_name}: {existing} and {relative}. "
+                "Give each lens a unique name and each image its correct illumination suffix."
+            )
+        sample.images[channel] = ImageRecord(
             channel=channel,
             filename=image_path.name,
             absolute_path=str(image_path),
@@ -128,11 +146,27 @@ def save_manifest(manifest: DatasetManifest) -> None:
     )
 
 
-def load_manifest(dataset_id: str) -> DatasetManifest:
+def _existing_manifest_path(dataset_id: str) -> Path:
     p = manifest_path(dataset_id)
     if not p.exists():
         raise FileNotFoundError(f"Unknown dataset: {dataset_id}")
-    return manifest_cache.load(p)
+    return p
+
+
+def load_manifest(dataset_id: str) -> DatasetManifest:
+    return manifest_cache.load(_existing_manifest_path(dataset_id))
+
+
+def get_image_record(dataset_id: str, sample_id: str, channel: str) -> ImageRecord:
+    return manifest_cache.image(_existing_manifest_path(dataset_id), sample_id, channel)
+
+
+def list_samples(
+    dataset_id: str, offset: int, limit: int, category: str | None
+) -> dict:
+    return manifest_cache.sample_page(
+        _existing_manifest_path(dataset_id), offset, limit, category
+    )
 
 
 def list_manifests() -> list[DatasetManifest]:

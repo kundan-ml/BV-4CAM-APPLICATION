@@ -3,7 +3,14 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from app.models.hardware import CameraParameters, Channel
 from app.models.system import PipelineExecution
@@ -43,12 +50,16 @@ class RecipeCamera(BaseModel):
 class RecipeConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    models: dict[Literal["classification", "detection"], RecipeModel] = Field(default_factory=dict, max_length=2)
+    models: dict[Literal["classification", "detection"], RecipeModel] = Field(
+        default_factory=dict, max_length=2
+    )
     cameras: list[RecipeCamera] = Field(default_factory=list, max_length=16)
 
     @model_validator(mode="after")
     def validate_camera_slots(self):
-        if len({(entry.head, entry.channel) for entry in self.cameras}) != len(self.cameras):
+        if len({(entry.head, entry.channel) for entry in self.cameras}) != len(
+            self.cameras
+        ):
             raise ValueError("Camera slots in the recipe must be unique")
         return self
 
@@ -63,7 +74,9 @@ class RecipeInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_sections(self):
-        if self.configuration is not None and set(self.configuration.models) != set(self.pipeline.inspection_pipeline) - {"rule-based"}:
+        if self.configuration is not None and set(self.configuration.models) != set(
+            self.pipeline.inspection_pipeline
+        ) - {"rule-based"}:
             raise ValueError("Provide configuration for each selected ML model")
         return self
 

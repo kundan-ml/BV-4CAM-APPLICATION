@@ -76,8 +76,9 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
   const selectedSample=useMemo(()=>samples.find(item=>item.id===selectedId)||samples[0]||null,[samples,selectedId]);
   const resultBySample=useMemo(()=>new Map(results.map(item=>[item.sample_id,item])),[results]);
   const selectedResult=selectedSample?resultBySample.get(selectedSample.id)||null:null;
-  const wtCount=Math.max(1,...samples.map(item=>item.wt_index));
-  const layoutCapacity=capacity??Math.max(0,...samples.map(item=>item.position));
+  const wtCount=useMemo(()=>samples.reduce((count,item)=>Math.max(count,item.wt_index),1),[samples]);
+  const largestPosition=useMemo(()=>samples.reduce((count,item)=>Math.max(count,item.position),0),[samples]);
+  const layoutCapacity=capacity??largestPosition;
   const showMatrix=dataset!==null&&layoutCapacity>0&&samples.length>0;
   const canEvaluate=(!bridgeUnavailable&&!busy&&!isRunning&&!captureActive&&(dataset!==null||fileCount===4));
 
@@ -161,10 +162,10 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
         setJob(current);
         if(pollFailures.current>=4)setError('');
         pollFailures.current=0;
-        if(current.completed!==lastCompleted||ENDED.has(current.status)){
-          lastCompleted=current.completed;
-          const response=await api.results(datasetId);
+        if(current.completed>0&&(current.completed!==lastCompleted||ENDED.has(current.status))){
+          const response=await api.inspectionRunResults(datasetId,current.id,Math.min(50000,current.total));
           if(!live)return;
+          lastCompleted=current.completed;
           setResults(response.items);
           if(response.items.length&&!selectedId)setSelectedId(response.items.at(-1)!.sample_id);
         }
@@ -244,7 +245,7 @@ export function BvTestWorkspace({onClose,onActivityChange}:{onClose:()=>void;onA
   }
 
   async function acceptDataset(uploaded:TestDataset){
-    const response=await api.samples(uploaded.id);
+    const response=await api.samples(uploaded.id,uploaded.sample_count);
     if(!response.items.length)throw new Error('The selected images did not contain a supported lens. Use BMP or TIFF files.');
     setDataset(uploaded);setSamples(response.items);setSelectedId(response.items[0].id);setShownWt(response.items[0].wt_index);
     setResults([]);setJob(null);setJobId(null);setFiles({});setError('');

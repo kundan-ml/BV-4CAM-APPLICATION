@@ -10,7 +10,7 @@ import {ViewerThemeButton} from './ViewerThemeButton';
 import {DesktopMinimize} from './DesktopMinimize';
 
 type DashboardStats={yieldPct:number;total:number;nokRate:number;evaluated:number};
-type Props={info:SystemInfo|null;onRefresh:()=>void;stats?:DashboardStats;workstation?:boolean;onUpload?:()=>void;onTrendLine?:()=>void;onLayout?:()=>void;operationMode?:'AUTO'|'MANUAL';modeControl?:{action:string;detail:string;busy:boolean;stopping?:boolean;onClick:()=>void;onSetup?:()=>void}};
+type Props={info:SystemInfo|null;onRefresh:()=>void;stats?:DashboardStats;workstation?:boolean;onUpload?:()=>void;onTrendLine?:()=>void;onLayout?:()=>void;operationMode?:'AUTO'|'MANUAL';modeControl?:{action:string;detail:string;busy:boolean;stopping?:boolean;onClick:()=>void;onSetup?:()=>void;onRuns?:()=>void}};
 
 export function TopBar({info,onRefresh,stats,workstation=false,onUpload,onTrendLine,onLayout,operationMode,modeControl}:Props){
   const{canCustomize,loggedIn}=useUI();
@@ -41,6 +41,7 @@ export function TopBar({info,onRefresh,stats,workstation=false,onUpload,onTrendL
           {modeControl.stopping?<Square/>:<Activity/>}<span><b>{modeControl.action}</b><small>{modeDetail}</small></span>
         </button>
         {modeControl.onSetup&&<button className="dashboardSetupButton" onClick={modeControl.onSetup} disabled={busy||modeControl.busy||!loggedIn}>Setup</button>}
+        {modeControl.onRuns&&<button className="dashboardSetupButton" onClick={modeControl.onRuns} disabled={!loggedIn}>Runs</button>}
       </div> : <div className={`oakMode referenceMode ${modeClass} modeReadout`}><Activity/><span><b>{mode}</b><small>{modeDetail}</small></span></div>}
       <div className="referenceConnection" title={info?'Backend connected; camera and PLC connections are not reported by this API.':'Backend unavailable'}><i/><span><b>{info?'Backend connected':'Disconnected'}</b><small><Database/> HALCON {halconOnline?'available':'unavailable'}</small></span></div>
 {stats && (

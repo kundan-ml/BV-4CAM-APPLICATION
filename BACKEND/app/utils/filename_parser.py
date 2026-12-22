@@ -18,7 +18,17 @@ _METADATA = re.compile(
 )
 
 # These are dataset labels. Live camera serial assignments are independent.
-_CHANNELS = {"1": "h", "2": "d", "3": "n", "4": "p", "b": "h", "h": "h", "d": "d", "n": "n", "p": "p"}
+_CHANNELS = {
+    "1": "h",
+    "2": "d",
+    "3": "n",
+    "4": "p",
+    "b": "h",
+    "h": "h",
+    "d": "d",
+    "n": "n",
+    "p": "p",
+}
 _MARKER = re.compile(
     r"#(?P<number>[1-4])(?=$|[. _-])|[. _-](?P<letter>[bhdnp])(?=$|[. _-])",
     re.IGNORECASE,
@@ -36,9 +46,13 @@ def parse_inspection_filename(filename: str) -> tuple[str, str, FilenameMetadata
     if marker is not None:
         # The rightmost token wins, including a suffix before the file extension.
         tag = (marker["number"] or marker["letter"]).lower()
-        left = _CAMERA_TAG.sub("", stem[:marker.start()]).rstrip(". _-")
-        right = stem[marker.end():]
+        left = _CAMERA_TAG.sub("", stem[: marker.start()]).rstrip(". _-")
+        right = stem[marker.end() :]
         base_name = (left + right).strip(". _-") or stem
         channel = _CHANNELS[tag]
     metadata = _METADATA.fullmatch(base_name)
-    return base_name, channel, FilenameMetadata(**(metadata.groupdict() if metadata else {}))
+    return (
+        base_name,
+        channel,
+        FilenameMetadata(**(metadata.groupdict() if metadata else {})),
+    )

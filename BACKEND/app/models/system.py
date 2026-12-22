@@ -116,5 +116,5 @@ class FeatureCapability(BaseModel):
     id: str
     title: str
     implemented: bool
-    mode: Literal["offline", "simulated-hardware", "hardware-ready"]
+    mode: Literal["offline", "simulated-hardware", "hardware-ready", "local-pylon"]
     notes: str

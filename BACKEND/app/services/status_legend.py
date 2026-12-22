@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
-from app.core.runtime_paths import ensure_config_file
+from app.core.runtime_paths import config_file, ensure_config_file
+from app.persistence.files import replace_bytes
 
 STATUS_LEGEND_PATH = ensure_config_file("status-symbol-legend.json")
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -14,6 +16,32 @@ DETECTION_CLASS_NAMES = {
     "FL": "Folder Lens",
     "TM": "Toric mark",
 }
+
+
+def legend_revision() -> tuple:
+    from app.engines.ml_config import DETECTION_INI
+
+    sources = (
+        STATUS_LEGEND_PATH,
+        config_file(DETECTION_INI),
+        config_file("ml-inspection.json"),
+        config_file("classification-inspection.json"),
+    )
+
+    def signature(path: Path) -> tuple:
+        try:
+            metadata = path.stat()
+            return (
+                path,
+                metadata.st_mtime_ns,
+                metadata.st_ctime_ns,
+                metadata.st_size,
+                metadata.st_ino,
+            )
+        except OSError:
+            return (path,)
+
+    return tuple(signature(path) for path in sources)
 
 
 def get_status_legend() -> dict[str, object]:
@@ -139,9 +167,8 @@ def update_status_legend(payload: dict[str, object]) -> dict[str, object]:
         current["fallback_defect"]["color"] = next(
             item["color"] for item in current["statuses"] if item["key"] == "NOK"
         )
-    temporary = STATUS_LEGEND_PATH.with_suffix(".json.tmp")
-    temporary.write_text(
-        json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    replace_bytes(
+        STATUS_LEGEND_PATH,
+        (json.dumps(current, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
     )
-    temporary.replace(STATUS_LEGEND_PATH)
     return current

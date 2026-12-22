@@ -15,6 +15,7 @@ from app.models.schemas import (
     ChannelInspection,
     DatasetManifest,
     FilenameMetadata,
+    ImageRecord,
     RunInspectionRequest,
     SampleInspection,
     SampleRecord,
@@ -90,7 +91,14 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
                     category="good",
                     base_name=f"Frame{i}",
                     metadata=FilenameMetadata(),
-                    images={},
+                    images={
+                        channel: ImageRecord(
+                            channel=channel, filename=f"Frame{i}.{channel}.bmp",
+                            absolute_path=f"Frame{i}.{channel}.bmp",
+                            relative_path=f"Frame{i}.{channel}.bmp",
+                        )
+                        for channel in ("h", "d", "n", "p")
+                    },
                 )
                 for i in range(1, count + 1)
             ],
@@ -332,7 +340,7 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
         joined = self.jobs.live_snapshot()
         self.assertEqual(joined["job"]["completed"], len(joined["results"]))
 
-    async def test_rerun_clears_old_results_before_queued_announcement(self) -> None:
+    async def test_rerun_starts_empty_live_but_preserves_completed_results(self) -> None:
         old = self.jobs.new_job(self.manifest.id, 3)
         with (
             patch.object(self.jobs, "inspect_sample", self.channel_results),
@@ -345,7 +353,80 @@ class LiveInspectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["job"]["id"], newer.id)
         self.assertEqual(snapshot["job"]["status"], "queued")
         self.assertEqual(snapshot["results"], [])
-        self.assertEqual(self.jobs.get_results(self.manifest.id), [])
+        self.assertEqual(len(self.jobs.get_results(self.manifest.id)), 3)
+        from app.persistence.inspection_runs import run_result_path
+        from app.persistence.results import read_result_file
+
+        self.assertEqual(len(read_result_file(run_result_path(old.id))), 3)
+
+    async def test_resume_uses_saved_run_after_restart_and_skips_committed_lenses(self) -> None:
+        from app.api.endpoints import inspection as routes
+        from app.persistence.inspection_runs import load_run, run_result_path
+        from app.persistence.results import read_result_file
+
+        inspected = []
+
+        def infer(sample, channels):
+            inspected.append(sample.id)
+            return self.channel_results(sample, channels)
+
+        with patch.object(self.jobs, "inspect_sample", infer), patch.object(self.jobs, "enqueue_store"):
+            old = await routes.inspect_run(self.manifest.id, RunInspectionRequest(delay_ms=0))
+            await self.jobs.TASKS[old.id]
+            job = await routes.inspect_run(self.manifest.id, RunInspectionRequest(delay_ms=1000))
+            task = self.jobs.TASKS[job.id]
+            for _ in range(1000):
+                if job.completed:
+                    break
+                await asyncio.sleep(.001)
+            self.assertEqual(job.completed, 1)
+            self.jobs.cancel_job(job.id)
+            await task
+            self.assertEqual(load_run(job.id).job.status, "cancelled")
+            self.assertEqual(len(self.jobs.get_results(self.manifest.id)), 3)
+            self.jobs.JOBS.clear()
+            self.jobs.JOB_RESULTS.clear()
+            resumed = await routes.inspect_run(
+                self.manifest.id, RunInspectionRequest(delay_ms=0), resume=job.id,
+            )
+            self.assertEqual(resumed.id, job.id)
+            self.assertEqual(resumed.completed, 1)
+            await self.jobs.TASKS[resumed.id]
+
+        self.assertEqual(inspected, ["sample-1", "sample-2", "sample-3"] * 2)
+        self.assertEqual(load_run(job.id).job.status, "completed")
+        self.assertEqual(len(read_result_file(run_result_path(old.id))), 3)
+        self.assertEqual(len(read_result_file(run_result_path(job.id))), 3)
+        self.assertEqual(self.jobs.get_results(self.manifest.id), read_result_file(run_result_path(job.id)))
+
+    async def test_preflight_reports_missing_and_unidentified_channels_before_start(self) -> None:
+        from fastapi import HTTPException
+        from app.api.endpoints import inspection as routes
+
+        sample = self.manifest.samples[0]
+        sample.images["default"] = sample.images.pop("p")
+        save_manifest(self.manifest)
+        with patch.object(routes, "inspection_input_profile", return_value=({"h", "d", "n", "p"}, {})):
+            with self.assertRaises(HTTPException) as failure:
+                await routes.inspect_run(self.manifest.id, RunInspectionRequest())
+        self.assertEqual(failure.exception.status_code, 422)
+        self.assertIn("missing P", failure.exception.detail)
+        self.assertIn("unidentified illumination suffix", failure.exception.detail)
+        self.assertFalse(self.jobs.JOBS)
+
+    async def test_reinspect_preserves_results_created_before_run_history(self) -> None:
+        from app.api.endpoints import inspection as routes
+        from app.persistence.inspection_runs import dataset_runs, run_result_path
+        from app.persistence.results import append_result, read_result_file, result_path
+
+        append_result(result_path(self.manifest.id), self.sample_result(self.manifest, 0, "NOK"))
+        with patch.object(self.jobs, "inspect_sample", self.channel_results), patch.object(self.jobs, "enqueue_store"):
+            job = await routes.inspect_run(self.manifest.id, RunInspectionRequest(delay_ms=0))
+            await self.jobs.TASKS[job.id]
+        records = dataset_runs(self.manifest.id)
+        self.assertEqual([record.kind for record in records], ["batch", "legacy"])
+        self.assertEqual(self.jobs.get_results(self.manifest.id)[0]["status"], "OK")
+        self.assertEqual(read_result_file(run_result_path(records[1].job.id))[0]["status"], "NOK")
 
     async def test_active_job_switch_setup_exclusion_and_deleted_history(self) -> None:
         first = self.jobs.new_job(self.manifest.id, 3)

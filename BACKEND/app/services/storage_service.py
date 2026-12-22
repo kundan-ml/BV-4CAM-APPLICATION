@@ -16,15 +16,15 @@ from app.models.datasets import DatasetManifest, SampleRecord
 from app.models.inspection import SampleInspection
 from app.models.storage import ImageFilterSettings
 from app.persistence.files import replace_bytes
-from app.recording.export import RecordingRequest
-from app.recording.filters import _matches, _selected_defect_keys
+from app.recording.export import OriginalImages, RecordingRequest
+from app.recording.filters import _matching_keys
 from app.recording.images import _save_annotated, defects_for_illumination
 from app.recording.images import _save_image as _save_image
 from app.recording.journal import _flush_pending
 from app.recording.queue import RecordingQueue
 from app.services import statistics_service
 from app.services import system_state as state
-from app.services.output_storage import output_folder
+from app.services.output_storage import inspection_image_set, output_folder
 from app.services.storage_schedule import current_slot
 from app.services.tray_layout import get_tray_layout
 
@@ -126,6 +126,14 @@ def pending_recordings() -> int:
         return start_recording_worker().pending()
 
 
+def enqueue_inspection_originals(dataset_id: str, sample: SampleRecord) -> None:
+    if state.SYSTEM_SETTINGS.output_directory:
+        target, sources = inspection_image_set(dataset_id, sample)
+        start_recording_worker().enqueue_originals(
+            OriginalImages(target=target, sources=sources)
+        )
+
+
 def shutdown_recording() -> None:
     """Call after producers stop, without holding state/queue locks."""
     global _recording_queue
@@ -178,16 +186,16 @@ def _enqueue_images(
     with _lock:
         _tick_locked(datetime.now())
         r, f = state.STORAGE_RUNTIME, state.IMAGE_FILTERS
-        if not r.active or not _matches(sample, result):
+        if not r.active or (keys := _matching_keys(sample, result)) is None:
             return
         queue = start_recording_worker()
         baseline = _baseline_counts()
-        _, reserved = queue.counts(_run_key(), baseline)
+        run_key = _run_key()
+        _, reserved = queue.counts(run_key, baseline)
         if _quota_reached(reserved):
             _finish_capture()
             state.save_model("storage_runtime.json", r)
             return
-        keys = _selected_defect_keys(result)
         if (
             f.storage_mode == "per-position"
             and reserved["positions"].get(str(sample.position), 0) >= f.image_count
@@ -207,7 +215,7 @@ def _enqueue_images(
             / f"event_{r.event_count:04d}_{stamp}_interval_{r.interval_index:04d}"
         )
         request = RecordingRequest(
-            run_key=_run_key(),
+            run_key=run_key,
             root=str(root),
             dataset=manifest.name,
             sample=sample,
@@ -444,7 +452,7 @@ def _maybe_store(
 ):
     _tick_locked(datetime.now())
     r = state.STORAGE_RUNTIME
-    if not r.active or not _matches(sample, result):
+    if not r.active or (keys := _matching_keys(sample, result)) is None:
         return []
     f = state.IMAGE_FILTERS
     if (
@@ -454,7 +462,7 @@ def _maybe_store(
         return []
     if f.storage_mode == "per-error" and not any(
         r.error_counts.get(key, 0) < f.image_count
-        for key in _selected_defect_keys(result) & set(f.error_classes)
+        for key in keys & set(f.error_classes)
     ):
         return []
     stamp = (r.started_at or datetime.now(timezone.utc)).strftime("%Y%m%d_%H%M%S_%f")
@@ -571,8 +579,7 @@ def _maybe_store(
     r.position_counts[str(sample.position)] = (
         r.position_counts.get(str(sample.position), 0) + 1
     )
-    matching_keys = _selected_defect_keys(result)
-    for key in matching_keys:
+    for key in keys:
         r.error_counts[key] = r.error_counts.get(key, 0) + 1
     f = state.IMAGE_FILTERS
     done = False

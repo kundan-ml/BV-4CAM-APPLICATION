@@ -73,7 +73,7 @@ class ImagePreviewTests(unittest.TestCase):
             self.assertTrue(all(120 <= channel <= 135 for channel in image.convert("RGB").getpixel((20, 20))))
 
     def test_disk_cache_does_not_reopen_source_or_parse_manifest(self) -> None:
-        with patch.object(image_previews, "load_manifest", wraps=catalog.load_manifest) as load:
+        with patch.object(DatasetManifest, "model_validate_json", wraps=DatasetManifest.model_validate_json) as load:
             first = self.preview(width=384, image_format="webp")
             with patch.object(image_previews.Image, "open", side_effect=AssertionError("Cache hit decoded source")):
                 second = self.preview(width=384, image_format="webp")

@@ -3,15 +3,15 @@
 import asyncio
 import json
 from collections.abc import Callable
-from uuid import uuid4
 from typing import TypeVar
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 from app.api.dependencies import _require, _require_setup
-from app.core.config import settings
 from app.core.camera_operations import camera_inspection
+from app.core.config import settings
 from app.core.workers import WorkLane, run_worker
 from app.models.inspection_recipe import (
     InspectionRecipe,
@@ -53,7 +53,12 @@ def list_inspection_recipes():
     )
 
 
-@router.post("", response_model=InspectionRecipe, response_model_exclude_none=True, status_code=201)
+@router.post(
+    "",
+    response_model=InspectionRecipe,
+    response_model_exclude_none=True,
+    status_code=201,
+)
 def create_inspection_recipe(request: RecipeInput):
     _require_setup()
     _require("Administrator")
@@ -70,7 +75,12 @@ def create_inspection_recipe(request: RecipeInput):
     return recipe
 
 
-@router.post("/import", response_model=InspectionRecipe, response_model_exclude_none=True, status_code=201)
+@router.post(
+    "/import",
+    response_model=InspectionRecipe,
+    response_model_exclude_none=True,
+    status_code=201,
+)
 def import_inspection_recipe(request: RecipeExport):
     return create_inspection_recipe(request.recipe)
 
@@ -129,7 +139,12 @@ def _activate_recipe(identifier: str) -> SystemSettings:
     return result
 
 
-@router.post("/snapshot", response_model=InspectionRecipe, response_model_exclude_none=True, status_code=201)
+@router.post(
+    "/snapshot",
+    response_model=InspectionRecipe,
+    response_model_exclude_none=True,
+    status_code=201,
+)
 async def snapshot_inspection_recipe(request: RecipeInput):
     from app.api.endpoints.hardware import call_camera, require_idle
     from app.services.workstation_diagnostics import selected_pipeline
@@ -138,16 +153,29 @@ async def snapshot_inspection_recipe(request: RecipeInput):
     _require("Administrator")
     require_idle()
     current = state.SYSTEM_SETTINGS
-    if selected_pipeline() != request.pipeline.inspection_pipeline or current.pipeline_execution != request.pipeline.pipeline_execution:
-        raise HTTPException(409, "Apply the requested inspection sequence before saving the recipe")
+    if (
+        selected_pipeline() != request.pipeline.inspection_pipeline
+        or current.pipeline_execution != request.pipeline.pipeline_execution
+    ):
+        raise HTTPException(
+            409, "Apply the requested inspection sequence before saving the recipe"
+        )
     inventory = await call_camera("snapshot")
-    recipe = await run_worker(WorkLane.MAINTENANCE, _read_or_fail, lambda: complete.snapshot(request, inventory))
+    recipe = await run_worker(
+        WorkLane.MAINTENANCE,
+        _read_or_fail,
+        lambda: complete.snapshot(request, inventory),
+    )
     return create_inspection_recipe(recipe)
 
 
 async def _prepared_recipe(identifier: str):
-    recipe = _read_or_fail(lambda: recipes.get_recipe(settings.storage_path, identifier))
-    prepared = await run_worker(WorkLane.MAINTENANCE, _read_or_fail, lambda: complete.prepare(recipe))
+    recipe = _read_or_fail(
+        lambda: recipes.get_recipe(settings.storage_path, identifier)
+    )
+    prepared = await run_worker(
+        WorkLane.MAINTENANCE, _read_or_fail, lambda: complete.prepare(recipe)
+    )
     return recipe, prepared
 
 
@@ -166,14 +194,25 @@ async def preview_inspection_recipe(identifier: str):
     for name, item in prepared.items():
         before = complete.portable_configuration(item.current.config)
         after = complete.portable_configuration(item.target.config)
-        model_changes[name] = {key: {"previous": before[key], "next": value} for key, value in after.items() if before[key] != value}
+        model_changes[name] = {
+            key: {"previous": before[key], "next": value}
+            for key, value in after.items()
+            if before[key] != value
+        }
     return {
         "current_order": selected_pipeline(),
         "current_policy": state.SYSTEM_SETTINGS.pipeline_execution,
         "recipe_order": recipe.pipeline.inspection_pipeline,
         "recipe_policy": recipe.pipeline.pipeline_execution,
         "models": model_changes,
-        "cameras": [{"camera": camera, "previous": previous.model_dump(exclude_none=True), "next": changes.model_dump(exclude_none=True)} for camera, previous, changes in plan],
+        "cameras": [
+            {
+                "camera": camera,
+                "previous": previous.model_dump(exclude_none=True),
+                "next": changes.model_dump(exclude_none=True),
+            }
+            for camera, previous, changes in plan
+        ],
     }
 
 
@@ -182,9 +221,14 @@ def _commit_complete(recipe, prepared, rollback):
     from app.persistence.files import replace_bytes
     from app.services.settings_service import persist_settings
 
-    request = SystemSettings.model_validate({**state.SYSTEM_SETTINGS.model_dump(), **recipe.pipeline.model_dump()})
+    request = SystemSettings.model_validate(
+        {**state.SYSTEM_SETTINGS.model_dump(), **recipe.pipeline.model_dump()}
+    )
     engines.close()
-    replace_bytes(rollback / "system_settings.json", state.SYSTEM_SETTINGS.model_dump_json(indent=2).encode())
+    replace_bytes(
+        rollback / "system_settings.json",
+        state.SYSTEM_SETTINGS.model_dump_json(indent=2).encode(),
+    )
     previous = complete.commit_models(prepared, rollback)
     try:
         persist_settings(settings.storage_path, request, state.current_session())
@@ -199,7 +243,9 @@ def _commit_complete(recipe, prepared, rollback):
 async def activate_inspection_recipe(identifier: str):
     _require_setup()
     _require("Administrator")
-    recipe = _read_or_fail(lambda: recipes.get_recipe(settings.storage_path, identifier))
+    recipe = _read_or_fail(
+        lambda: recipes.get_recipe(settings.storage_path, identifier)
+    )
     if recipe.configuration is None:
         return await run_worker(WorkLane.INFERENCE, _activate_recipe, identifier)
 
@@ -224,17 +270,34 @@ async def _activate_complete(recipe, prepared):
         await run_worker(WorkLane.INFERENCE, lambda: None)
         plan = await call_camera("recipe_camera_plan", recipe.configuration.cameras)
         backup = settings.storage_path / "recipe-rollbacks" / uuid4().hex
-        await run_worker(WorkLane.IO, _read_or_fail, lambda: replace_bytes(
-            backup / "camera-parameters.json", json.dumps([
-                {"camera_id": camera, "parameters": previous.model_dump(exclude_none=True)}
-                for camera, previous, _ in plan
-            ]).encode(),
-        ))
+        await run_worker(
+            WorkLane.IO,
+            _read_or_fail,
+            lambda: replace_bytes(
+                backup / "camera-parameters.json",
+                json.dumps(
+                    [
+                        {
+                            "camera_id": camera,
+                            "parameters": previous.model_dump(exclude_none=True),
+                        }
+                        for camera, previous, _ in plan
+                    ]
+                ).encode(),
+            ),
+        )
         previous_cameras = await call_camera("apply_recipe_cameras", plan)
         try:
-            result = await run_worker(WorkLane.INFERENCE, _read_or_fail, lambda: _commit_complete(recipe, prepared, backup))
+            result = await run_worker(
+                WorkLane.INFERENCE,
+                _read_or_fail,
+                lambda: _commit_complete(recipe, prepared, backup),
+            )
         except Exception:
             await call_camera("restore_recipe_cameras", previous_cameras)
             raise
-        state.add_log("info", f"Inspection recipe {recipe.id} activated. Rollback backup {backup.name}")
+        state.add_log(
+            "info",
+            f"Inspection recipe {recipe.id} activated. Rollback backup {backup.name}",
+        )
         return result

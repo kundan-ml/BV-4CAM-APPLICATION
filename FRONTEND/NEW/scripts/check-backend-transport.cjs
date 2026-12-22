@@ -158,7 +158,7 @@ async function main() {
   assert.equal(upstreamRequest.url, '/api/backend/system/info');
   assert.equal(upstreamRequest.options.headers['Content-Type'], 'application/json');
   await api.api.uploadFolder([new File(['fixture'], 'lens.h.bmp')], 'Fixture');
-  assert.equal(upstreamRequest.url, '/api/backend/datasets/upload-folder');
+  assert.equal(upstreamRequest.url, '/api/backend/datasets/upload-folder?include_samples=false');
   assert(upstreamRequest.options.body instanceof FormData);
   assert.equal(upstreamRequest.options.headers['Content-Type'], undefined, 'Browser must choose the multipart boundary.');
   assert.equal(api.manualUrl(), '/api/backend/system/manual');

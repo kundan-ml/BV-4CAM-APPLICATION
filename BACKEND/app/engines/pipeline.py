@@ -126,7 +126,10 @@ class PipelineEngine:
 
         parallel_calls = (
             engine_workers.run_parallel(
-                {ENGINE_LANES[stage]: lambda stage=stage: invoke(stage) for stage in order}
+                {
+                    ENGINE_LANES[stage]: lambda stage=stage: invoke(stage)
+                    for stage in order
+                }
             )
             if mode == "parallel"
             else None
@@ -146,7 +149,9 @@ class PipelineEngine:
                     {
                         **defect,
                         **({"channel": None} if stage == "rule-based" else {}),
-                        "source_engine": "rule-based" if stage == "rule-based" else "ml",
+                        "source_engine": "rule-based"
+                        if stage == "rule-based"
+                        else "ml",
                     }
                 )
             measurements.update(result.get("measurements", {}))

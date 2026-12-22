@@ -231,11 +231,15 @@ class PylonCameraDriver:
                     raise CameraError(f"{names[0]} requires increments of {increment}")
             # Shrink ROI dimensions before moving offsets; move offsets before
             # expansion. Reverse ordering also restores the original geometry.
-            priority = (0 if value < previous else 2) if key in {"width", "height"} else 1
+            priority = (
+                (0 if value < previous else 2) if key in {"width", "height"} else 1
+            )
             changes.append((priority, node, previous, type(previous)(value)))
         applied = []
         try:
-            for _, node, previous, value in sorted(changes, key=lambda change: change[0]):
+            for _, node, previous, value in sorted(
+                changes, key=lambda change: change[0]
+            ):
                 applied.append((node, previous))
                 node.SetValue(value)
         except Exception as error:

@@ -65,7 +65,7 @@ _CONFIG_FILES = frozenset(
     }
 )
 _HISTORY = re.compile(
-    r"data/(catalogs/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json|results/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.jsonl)"
+    r"data/(catalogs/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json|results/(?:runs/)?[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.jsonl)"
 )
 _REGISTRATION = re.compile(
     r"data/registration/(current|head-(?:[1-9]|[1-5][0-9]|6[0-4]))\.json"
@@ -131,6 +131,7 @@ def _allowed_name(name: str) -> bool:
         "README.txt",
         "data/application.sqlite3",
         "data/results/job_archive.sqlite3",
+        "data/results/runs/runs.sqlite3",
         "ui-preferences.json",
     }:
         return True
@@ -222,7 +223,11 @@ def _inventory() -> dict[str, _Source]:
         add(path, path.parent, f"config/{name}")
     preferences = data_directory() / "ui-preferences.json"
     add(preferences, preferences.parent, "ui-preferences.json")
-    for category, extension in (("catalogs", ".json"), ("results", ".jsonl")):
+    for category, extension in (
+        ("catalogs", ".json"),
+        ("results", ".jsonl"),
+        ("results/runs", ".jsonl"),
+    ):
         folder = root / category
         if folder.is_symlink():
             raise BackupError("History metadata directory must not be a symbolic link.")
@@ -240,6 +245,12 @@ def _inventory() -> dict[str, _Source]:
         root / "results" / "job_archive.sqlite3",
         root,
         "data/results/job_archive.sqlite3",
+        database=True,
+    )
+    add(
+        root / "results" / "runs" / "runs.sqlite3",
+        root,
+        "data/results/runs/runs.sqlite3",
         database=True,
     )
     add(root / "registration" / "current.json", root, "data/registration/current.json")

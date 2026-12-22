@@ -191,11 +191,20 @@ async def export_camera_pfs(camera_id: str):
     require_idle()
     with camera_inspection():
         content = await call_camera("export_camera_pfs", camera_id)
-    return Response(content, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+    return Response(
+        content,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/cameras/{camera_id}/pfs")
-async def import_camera_pfs(camera_id: str, request: Request, apply: bool = False, expected: str | None = Query(default=None, max_length=64)):
+async def import_camera_pfs(
+    camera_id: str,
+    request: Request,
+    apply: bool = False,
+    expected: str | None = Query(default=None, max_length=64),
+):
     from app.hardware.pfs import MAXIMUM_BYTES
 
     _require("Service")
@@ -208,9 +217,14 @@ async def import_camera_pfs(camera_id: str, request: Request, apply: bool = Fals
     _require_setup()
     require_idle()
     with camera_inspection():
-        result = await call_camera("camera_pfs", camera_id, bytes(content), apply, expected)
+        result = await call_camera(
+            "camera_pfs", camera_id, bytes(content), apply, expected
+        )
     if result["applied"]:
-        state.add_log("info", f"Camera {camera_id} temporary PFS settings applied; backup {result['backup']}")
+        state.add_log(
+            "info",
+            f"Camera {camera_id} temporary PFS settings applied; backup {result['backup']}",
+        )
     return result
 
 

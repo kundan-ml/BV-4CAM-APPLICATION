@@ -1,4 +1,4 @@
-import type {DatasetSummary,InspectionResult,InspectionHeartbeat,InspectionOverlaySettings,InspectionStreamCursor,LiveInspectionSnapshot,Job,LogRow,RegistrationResult,Sample,StatusSymbolLegend,SystemInfo,StorageRuntime} from '@/types';
+import type {DatasetSummary,InspectionResult,InspectionRun,InspectionHeartbeat,InspectionOverlaySettings,InspectionStreamCursor,LiveInspectionSnapshot,Job,LogRow,RegistrationResult,Sample,StatusSymbolLegend,SystemInfo,StorageRuntime} from '@/types';
 import {resolvedPreviewUrl} from './preview-cache';
 import {needsChunkUpload, uploadFolderInChunks, type UploadProgress} from './folder-upload';
 import type {ModelConfiguration,MLModelType} from './ml-model-settings';
@@ -48,14 +48,18 @@ class ApiRequestError extends Error{
 export async function request<T>(path:string,init?:RequestInit,timeoutMs?:number):Promise<T>{
   if(path==='/datasets/upload-folder'&&init?.body instanceof FormData&&needsChunkUpload(init.body))return uploadFolderInChunks<T>(init.body,(chunkPath,chunkInit,chunkTimeout)=>request(chunkPath,{...chunkInit,signal:chunkInit?.method==='DELETE'?undefined:init.signal || chunkInit?.signal},chunkTimeout));
   const controller=new AbortController();
+  const callerSignal=init?.signal;
+  const cancelRequest=()=>controller.abort();
+  if(callerSignal?.aborted)cancelRequest();
+  else callerSignal?.addEventListener('abort',cancelRequest,{once:true});
   const isUpload=typeof FormData!=='undefined'&&init?.body instanceof FormData;
   const timeout=window.setTimeout(()=>controller.abort(),timeoutMs??(isUpload?120000:20000));
   try{
-    const r=await fetch(`${API}${path}`,{...init,signal:init?.signal||controller.signal,headers:{...(isUpload?{}:{'Content-Type':'application/json'}),...(init?.headers||{})},cache:'no-store'});
+    const r=await fetch(`${API}${path}`,{...init,signal:controller.signal,headers:{...(isUpload?{}:{'Content-Type':'application/json'}),...(init?.headers||{})},cache:'no-store'});
     if(!r.ok){let msg=`HTTP ${r.status}`;try{const j=await r.json();const detail=j.detail||j.message||j;msg=typeof detail==='string'?detail:JSON.stringify(detail)}catch{}if(r.status===413)msg='Upload rejected: a request exceeded the hosting or backend size limit. Redeploy the updated frontend/backend for chunked folder uploads, or check MAX_UPLOAD_MB on the backend.';throw new ApiRequestError(msg,r.status)}
     const ct=r.headers.get('content-type')||'';return (ct.includes('application/json')?await r.json():await r.text()) as T;
-  }catch(error){if(error instanceof DOMException&&error.name==='AbortError')throw new Error('Request timed out. Check the FastAPI backend connection.');throw error}
-  finally{window.clearTimeout(timeout)}
+  }catch(error){if(!callerSignal?.aborted&&error instanceof DOMException&&error.name==='AbortError')throw new Error('Request timed out. Check the FastAPI backend connection.');throw error}
+  finally{window.clearTimeout(timeout);callerSignal?.removeEventListener('abort',cancelRequest)}
 }
 export const api={
  modelConfiguration:(modelType:MLModelType)=>request<ModelConfiguration>(`/config/ml-models/${modelType}`),
@@ -73,10 +77,12 @@ export const api={
  createUser:(username:string,password:string,role:'Operator'|'Tester')=>request<{username:string;role:string}>('/auth/users',{method:'POST',body:JSON.stringify({username,password,role})}),
  version:()=>request<any>('/system/version'),timeoutTable:()=>request<any>('/system/timeout-table'),folderStructure:()=>request<any>('/system/folder-structure'),
  trayLayout:()=>request<{images_per_tray:number;supported_images_per_tray:number[]}>('/system/tray-layout'),setWtCapacity:(capacity:number)=>request<{capacity:number;supported:number[]}>('/system/wt-capacity',{method:'PUT',body:JSON.stringify({capacity})}),
- datasets:async()=>{const rows=await request<DatasetSummary[]>('/datasets');return rows.filter(row=>row.source_type!=='setup-upload'&&!(row.source_type==='upload'&&/^(?:Registration|Focus Check) · Camera Head [1-4]$/.test(row.name)))},samples:(id:string,limit=1000)=>request<{total:number;items:Sample[]}>(`/datasets/${id}/samples?limit=${limit}`),results:(id:string)=>request<{items:InspectionResult[]}>(`/results/${id}?limit=1000`),
+ datasets:async()=>{const rows=await request<DatasetSummary[]>('/datasets');return rows.filter(row=>row.source_type!=='setup-upload'&&!(row.source_type==='upload'&&/^(?:Registration|Focus Check) · Camera Head [1-4]$/.test(row.name)))},
+ samples:(id:string,limit=1000,signal?:AbortSignal)=>request<{total:number;items:Sample[]}>(`/datasets/${id}/samples?limit=${limit}`,{signal}),
+ results:(id:string,limit=1000,signal?:AbortSignal)=>request<{items:InspectionResult[]}>(`/results/${id}?limit=${limit}`,{signal}),
  localFolders:(path?:string)=>request<{path:string;parent:string|null;folders:{name:string;path:string}[];truncated:boolean}>(`/datasets/local-folders${path?`?path=${encodeURIComponent(path)}`:''}`),
- loadPath:(path:string,name?:string)=>request<DatasetSummary>('/datasets/from-path',{method:'POST',body:JSON.stringify({path,name})}),
- uploadZip:(file:File,name?:string)=>{const body=new FormData();body.append('file',file);if(name)body.append('name',name);return request<DatasetSummary>('/datasets/upload-zip',{method:'POST',body})},
+ loadPath:(path:string,name?:string)=>request<DatasetSummary>('/datasets/from-path?include_samples=false',{method:'POST',body:JSON.stringify({path,name})}),
+ uploadZip:(file:File,name?:string)=>{const body=new FormData();body.append('file',file);if(name)body.append('name',name);return request<DatasetSummary>('/datasets/upload-zip?include_samples=false',{method:'POST',body})},
  uploadFolder:async(files:FileList,name:string,progress?:UploadProgress)=>{
    const images=Array.from(files).filter(file=>/\.(?:bmp|tiff?)$/i.test(file.name));
    if(!images.length)throw new Error('This folder contains no supported inspection images. Choose a folder with BMP, TIF, or TIFF files.');
@@ -84,12 +90,16 @@ export const api={
    for(const file of images){fd.append('files',file);fd.append('relative_paths',(file as File&{webkitRelativePath?:string}).webkitRelativePath||file.name)}
    fd.append('name',name);
    if(needsChunkUpload(fd))return uploadFolderInChunks<DatasetSummary>(fd,request,progress);
-   const result=await request<DatasetSummary>('/datasets/upload-folder',{method:'POST',body:fd});
-   progress?.(images.reduce((total,file)=>total+file.size,0),images.reduce((total,file)=>total+file.size,0));
+   const result=await request<DatasetSummary>('/datasets/upload-folder?include_samples=false',{method:'POST',body:fd});
+   const bytes=images.reduce((total,file)=>total+file.size,0);
+   progress?.(bytes,bytes);
    return result;
  },
  uploadBvTestFiles:(files:{file:File;relativePath:string}[],name:string)=>{const fd=new FormData();for(const item of files){fd.append('files',item.file,item.relativePath);fd.append('relative_paths',item.relativePath)}fd.append('name',name);fd.append('purpose','setup');return request<{id:string;name:string;sample_count:number;image_count:number}>('/datasets/upload-folder',{method:'POST',body:fd})},
  inspectOne:(did:string,sid:string,channels?:string[],lensType='AUTO',script?:string)=>request<InspectionResult>(`/inspect/${did}/sample/${sid}`,{method:'POST',body:JSON.stringify({channels,lens_type:lensType,script})}),run:(did:string,channels?:string[],lensType='AUTO',script?:string)=>request<Job>(`/inspect/${did}/run`,{method:'POST',body:JSON.stringify({channels,lens_type:lensType,script})}),job:(id:string)=>request<Job>(`/jobs/${id}`),cancel:(id:string)=>request<Job>(`/jobs/${id}/cancel`,{method:'POST'}),
+ resumeRun:(datasetId:string,runId:string)=>request<Job>(`/inspect/${datasetId}/run?resume=${encodeURIComponent(runId)}`,{method:'POST',body:'{}'}),
+ inspectionRuns:(datasetId:string)=>request<{items:InspectionRun[]}>(`/inspection-runs/${datasetId}`),
+ inspectionRunResults:(datasetId:string,runId:string,limit:number)=>request<{items:InspectionResult[]}>(`/inspection-runs/${datasetId}/${runId}/results?limit=${limit}`),
  inspectFrame:(frames:Partial<Record<'bright_field'|'dark_field'|'spot'|'phase_contrast',File>>)=>{const fd=new FormData();Object.entries(frames).forEach(([key,file])=>{if(file)fd.append(key,file)});return request<any>('/inspect/frame',{method:'POST',body:fd})},
  logs:()=>request<{items:LogRow[]}>('/logs?limit=250'),snapshot:(did:string,sid:string,channel:string)=>request<any>('/actions/snapshot',{method:'POST',body:JSON.stringify({dataset_id:did,sample_id:sid,channel})}),archiveRing:(did:string,wt:number)=>request<any>('/history/archive-ring-buffer',{method:'POST',body:JSON.stringify({dataset_id:did,wt_index:wt})}),clearHistory:()=>request<{ok:boolean;removed:Record<string,number>}>('/history/clear',{method:'POST'}),
  getCamera:()=>request<any>('/setup/camera'),saveCamera:(v:any)=>request<any>('/setup/camera',{method:'PUT',body:JSON.stringify(v)}),getCameraSystem:()=>request<any>('/setup/camera-system'),saveCameraSystem:(v:any)=>request<any>('/setup/camera-system',{method:'PUT',body:JSON.stringify(v)}),

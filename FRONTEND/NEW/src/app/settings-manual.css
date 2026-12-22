@@ -235,7 +235,7 @@
 .settingsPipeline button { width: 28px; height: 27px; padding: 0; }
 .settingsOverlapControl { display: grid; gap: 4px; color: var(--text-secondary); }
 .settingsOverlapControl small { font-size: 10px; }
-.settingsMLModelPicker { display: flex; align-items: end; gap: 6px; }
+.settingsMLModelPicker { display: flex; align-items: flex-end; gap: 6px; }
 .settingsMLModelPicker > label { display: grid; flex: 1; gap: 4px; min-width: 0; color: var(--text-secondary); }
 
 .settingsOutputFolder button, .settingsPipeline button, .settingsMLModelPicker button, .mlConfigurationEditor button {

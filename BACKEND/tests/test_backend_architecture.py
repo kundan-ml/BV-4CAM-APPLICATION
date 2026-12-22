@@ -306,6 +306,15 @@ hardware_schemas={name for name in s['components']['schemas'] if name in ('Camer
 for path in list(s['paths']):
     if path.startswith(('/api/v1/hardware','/api/v1/diagnostics','/api/v1/config/inspection-recipes','/api/v1/inspection-history','/api/v1/maintenance/')) or path in ('/api/v1/auth/password','/api/v1/auth/activity','/api/v1/system/provenance'):
         s['paths'].pop(path)
+for path in ('/api/v1/inspection-runs/{dataset_id}', '/api/v1/inspection-runs/{dataset_id}/{job_id}/results'):
+    s['paths'].pop(path)
+run=s['paths']['/api/v1/inspect/{dataset_id}/run']['post']
+run['parameters']=[parameter for parameter in run['parameters'] if parameter['name'] != 'resume']
+for path in ('from-path','upload-folder','upload-zip'):
+    operation=s['paths'][f'/api/v1/datasets/{path}']['post']
+    operation['parameters']=[parameter for parameter in operation['parameters'] if parameter['name'] != 'include_samples']
+    if not operation['parameters']:
+        operation.pop('parameters')
 for name in hardware_schemas:
     s['components']['schemas'].pop(name)
 for name in ('ChangePasswordRequest','ApplicationDiagnostic','ModelDiagnostic','PipelineDiagnostic','WorkerLaneDiagnostic','InferenceDiagnostic','RecordingDiagnostic','StorageDiagnostic','HardwareDiagnostic','WorkstationDiagnostic','StorageValidation','RecordingRetry','InspectionRecipe','RecipeDeletion','RecipeExport-Input','RecipeExport-Output','RecipeInput-Input','RecipeInput-Output','RecipeCamera','RecipeConfiguration-Input','RecipeConfiguration-Output','RecipeModel','JsonValue','RecipeList','RecipePipeline','HistoryItem','HistoryPage','HistorySummary','MetadataBackupPreview','Body_validate_metadata_backup_api_v1_maintenance_backup_validate_post','RetentionDataset','RetentionPreview'):

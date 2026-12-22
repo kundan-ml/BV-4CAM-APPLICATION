@@ -15,7 +15,7 @@ from app.models.history import LensSnapshotRequest
 from app.models.system import SystemSettings
 from app.services import storage_service, system_state
 from app.services.focus_checks import evaluate
-from app.services.output_storage import save_inspection_images, validate_output_directory
+from app.services.output_storage import inspection_image_set, save_image_set, validate_output_directory
 
 
 class StorageAndFocusTests(unittest.TestCase):
@@ -58,7 +58,7 @@ class StorageAndFocusTests(unittest.TestCase):
         )
         self.assertEqual(result["raw"]["brightness"], 150)
         self.assertIsNone(result["raw"]["outer_circle_diameter"])
-        save_inspection_images(dataset.id, sample)
+        save_image_set(*inspection_image_set(dataset.id, sample))
         copies = list((self.output / "Inspection Images").rglob("*.png"))
         self.assertEqual([item.read_bytes() for item in copies], [original])
         saved = _write_lens_snapshot(

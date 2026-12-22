@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.services.catalog import scan_dataset
+from app.services.catalog import DatasetInputError, scan_dataset
 from app.utils.filename_parser import parse_inspection_filename
 
 
@@ -37,3 +37,38 @@ class InspectionFilenameTests(unittest.TestCase):
             manifest = scan_dataset(folder, source_type="local-path")
         self.assertEqual(manifest.sample_count, 1)
         self.assertEqual(set(manifest.samples[0].images), {"h", "d", "n", "p"})
+
+    def test_repeated_leaf_folder_names_keep_lenses_and_channels_separate(self):
+        with tempfile.TemporaryDirectory() as directory, patch("app.services.catalog.save_manifest"):
+            root = Path(directory)
+            for branch in ("day-1", "day-2"):
+                folder = root / branch / "Rejects"
+                folder.mkdir(parents=True)
+                for suffix in ("h.bmp", "d.tiff"):
+                    (folder / f"lens.{suffix}").touch()
+            manifest = scan_dataset(root, source_type="upload")
+        self.assertEqual(manifest.categories, {"Rejects": 2})
+        self.assertEqual(len({sample.id for sample in manifest.samples}), 2)
+        for sample in manifest.samples:
+            self.assertEqual(set(sample.images), {"h", "d"})
+
+    def test_duplicate_normalized_illumination_fails_before_publication(self):
+        with tempfile.TemporaryDirectory() as directory, patch("app.services.catalog.save_manifest") as save:
+            root = Path(directory)
+            (root / "lens.b.bmp").touch()
+            (root / "Lens#1.tiff").touch()
+            with self.assertRaisesRegex(DatasetInputError, "Duplicate H illumination"):
+                scan_dataset(root, source_type="upload")
+            save.assert_not_called()
+
+    def test_folder_normalization_preserves_tiff_at_root_beside_nested_bmp(self):
+        from app.api.dependencies import _normalize_scan_root
+
+        with tempfile.TemporaryDirectory() as directory, patch("app.services.catalog.save_manifest"):
+            root = Path(directory)
+            (root / "lens.h.TIFF").touch()
+            nested = root / "run"
+            nested.mkdir()
+            (nested / "lens.h.bmp").touch()
+            manifest = scan_dataset(_normalize_scan_root(root), source_type="upload")
+        self.assertEqual(manifest.sample_count, 2)

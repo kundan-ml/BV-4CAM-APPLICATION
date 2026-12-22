@@ -103,7 +103,9 @@ def idle_status(request: Request, response: Response):
 
 @router.post("/auth/activity")
 def record_activity(request: Request):
-    session, remaining = auth_sessions.session_status(request_token(request), touch=True)
+    session, remaining = auth_sessions.session_status(
+        request_token(request), touch=True
+    )
     return {"logged_in": session.logged_in, "remaining_seconds": remaining}
 
 
