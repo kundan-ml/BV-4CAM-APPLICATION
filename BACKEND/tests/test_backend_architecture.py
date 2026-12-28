@@ -308,6 +308,10 @@ for path in list(s['paths']):
         s['paths'].pop(path)
 for path in ('/api/v1/inspection-runs/{dataset_id}', '/api/v1/inspection-runs/{dataset_id}/{job_id}/results'):
     s['paths'].pop(path)
+for path in ('/registration/calibrate','/registration/source-folder','/registration/calibrate-live/{head}','/registration/verify-live/{head}','/registration/aligned/{head}/{channel}.png','/registration/live-preview/{head}/{camera_id}.png'):
+    s['paths'].pop('/api/v1'+path)
+for name in ('CalibrationChannel','CalibrationRequest','CameraCalibration','LiveRegistrationVerification','VerificationMeasurement'):
+    s['components']['schemas'].pop(name)
 run=s['paths']['/api/v1/inspect/{dataset_id}/run']['post']
 run['parameters']=[parameter for parameter in run['parameters'] if parameter['name'] != 'resume']
 for path in ('from-path','upload-folder','upload-zip'):

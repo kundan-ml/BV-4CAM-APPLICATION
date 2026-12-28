@@ -1,4 +1,4 @@
-import type {DatasetSummary,InspectionResult,InspectionRun,InspectionHeartbeat,InspectionOverlaySettings,InspectionStreamCursor,LiveInspectionSnapshot,Job,LogRow,RegistrationResult,Sample,StatusSymbolLegend,SystemInfo,StorageRuntime} from '@/types';
+import type {CameraCalibration,DatasetSummary,InspectionResult,InspectionRun,InspectionHeartbeat,InspectionOverlaySettings,InspectionStreamCursor,LiveInspectionSnapshot,LiveRegistrationVerification,Job,LogRow,RegistrationMethod,RegistrationResult,Sample,StatusSymbolLegend,SystemInfo,StorageRuntime} from '@/types';
 import {resolvedPreviewUrl} from './preview-cache';
 import {needsChunkUpload, uploadFolderInChunks, type UploadProgress} from './folder-upload';
 import type {ModelConfiguration,MLModelType} from './ml-model-settings';
@@ -42,7 +42,7 @@ export function sharedInspectionSocketUrl():string|null{
 
 const socketUrl=sharedInspectionSocketUrl();
 export const WS_API=socketUrl?socketUrl.replace(/\/ws\/inspection$/,''):'';
-class ApiRequestError extends Error{
+export class ApiRequestError extends Error{
   constructor(message:string,readonly status:number){super(message);this.name='ApiRequestError'}
 }
 export async function request<T>(path:string,init?:RequestInit,timeoutMs?:number):Promise<T>{
@@ -131,6 +131,11 @@ export const api={
    return request<{id:string;samples:Sample[]}>(`/setup/focus/import-snapshot?camera_head=${head}`,{method:'POST',body:fd});
  },
  registrationRun:(did:string,sid:string,head=1)=>request<RegistrationResult>('/registration/run',{method:'POST',body:JSON.stringify({dataset_id:did,sample_id:sid,camera_head:head})}),registrationCurrent:(head=1)=>request<Partial<RegistrationResult>>(`/registration/current?camera_head=${head}`),registrationOutbox:(head=1)=>request<{saved:string}>(`/registration/save-outbox?camera_head=${head}`,{method:'POST'}),registrationInbox:(head=1)=>request<{saved:string}>(`/registration/direct-inbox?camera_head=${head}&confirmed=true`,{method:'POST'}),
+ registrationCalibration:(head:number)=>request<Partial<CameraCalibration>>(`/registration/current?camera_head=${head}`),
+ registrationSourceFolder:(path:string)=>request<{dataset_id:string;sets:{id:string;name:string}[]}>('/registration/source-folder',{method:'POST',body:JSON.stringify({path})},120000),
+ calibrateRegistration:(did:string,sid:string,head:number,method:RegistrationMethod)=>request<CameraCalibration>('/registration/calibrate',{method:'POST',body:JSON.stringify({dataset_id:did,sample_id:sid,camera_head:head,method})},180000),
+ calibrateLiveRegistration:(head:number,method:RegistrationMethod)=>request<CameraCalibration>(`/registration/calibrate-live/${head}?method=${method}`,{method:'POST'},180000),
+ verifyLiveRegistration:(head:number,runId:string)=>request<LiveRegistrationVerification>(`/registration/verify-live/${head}?run_id=${encodeURIComponent(runId)}`,{method:'POST'},180000),
  bvScripts:()=>request<any>('/bv/scripts')
 };
 export const previewUrl=(did:string,sid:string,ch:string)=>`/api/image?datasetId=${encodeURIComponent(did)}&sampleId=${encodeURIComponent(sid)}&channel=${encodeURIComponent(ch)}`;

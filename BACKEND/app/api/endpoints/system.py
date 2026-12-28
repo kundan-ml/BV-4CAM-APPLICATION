@@ -114,9 +114,9 @@ def capabilities():
             FeatureCapability(
                 id="registration",
                 title="Registration",
-                implemented=False,
-                mode="simulated-hardware",
-                notes="Per-head development estimates and Inbox/Outbox archives only; calibrated registration is not implemented or applied to DSM",
+                implemented=True,
+                mode="offline",
+                notes="Measured per-head square-grid alignment, live camera verification in Setup, and Inbox/Outbox export for review. Registering does not apply corrections to DSM.",
             ),
             FeatureCapability(
                 id="focus",

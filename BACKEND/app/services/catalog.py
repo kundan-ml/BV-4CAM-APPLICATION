@@ -43,7 +43,7 @@ def _position_from_name(filename: str, capacity: int) -> int | None:
 
 
 def scan_dataset(
-    root: Path, *, source_type: str, name: str | None = None
+    root: Path, *, source_type: str, name: str | None = None, persist: bool = True
 ) -> DatasetManifest:
     from app.services.tray_layout import get_tray_layout
 
@@ -129,7 +129,8 @@ def scan_dataset(
         channels=dict(channel_counter),
         samples=samples,
     )
-    save_manifest(manifest)
+    if persist:
+        save_manifest(manifest)
     return manifest
 
 

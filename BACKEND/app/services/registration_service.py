@@ -10,7 +10,11 @@ from pathlib import Path
 from app.algorithms.registration.offline_estimate import estimate_transforms
 from app.core.config import settings
 from app.models.datasets import DatasetManifest, SampleRecord
-from app.models.registration import RegistrationResult
+from app.models.registration import (
+    CameraCalibration,
+    RegistrationMethod,
+    RegistrationResult,
+)
 from app.services import system_state as state
 
 _LOCK = threading.RLock()
@@ -56,6 +60,60 @@ def run_registration(
         f"Offline registration estimate calculated for head {camera_head}, sample {sample.id}",
     )
     return result
+
+
+def measure_registration(
+    manifest: DatasetManifest,
+    sample: SampleRecord,
+    camera_head: int,
+    method: RegistrationMethod,
+    serials: dict[str, str] | None = None,
+) -> CameraCalibration:
+    # Import numerical libraries only when the calibration features are used.
+    from app.algorithms.registration.calibrate import calibrate
+
+    width, height, channels = calibrate(
+        {
+            channel: Path(image.absolute_path)
+            for channel, image in sample.images.items()
+        },
+        method,
+    )
+    result = CameraCalibration(
+        run_id=uuid.uuid4().hex,
+        camera_head=_head(camera_head),
+        dataset_id=manifest.id,
+        sample_id=sample.id,
+        created_at=datetime.now(timezone.utc),
+        user=state.current_session().username,
+        method=method,
+        width=width,
+        height=height,
+        channels=channels,
+        camera_serials=serials or {},
+    )
+    with _LOCK:
+        folder = settings.storage_path / "registration"
+        payload = result.model_dump(mode="json")
+        _atomic_json(folder / f"head-{camera_head}.json", payload)
+        _atomic_json(folder / "current.json", payload)
+    state.add_log(
+        "info",
+        f"Measured {method} registration for head {camera_head}, sample {sample.id}",
+    )
+    return result
+
+
+def selected_calibration(head: int, run_id: str) -> CameraCalibration:
+    payload = current(head)
+    if (
+        payload.get("run_id") != run_id
+        or payload.get("calibration_status") != "measured-grid"
+    ):
+        raise FileNotFoundError(
+            "This calibration has changed. Reopen Registration to load the latest result."
+        )
+    return CameraCalibration.model_validate(payload)
 
 
 def current(camera_head: int | None = None) -> dict:
@@ -109,9 +167,7 @@ def save_outbox(camera_head: int | None = None) -> Path:
         _atomic_json(target, payload)
         if head == 1:
             _atomic_json(machine / "Registration.json", payload)
-    state.add_log(
-        "info", f"Registration estimate for head {head} saved to Outbox: {target}"
-    )
+    state.add_log("info", f"Registration for head {head} saved to Outbox: {target}")
     return target
 
 
@@ -137,7 +193,7 @@ def direct_inbox(camera_head: int | None = None) -> Path:
                 bundle.write(previous, "Registration.json")
                 bundle.writestr(
                     "change.txt",
-                    f"time={datetime.now(timezone.utc).isoformat()}\nuser={state.current_session().username}\ncamera_head={head}\ncalibration_status=offline-estimate\n",
+                    f"time={datetime.now(timezone.utc).isoformat()}\nuser={state.current_session().username}\ncamera_head={head}\ncalibration_status={payload.get('calibration_status', 'offline-estimate')}\n",
                 )
             # Prune only this head's owned ZIPs; preserve legacy directories.
             for old in sorted(
@@ -151,6 +207,6 @@ def direct_inbox(camera_head: int | None = None) -> Path:
             _atomic_json(legacy, payload)
     state.add_log(
         "warning",
-        f"Unverified registration estimate for head {head} transferred to Inbox by {state.current_session().username}; not applied to DSM inference",
+        f"Review registration for head {head} transferred to Inbox by {state.current_session().username}; not applied to DSM inference",
     )
     return target

@@ -276,3 +276,48 @@
 .registrationPreviewFrame>.registrationCanvasPicker:hover span{background:color-mix(in srgb,var(--accent) 33%,#181b20)}
 @media(any-pointer:coarse){.registrationPreview.has-image .registrationCanvasPicker span{position:absolute;right:6px;bottom:6px;opacity:.8;transform:none;padding:5px 7px;font-size:9px}}
 .registrationNotice p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;max-height:2.6em;white-space:normal;overflow:hidden}
+
+.registrationLinkedVisuals { grid-template-rows: auto repeat(2, minmax(0, 1fr)); }
+.registrationReviewBar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.registrationControlRow, .registrationFolderRow { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.registrationControlRow button, .registrationFolderRow button {
+  min-height: 28px; padding: 3px 8px; display: inline-flex; align-items: center; gap: 4px;
+  border: 1px solid var(--studio-border); border-radius: 5px; background: var(--fill-elevated);
+  color: var(--text-primary); font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer;
+}
+.registrationControlRow button[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--surface)); }
+.registrationControlRow button:disabled, .registrationFolderRow button:disabled { opacity: .45; cursor: default; }
+.registrationControlRow svg, .registrationFolderRow svg { width: 14px; height: 14px; }
+.registrationControlRow output { min-width: 40px; font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }
+.registrationFolderRow input, .registrationSelect {
+  min-width: 0; min-height: 27px; border: 1px solid var(--studio-border); border-radius: 5px;
+  background: var(--surface-elevated); color: var(--text-primary); padding: 3px 6px; font: inherit; font-size: 11px;
+}
+.registrationFolderRow input { flex: 1; width: 100%; }
+.registrationSide > .registrationControlRow, .registrationFolderRow, .registrationSide > .registrationSelect { margin-bottom: 6px; }
+.registrationSide { overflow: auto; }
+.registrationMethod { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 6px 0; font-size: 11px; color: var(--text-secondary); }
+.registrationTransformSection { margin-top: 8px; }
+.registrationTransformList > div {
+  grid-template-columns: 33px minmax(0,1fr);
+  column-gap: 8px;
+  padding: 5px 7px;
+  font-variant-numeric: tabular-nums;
+}
+.registrationTransformList > div > b { grid-row: span 2; align-self: center; color: var(--text-primary); }
+.registrationTransformList > div > span { font-size: 11px; }
+.registrationTransformList > div > small { grid-column: 2; font-size: 10px; text-align: left; }
+.registrationOverlayKey { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 10px; }
+.registrationOverlayKey span:first-child { color: var(--text-primary); border-bottom: 2px solid #e95b68; }
+.registrationOverlayKey span:last-child { color: var(--text-primary); border-bottom: 2px solid #44cbda; }
+.registrationLiveControls p, .registrationLiveControls small { margin: 4px 0; font-size: 11px; }
+.registrationLiveControls small { display: block; color: var(--text-secondary); }
+.registrationPreviewFrame .registrationLinkedImage { position: absolute; display: block; object-fit: contain; user-select: none; pointer-events: none; }
+.registrationPreviewFrame.registrationPannable, .registrationPreviewFrame.registrationPannable > .registrationCanvasPicker { cursor: grab; touch-action: none; }
+.registrationPreviewFrame.registrationPannable:active, .registrationPreviewFrame.registrationPannable > .registrationCanvasPicker:active { cursor: grabbing; }
+.registrationControlRow :focus-visible, .registrationFolderRow :focus-visible, .registrationSelect:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 700px) {
+  .registrationSide { overflow: auto; }
+  .registrationReviewBar { justify-content: center; }
+  .registrationPreviewFrame > .registrationCanvasPicker span { font-size: 9px; padding: 5px; }
+}

@@ -35,3 +35,18 @@ export interface StatusSymbolLegend{statuses:StatusSymbol[];defects:StatusSymbol
 export interface FocusMetric{key:string;label:string;value:number|null;status:'green'|'yellow'|'red'|'unavailable';optimum:[number,number];acceptable:[number,number];reason?:string|null}
 export interface RegistrationTransform{channel:string;tx_px:number;ty_px:number;rotation_deg:number;scale:number;um_per_pixel:number}
 export interface RegistrationResult{camera_head:number;dataset_id:string;sample_id:string;transforms:RegistrationTransform[];created_at:string;user:string;calibration_status?:string;note?:string}
+export type RegistrationMethod='global'|'optical';
+export interface RegistrationMeasurement{
+  channel:'h'|'d'|'n'|'p';model:string;detected_boxes:number;matched_boxes:number;held_out_boxes:number;
+  before_rmse_px:number|null;held_out_rmse_px:number|null;held_out_p95_px:number|null;held_out_max_px:number|null;
+  held_out_edges_rmse_px:number|null;fitted_rmse_px:number|null;dx_px:number;dy_px:number;
+  rotation_deg:number;scale_x:number;scale_y:number;
+}
+export interface CameraCalibration{
+  run_id:string;camera_head:number;dataset_id:string;sample_id:string;method:RegistrationMethod;
+  calibration_status:'measured-grid';width:number;height:number;channels:RegistrationMeasurement[];
+  created_at:string;camera_serials:Record<string,string>;
+}
+export interface LiveRegistrationVerification{
+  run_id:string;captured_at:string;measurements:{channel:string;matched_boxes:number;rmse_px:number;max_px:number}[];
+}

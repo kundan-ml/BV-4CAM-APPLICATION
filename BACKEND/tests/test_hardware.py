@@ -141,6 +141,21 @@ class HardwareConfigTests(unittest.TestCase):
                     station.preview(frame.camera_id, frame.sequence), image
                 )
 
+    def test_analysis_capture_preserves_the_published_registration_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            station = self.make_head(directory)
+            station.connect_head(1)
+            preview, originals = station.capture_head(1)
+            analysis, images = station.capture_head(1, publish_preview=False)
+            self.assertEqual(len(images), 4)
+            self.assertNotEqual(preview.capture_id, analysis.capture_id)
+            reference, dark_field, *_ = preview.frames
+            _, dark, telecentric = station.registration_preview(
+                1, dark_field.camera_id, dark_field.sequence, reference.sequence
+            )
+            self.assertIs(dark, originals[1])
+            self.assertIs(telecentric, originals[0])
+
     def test_head_connect_rollback_preserves_preexisting_connection(self):
         with tempfile.TemporaryDirectory() as directory:
             station = self.make_head(directory)

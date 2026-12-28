@@ -49,6 +49,12 @@ let setupPreviewFixtures=false;
 let machineMode='AUTO';
 let setupSession=0;
 const setupFixtureWrites=[];
+let registrationFrames=0;
+const calibrationFixture=(head=1)=>({
+  run_id:'grid-fixture',camera_head:head,dataset_id:'setup-preview',sample_id:'one',
+  method:'optical',calibration_status:'measured-grid',width:1300,height:1000,created_at:new Date().toISOString(),camera_serials:{},
+  channels:channels.map(channel=>({channel,model:'fixture',detected_boxes:177,matched_boxes:177,held_out_boxes:36,before_rmse_px:12,held_out_rmse_px:.125,held_out_p95_px:.25,held_out_max_px:.375,held_out_edges_rmse_px:.29,dx_px:3,dy_px:2,rotation_deg:.15,scale_x:1.01,scale_y:1.01})),
+});
 let manualInspectionFixtures=false;
 const manualFixtureWrites=[];
 let imageFilterSettings={positions:Array.from({length:16},(_,index)=>index+1),result_types:['OK','NOK','WARN'],error_classes:[],apply_to_display:false};
@@ -84,11 +90,11 @@ async function fixtureRequest(viewer, event) {
   viewer.calls.push({ route, method });
   let body;
   let contentType = 'application/json';
-  if (route === '/api/image') {
+  if (route === '/api/image' || /\/registration\/(?:aligned|live-preview)\//.test(route) || /\/hardware\/cameras\/[^/]+\/preview$/.test(route)) {
     contentType = 'image/svg+xml';
     const small = url.searchParams.get('thumbnail') === '1';
     if(small&&url.searchParams.get('sampleId')===delayedThumbnail)await pause(700);
-    if (!small) await pause(800);
+    if (!small && route === '/api/image') await pause(800);
     body = `<svg xmlns="http://www.w3.org/2000/svg" width="${small ? 160 : 640}" height="${small ? 120 : 480}" viewBox="0 0 640 480"><rect width="640" height="480" fill="#050505"/><circle cx="320" cy="240" r="190" fill="#777"/><text x="20" y="35" fill="white">${url.searchParams.get('sampleId')}</text></svg>`;
   } else if (setupPreviewFixtures && route.endsWith('/datasets/uploads') && method==='POST') {
     assert.equal(JSON.parse(event.request.postData).purpose,'setup','Preview uploads must be isolated from inspection history');
@@ -105,9 +111,21 @@ async function fixtureRequest(viewer, event) {
   } else if (route.endsWith('/setup/focus-check')) {
     const request=JSON.parse(event.request.postData);
     body={channel:request.channel,tab:request.tab,status:'unavailable',metrics:[{key:'outer_circle_diameter',label:'Outer diameter',value:null,status:'unavailable',optimum:[96,104],acceptable:[92,108],reason:'Calibrated jig unavailable.'},{key:'focus_score',label:'Sharpness',value:31.2,status:'green',optimum:[12,100],acceptable:[7,120]}]};
-  } else if (route.endsWith('/registration/run')) {
+  } else if (route.endsWith('/registration/calibrate')) {
     const request=JSON.parse(event.request.postData);
-    body={...request,created_at:new Date().toISOString(),user:'fixture',calibration_status:'offline-estimate',note:'Unverified estimate, not applied to production.',transforms:channels.map(channel=>({channel,tx_px:0,ty_px:0,rotation_deg:0,scale:1,um_per_pixel:6.25}))};
+    body={...calibrationFixture(request.camera_head),...request};
+  } else if (route.endsWith('/registration/source-folder')) {
+    body={dataset_id:'setup-preview',sets:[{id:'one',name:'Grid 1'},{id:'two',name:'Grid 2'}]};
+  } else if (route.endsWith('/setup/focus/cameras')) {
+    body={config:{cameras:channels.map(channel=>({id:channel,channel,head:1,enabled:true,serial:channel}))},connected:Object.fromEntries(channels.map(channel=>[channel,{connected:true}]))};
+  } else if (route.endsWith('/hardware/heads/1/capture')) {
+    const sequence=++registrationFrames;
+    body={frames:channels.map(channel=>({channel,camera_id:channel,sequence,captured_at:new Date().toISOString()}))};
+  } else if (route.endsWith('/registration/calibrate-live/1')) {
+    await pause(1000);
+    body=calibrationFixture();
+  } else if (route.endsWith('/registration/verify-live/1')) {
+    body={run_id:'grid-fixture',captured_at:new Date().toISOString(),measurements:channels.slice(1).map(channel=>({channel,matched_boxes:170,rmse_px:.25,max_px:.5}))};
   } else if (route.endsWith('/setup/camera-system')) {
     body={head_count:2,cameras:[]};
   } else if (route.endsWith('/bv/scripts')) {
@@ -146,7 +164,7 @@ async function fixtureRequest(viewer, event) {
   else body = {};
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     if(route.endsWith('/auth/activity') && method==='POST') { /* Session keepalive. */ }
-    else if(setupPreviewFixtures && (route.includes('/datasets/uploads')||route.endsWith('/setup/focus-check')||route.endsWith('/registration/run')||route.endsWith('/system/mode')||route.includes('/inspect/setup-preview/sample/')))setupFixtureWrites.push({route,method});
+    else if(setupPreviewFixtures && (route.includes('/datasets/uploads')||route.endsWith('/setup/focus-check')||route.includes('/registration/')||route.endsWith('/hardware/heads/1/capture')||route.endsWith('/system/mode')||route.includes('/inspect/setup-preview/sample/')))setupFixtureWrites.push({route,method});
     else if(manualInspectionFixtures&&route.endsWith('/inspect/old/sample/old-1')&&method==='POST')manualFixtureWrites.push({route,method});
     else if(imageFilterFixtures&&(route.endsWith('/config/image-filters')||route.endsWith('/storage/start')||route.endsWith('/storage/stop')))imageFilterWrites.push({route,method});
     else viewer.mutations.push({ route, method });
@@ -809,7 +827,34 @@ async function releaseDisplayChecks(){
       await idle.evaluate(`Array.from(document.querySelectorAll('.registrationActions button')).find(button=>button.innerText==='Switch to Setup').click()`);
       await waitFor(idle,`document.querySelector('.registrationPrimary')&&!document.querySelector('.registrationPrimary').disabled`,'setup registration enabled');
       await idle.evaluate(`document.querySelector('.registrationPrimary').click()`);
-      await waitFor(idle,`document.querySelector('.registrationTransformList')?.textContent.includes('µm/px')`,'registration scale estimate and per-head response');
+      await waitFor(idle,`document.querySelector('.registrationTransformList')?.textContent.includes('0.125 px RMSE')`,'measured registration results');
+      await waitFor(idle,`[...document.querySelectorAll('.registrationPreviewFrame img')].every(img=>img.complete&&img.naturalWidth>0&&img.src.includes('/registration/aligned/'))`,'aligned images');
+      await idle.evaluate(`(()=>{
+        const frame=document.querySelector('.registrationPreviewFrame');
+        const image=frame.querySelector('img').getBoundingClientRect();
+        frame.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:-100,clientX:image.left+.72*image.width,clientY:image.top+.32*image.height}));
+      })()`);
+      await waitFor(idle,`document.querySelector('.registrationReviewBar output')?.textContent==='120%'`,'linked zoom updates');
+      assert(await idle.evaluate(`(()=>{
+        const points=[...document.querySelectorAll('.registrationPreviewFrame')].map(frame=>{
+          const f=frame.getBoundingClientRect(),i=frame.querySelector('img').getBoundingClientRect();
+          return [(f.left+f.width/2-i.left)/i.width,(f.top+f.height/2-i.top)/i.height];
+        });
+        return points.length===4&&points.every(([x,y])=>Math.abs(x-points[0][0])<0.002&&Math.abs(y-points[0][1])<0.002)&&points[0][0]>.53&&points[0][1]<.48;
+      })()`),'All four images center on the same off-center image region');
+      await idle.evaluate(`document.querySelector('[aria-label="Fit all images"]').click();[...document.querySelectorAll('.registrationControlRow button')].find(b=>b.textContent==='Live cameras').click()`);
+      await idle.evaluate(`[...document.querySelectorAll('.registrationLiveControls button')].find(b=>b.textContent==='Start live').click()`);
+      await waitFor(idle,`document.querySelectorAll('.registrationPreviewFrame img[src^="blob:"]').length===4`,'live four-camera previews');
+      const before=registrationFrames;
+      await idle.evaluate(`document.querySelector('.registrationPrimary').click()`);
+      await waitFor(idle,`document.querySelector('.registrationNotice')?.textContent.includes('Registration complete')`,'live calibration finishes while preview is running');
+      assert(registrationFrames>before+1,'Camera previews continue during live calibration');
+      await idle.evaluate(`[...document.querySelectorAll('.registrationLiveControls button')].find(b=>b.textContent==='Verify live').click()`);
+      await waitFor(idle,`document.querySelector('.registrationTransformList')?.textContent.includes('0.250 px RMSE')`,'fresh live verification errors');
+      await idle.evaluate(`[...document.querySelectorAll('.registrationControlRow button')].find(b=>b.textContent==='Overlay').click()`);
+      await waitFor(idle,`document.querySelector('.registrationLiveControls small')?.textContent.includes('overlay')`,'live red/cyan alignment overlay');
+      await idle.evaluate(`[...document.querySelectorAll('.registrationLiveControls button')].find(b=>b.textContent==='Stop live').click()`);
+      reports.push({case:'Measured registration, four linked zoom anchors, continuous live preview and independent live verification'});
     }
     const shot=await idle.cdp.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(os.tmpdir(),`manual-${kind}-qa.png`),Buffer.from(shot.data,'base64'));
     await idle.evaluate(`document.querySelector('[aria-label="${kind==='focus'?'Close Focus Check':'Close registration'}"]').click()`);

@@ -486,7 +486,7 @@ head test supplies all four real images.
 logic or synchronized production acquisition are implemented by this first camera
 commissioning step. These require the real device protocols, PLC symbol/register
 map and machine safety interlocks before connection/control can be enabled.
-Registration, Focus and BV Test retain their existing uploaded-image workflows;
+Registration, Focus and BV Test support uploaded-image workflows;
 their old setup JSON is not silently treated as physical camera configuration.
 
 **BV Test** can Snap or Grab from a connected head in Setup. Connect it from
@@ -494,6 +494,29 @@ Settings ? Hardware first. Previewing neither creates a tray nor adds history.
 Stop Grab and press Evaluate to pass the complete captured set through the
 existing BV Test inspection path. Closing BV Test leaves existing station
 connections available to their owner.
+
+### Camera registration
+
+Choose a head in Registration, switch to Setup, and load one four-image
+square-grid set. Use the image slots, or open **Load** with the grid folder
+path. The supplied 12 December 2026 dataset has numbered sets under
+`Registration/oklin`. Files `#1` through `#4` correspond to telecentric,
+dark field, diffuse, and phase contrast. The telecentric image is the
+alignment reference.
+
+**Optical correction** fits a lens-like model. **Global geometry** selects
+a rigid, similarity, affine, or projective transform. Both show residuals
+on grid boxes held out from fitting. **Aligned** renders the corrected
+previews, and **Overlay** shows the telecentric reference in red and the
+aligned illumination in cyan. Wheel zoom, drag, and the linked zoom
+buttons move all four images together.
+
+For a connected head, **Start live** displays the camera frames while
+**Register live grid** fits a captured set. **Verify live** measures
+residuals from a fresh capture using the saved alignment. Compare those
+errors with the station's acceptance tolerance. The corrected previews and
+Inbox/Outbox files are for review. Production inspection continues to use
+its original image geometry.
 
 In **Settings ? Hardware ? Single camera**, **Camera PFS backup** exports the
 SDK's native feature stream with an identity comment. Validate an unmodified

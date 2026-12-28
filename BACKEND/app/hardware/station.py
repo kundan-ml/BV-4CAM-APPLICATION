@@ -388,11 +388,12 @@ class HardwareStation:
         return list(zip(capture.frames, images, strict=True))
 
     def capture_head(
-        self, head: int, timeout_ms: int = 3000
+        self, head: int, timeout_ms: int = 3000, publish_preview: bool = True
     ) -> tuple[HeadCapture, list[CapturedImage]]:
         cameras = self.head_assignments(head)
-        for camera in cameras:
-            self.previews.pop(camera.id, None)
+        if publish_preview:
+            for camera in cameras:
+                self.previews.pop(camera.id, None)
         missing = [
             camera.name
             for camera in cameras
@@ -416,8 +417,9 @@ class HardwareStation:
             (self._frame_metadata(camera, images[camera.serial]), images[camera.serial])
             for camera in cameras
         ]
-        # Publish only the complete group, and reserve enough room for all four.
-        self._publish_previews(frames)
+        if publish_preview:
+            # Publish only the complete group, and reserve room for all four.
+            self._publish_previews(frames)
         return HeadCapture(
             head=head,
             capture_id=uuid4().hex,
@@ -431,6 +433,18 @@ class HardwareStation:
         if item is None or item[0].sequence != sequence:
             raise CameraError("Preview expired. Capture a new frame.")
         return item[1]
+
+    def registration_preview(self, head, camera_id, sequence, reference_sequence):
+        cameras = self.head_assignments(head)
+        camera = next((item for item in cameras if item.id == camera_id), None)
+        if camera is None:
+            raise CameraError("The selected camera does not belong to this head.")
+        image = self.preview(camera_id, sequence)
+        reference = None
+        if reference_sequence is not None and camera.channel != "h":
+            telecentric = next(item for item in cameras if item.channel == "h")
+            reference = self.preview(telecentric.id, reference_sequence)
+        return camera, image, reference
 
     def close(self):
         self.driver.close()
