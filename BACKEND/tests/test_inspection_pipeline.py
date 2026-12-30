@@ -358,12 +358,16 @@ class InspectionPipelineTests(unittest.TestCase):
         validate = self.enterContext(patch.object(system, "validate_ml_available"))
         persist = self.enterContext(patch.object(system, "persist_settings"))
         request = SystemSettings(
-            inspection_pipeline=["classification", "detection", "rule-based"]
+            inspection_pipeline=["classification", "detection", "rule-based"],
+            detection_profile="tiled",
         )
         self.assertIs(system.put_settings(request), request)
         self.assertEqual(
-            [call.args[0] for call in validate.call_args_list],
-            ["classification", "detection"],
+            [(call.args, call.kwargs) for call in validate.call_args_list],
+            [
+                (("classification",), {}),
+                (("detection",), {"detection_profile": "tiled"}),
+            ],
         )
         persist.assert_called_once()
 

@@ -299,6 +299,19 @@ class MLInspectionTests(unittest.TestCase):
         self.assertTrue(health["inspection_ready"])
         self.assertFalse(health["halcon_ready"])
 
+    def test_health_checks_the_saved_tiled_profile_for_an_explicit_pipeline(self):
+        self.state.SYSTEM_SETTINGS = SystemSettings(
+            inspection_pipeline=["detection"], detection_profile="tiled"
+        )
+        with patch(
+            "app.engines.ml_config.load_ml_config",
+            side_effect=ValueError("Tiled configuration invalid"),
+        ) as load:
+            health = self.system.health()
+        load.assert_called_once_with("tiled")
+        self.assertFalse(health["inspection_ready"])
+        self.assertEqual(health["inspection_error"], "Tiled configuration invalid")
+
     def test_ml_only_startup_decision_defaults_to_native_for_missing_or_invalid_settings(
         self,
     ):

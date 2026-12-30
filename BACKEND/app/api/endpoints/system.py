@@ -39,11 +39,7 @@ def health():
         try:
             if state.SYSTEM_SETTINGS.inspection_pipeline:
                 for model in state.SYSTEM_SETTINGS.inspection_pipeline:
-                    if model == "detection" and req.detection_profile == "tiled":
-                        validate_ml_available(model, detection_profile="tiled")
-                    elif model == "detection" and state.SYSTEM_SETTINGS.detection_profile == "tiled":
-                        validate_ml_available(model, detection_profile="standard")
-                    elif model != "rule-based":
+                    if model != "rule-based":
                         validate_ml_available(model)
             else:
                 validate_ml_available()
@@ -219,7 +215,11 @@ def put_settings(req: SystemSettings):
         if changing_model and req.inspection_model_type in {"ml", "both"}:
             try:
                 for model in req.inspection_pipeline or [req.ml_model_type]:
-                    if model != "rule-based":
+                    if model == "detection":
+                        validate_ml_available(
+                            model, detection_profile=req.detection_profile
+                        )
+                    elif model != "rule-based":
                         validate_ml_available(model)
             except (OSError, ValueError) as error:
                 raise HTTPException(422, str(error)) from error
