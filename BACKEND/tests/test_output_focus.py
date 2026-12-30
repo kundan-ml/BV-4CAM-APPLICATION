@@ -1,7 +1,10 @@
 import io
+import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,10 +15,12 @@ from app.api.endpoints.focus import _import_lens_snapshot
 from app.api.endpoints.history import _write_lens_snapshot
 from app.core.config import settings
 from app.models.history import LensSnapshotRequest
+from app.models.inspection import DefectPrediction, SampleInspection
 from app.models.system import SystemSettings
+from app.recording.export import InspectionImages, export_inspection_images
 from app.services import storage_service, system_state
 from app.services.focus_checks import evaluate
-from app.services.output_storage import inspection_image_set, save_image_set, validate_output_directory
+from app.services.output_storage import validate_output_directory
 
 
 class StorageAndFocusTests(unittest.TestCase):
@@ -32,7 +37,9 @@ class StorageAndFocusTests(unittest.TestCase):
             patch.object(
                 system_state,
                 "SYSTEM_SETTINGS",
-                SystemSettings(output_directory=validate_output_directory(str(self.output))),
+                SystemSettings(
+                    output_directory=validate_output_directory(str(self.output))
+                ),
             )
         )
         self.enterContext(patch.object(system_state, "add_log"))
@@ -58,9 +65,26 @@ class StorageAndFocusTests(unittest.TestCase):
         )
         self.assertEqual(result["raw"]["brightness"], 150)
         self.assertIsNone(result["raw"]["outer_circle_diameter"])
-        save_image_set(*inspection_image_set(dataset.id, sample))
+        inspection = SampleInspection(
+            dataset_id=dataset.id,
+            sample_id=sample.id,
+            position=sample.position,
+            wt_index=sample.wt_index,
+            category=sample.category,
+            status="OK",
+            channels=[],
+            defects=[
+                DefectPrediction(name="Accepted", confidence=1, class_outcome="OK")
+            ],
+            created_at=datetime.now(timezone.utc),
+        )
+        self.addCleanup(storage_service.shutdown_recording)
+        storage_service.enqueue_inspection_images(sample, inspection)
+        storage_service.shutdown_recording()
         copies = list((self.output / "Inspection Images").rglob("*.png"))
         self.assertEqual([item.read_bytes() for item in copies], [original])
+        self.assertEqual(copies[0].parent.name, "good")
+        self.assertEqual(copies[0].name, Path(sample.images["n"].absolute_path).name)
         saved = _write_lens_snapshot(
             LensSnapshotRequest(dataset_id=dataset.id, sample_id=sample.id)
         )
@@ -69,6 +93,87 @@ class StorageAndFocusTests(unittest.TestCase):
             self.assertEqual(bundle.read(bundle.namelist()[0]), original)
         self.assertEqual(storage_service._target_root(), self.output / "Image Storage")
         self.assertTrue((self.station / "catalogs").is_dir())
+
+    def test_classwise_images_draw_only_localized_failing_predictions(self):
+        paths = {}
+        for channel in "hdnp":
+            path = self.base / f"lens.{channel}.bmp"
+            Image.new("L", (100, 100), 0).save(path)
+            paths[channel] = path
+        run = self.output / "Inspection Images" / "test-run"
+        export = InspectionImages(
+            target=run,
+            export_id="lens",
+            sources=paths,
+            status="NOK",
+            defects=[
+                DefectPrediction(
+                    name="Scratch",
+                    confidence=0.9,
+                    source_engine="ml",
+                    channel="d",
+                    bbox_xywh_norm=[0.20, 0.40, 0.30, 0.20],
+                ),
+                DefectPrediction(
+                    name="Chip",
+                    confidence=0.8,
+                    source_engine="ml",
+                    channel="p",
+                    polygon_norm=[[0.25, 0.45], [0.65, 0.50], [0.45, 0.75]],
+                ),
+                DefectPrediction(
+                    name="Classifier",
+                    confidence=0.8,
+                    source_engine="ml",
+                    channel="h",
+                ),
+                DefectPrediction(
+                    name="Accepted",
+                    confidence=0.8,
+                    source_engine="ml",
+                    channel="n",
+                    class_outcome="OK",
+                    bbox_xywh_norm=[0.20, 0.40, 0.30, 0.20],
+                ),
+            ],
+        )
+        staging = run / ".staged"
+        for _ in range(2):
+            export_inspection_images(export, staging)
+        for folder in ("Chip", "Classifier", "Scratch"):
+            with Image.open(run / folder / "lens.d.bmp") as image:
+                self.assertEqual(image.format, "BMP")
+                self.assertEqual(image.getpixel((50, 50)), (255, 82, 82))
+            with Image.open(run / folder / "lens.p.bmp") as image:
+                self.assertEqual(image.getpixel((65, 60)), (255, 82, 82))
+            for channel in ("h", "n"):
+                self.assertEqual(
+                    (run / folder / paths[channel].name).read_bytes(),
+                    paths[channel].read_bytes(),
+                )
+        with Image.open(paths["d"]) as original:
+            self.assertEqual(original.getpixel((50, 50)), 0)
+
+        combined = run / "_combinations" / "Chip_Classifier_Scratch"
+        primary = run / "Chip" / paths["d"].name
+        if os.name == "nt":
+            shortcut = combined / (primary.name + ".lnk")
+            target = subprocess.check_output(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "(New-Object -ComObject WScript.Shell).CreateShortcut("
+                    "[Console]::ReadLine()).TargetPath",
+                ],
+                input=str(shortcut) + "\n",
+                text=True,
+            )
+            self.assertEqual(Path(target.strip()).resolve(), primary.resolve())
+        else:
+            self.assertEqual((combined / primary.name).resolve(), primary)
+        self.assertEqual(len(list(combined.iterdir())), 4)
 
     def test_snapshot_with_path_traversal_is_rejected(self):
         archive, _ = self.snapshot_file("../n/lens.n.png")

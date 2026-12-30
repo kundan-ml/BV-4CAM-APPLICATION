@@ -20,7 +20,6 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-
 BACKEND_DIR = Path(__file__).resolve().parent
 DEFAULT_FRONTEND_DIR = BACKEND_DIR.parent / "FRONTEND" / "NEW"
 FRONTEND_DIST_DIR = ".next-portable"
@@ -251,7 +250,12 @@ def build(args: argparse.Namespace) -> Path:
     validate_frontend(frontend, node_details)
     if not (BACKEND_DIR / "portable.py").is_file():
         raise FileNotFoundError("Missing portable.py launcher entry point.")
-    work_root = BACKEND_DIR / "build" / "portable"
+    configured_work_root = os.environ.get("BV4CAM_PORTABLE_BUILD_DIR")
+    work_root = (
+        Path(configured_work_root).expanduser().resolve()
+        if configured_work_root
+        else BACKEND_DIR / "build" / "portable"
+    )
     work_root.mkdir(parents=True, exist_ok=True)
     package_root = output / APP_NAME if args.onedir else output
     executable_name = APP_NAME + ".exe" if target == "windows" else APP_NAME

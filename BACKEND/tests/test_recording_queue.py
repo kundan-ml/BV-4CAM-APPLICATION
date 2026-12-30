@@ -232,7 +232,7 @@ class RecordingQueueTests(unittest.TestCase):
     def test_slow_original_copy_does_not_block_inspection_or_count_toward_recording(self):
         from app.services import jobs
         from app.services.catalog import save_manifest
-        from app.services.output_storage import save_image_set
+        from app.recording.export import export_inspection_images
 
         samples = [
             self.sample.model_copy(update={"id": f"lens-{i}", "position": i})
@@ -248,7 +248,7 @@ class RecordingQueueTests(unittest.TestCase):
             entered.set()
             if not release.wait(6):
                 raise TimeoutError("Original image writer was not released")
-            save_image_set(target, images)
+            export_inspection_images(target, images)
 
         async def inspect():
             job = jobs.new_job(manifest.id, 2)
@@ -264,7 +264,7 @@ class RecordingQueueTests(unittest.TestCase):
                 ChannelInspection(channel="h", image_path=self.sample.images["h"].absolute_path,
                                   status="OK", defects=[], engine="test-only", elapsed_ms=1)
             ]))
-            isolated.enter_context(patch("app.recording.queue.save_image_set", side_effect=copy))
+            isolated.enter_context(patch("app.recording.queue.export_inspection_images", side_effect=copy))
             isolated.enter_context(patch.object(self.state.SYSTEM_SETTINGS, "output_directory", str(chosen)))
             try:
                 job = asyncio.run(inspect())
@@ -272,8 +272,9 @@ class RecordingQueueTests(unittest.TestCase):
                 self.assertEqual(job.status, "completed", job.error)
                 self.assertEqual(job.completed, 2)
                 self.assertEqual(self.storage.pending_recordings(), 2)
-                # A rerun must not issue a second task for a target already owned by the queue.
-                self.storage.enqueue_inspection_originals(manifest.id, samples[0])
+                # Retrying admission for this lens must reuse its pending slot.
+                result = self.result.model_copy(update={"status": "OK", "defects": []})
+                self.storage.enqueue_inspection_images(samples[0], result, job.started_at, job.id)
                 self.assertEqual(self.storage.pending_recordings(), 2)
                 self.state.SYSTEM_SETTINGS.output_directory = str(self.root / "changed")
             finally:
@@ -284,7 +285,8 @@ class RecordingQueueTests(unittest.TestCase):
         saved = list((chosen / "Inspection Images").rglob("*.png"))
         self.assertEqual(len(saved), 8)
         for file in saved:
-            self.assertEqual(file.read_bytes(), (self.root / file.name).read_bytes())
+            self.assertEqual(file.parent.name, "good")
+            self.assertEqual(file.read_bytes(), (self.root / file.name.split("_", 1)[1]).read_bytes())
         self.assertFalse((self.root / "changed").exists())
 
     def test_recording_filter_indexes_the_legend_once_and_refreshes_after_edit(self):

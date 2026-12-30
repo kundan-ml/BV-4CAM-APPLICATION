@@ -72,7 +72,14 @@ def _save_image(src: Path, dst_base: Path, metadata: dict):
     return dst
 
 
-def _save_annotated(src: Path, dst: Path, defects: list[DefectPrediction]):
+def _save_annotated(
+    src: Path,
+    dst: Path,
+    defects: list[DefectPrediction],
+    *,
+    bounding_boxes_only: bool = False,
+):
+    """Render predictions using the original file format for classwise copies."""
     with Image.open(src) as source:
         image = (
             source.convert("I").point(lambda value: value / 256).convert("RGB")
@@ -102,6 +109,7 @@ def _save_annotated(src: Path, dst: Path, defects: list[DefectPrediction]):
             polygon = defect.polygon_norm
             box = defect.bbox_xywh_norm
             anchor = None
+            points = []
             if (
                 polygon
                 and len(polygon) >= 3
@@ -110,8 +118,9 @@ def _save_annotated(src: Path, dst: Path, defects: list[DefectPrediction]):
                 )
             ):
                 points = [point(*p) for p in polygon]
-                draw.line(points + [points[0]], fill=color, width=stroke)
-                anchor = min(points, key=lambda p: (p[1], p[0]))
+                if not bounding_boxes_only:
+                    draw.line(points + [points[0]], fill=color, width=stroke)
+                    anchor = min(points, key=lambda p: (p[1], p[0]))
             if (
                 box
                 and len(box) == 4
@@ -123,6 +132,11 @@ def _save_annotated(src: Path, dst: Path, defects: list[DefectPrediction]):
                 left, top = point(x, y)
                 right, bottom = point(x + w, y + h)
                 draw.rectangle((left, top, right, bottom), outline=color, width=stroke)
+                anchor = (left, top)
+            elif bounding_boxes_only and points:
+                xs, ys = zip(*points)
+                left, top = min(xs), min(ys)
+                draw.rectangle((left, top, max(xs), max(ys)), outline=color, width=stroke)
                 anchor = (left, top)
             if anchor:
                 label = defect.name
@@ -140,7 +154,7 @@ def _save_annotated(src: Path, dst: Path, defects: list[DefectPrediction]):
             else:
                 missing.append(defect.name)
         # Never invent locations for HALCON results without geometry.
-        if missing:
+        if missing and not bounding_boxes_only:
             draw.text(
                 (8, 8),
                 "No geometry: " + ", ".join(dict.fromkeys(missing)),
@@ -149,5 +163,8 @@ def _save_annotated(src: Path, dst: Path, defects: list[DefectPrediction]):
             )
         # Lossless fast encoding: much less CPU than PNG's default level 6.
         # Raw frames remain byte-identical; only overlay file size changes.
-        image.save(dst, "PNG", compress_level=1)
+        if bounding_boxes_only:
+            image.save(dst, source.format)
+        else:
+            image.save(dst, "PNG", compress_level=1)
     return dst

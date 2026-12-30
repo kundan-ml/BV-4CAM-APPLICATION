@@ -12,11 +12,13 @@ from pathlib import Path
 from PIL import Image
 
 from app.core.config import settings
+from app.core.identifiers import validate_dataset_id
 from app.models.datasets import DatasetManifest, SampleRecord
 from app.models.inspection import SampleInspection
 from app.models.storage import ImageFilterSettings
 from app.persistence.files import replace_bytes
-from app.recording.export import OriginalImages, RecordingRequest
+from app.recording.class_folders import class_folders, inspection_timestamp
+from app.recording.export import InspectionImages, RecordingRequest
 from app.recording.filters import _matching_keys
 from app.recording.images import _save_annotated, defects_for_illumination
 from app.recording.images import _save_image as _save_image
@@ -24,7 +26,7 @@ from app.recording.journal import _flush_pending
 from app.recording.queue import RecordingQueue
 from app.services import statistics_service
 from app.services import system_state as state
-from app.services.output_storage import inspection_image_set, output_folder
+from app.services.output_storage import output_folder
 from app.services.storage_schedule import current_slot
 from app.services.tray_layout import get_tray_layout
 
@@ -126,12 +128,30 @@ def pending_recordings() -> int:
         return start_recording_worker().pending()
 
 
-def enqueue_inspection_originals(dataset_id: str, sample: SampleRecord) -> None:
-    if state.SYSTEM_SETTINGS.output_directory:
-        target, sources = inspection_image_set(dataset_id, sample)
-        start_recording_worker().enqueue_originals(
-            OriginalImages(target=target, sources=sources)
+def enqueue_inspection_images(
+    sample: SampleRecord,
+    result: SampleInspection,
+    run_started: datetime | None = None,
+    run_id: str | None = None,
+) -> None:
+    if not state.SYSTEM_SETTINGS.output_directory:
+        return
+    sample_id = validate_dataset_id(sample.id)
+    stamp = inspection_timestamp(run_started or result.created_at)
+    export_run = validate_dataset_id(run_id) if run_id else uuid.uuid4().hex[:12]
+    start_recording_worker().enqueue_inspection_images(
+        InspectionImages(
+            target=output_folder("Inspection Images") / f"{stamp}_{export_run}",
+            export_id=sample_id,
+            sources={
+                channel: Path(image.absolute_path)
+                for channel, image in sample.images.items()
+            },
+            status=result.status,
+            defects=result.defects,
+            filename_prefix=f"{sample_id}_" if run_started is not None else "",
         )
+    )
 
 
 def shutdown_recording() -> None:
@@ -206,13 +226,9 @@ def _enqueue_images(
             for key in keys & set(f.error_classes)
         ):
             return
-        stamp = (r.started_at or datetime.now(timezone.utc)).strftime(
-            "%Y%m%d_%H%M%S_%f"
-        )
-        root = (
-            _target_root(create=False)
-            / datetime.now().strftime("%Y-%m-%d")
-            / f"event_{r.event_count:04d}_{stamp}_interval_{r.interval_index:04d}"
+        stamp = inspection_timestamp(r.started_at or result.created_at)
+        root = _target_root(create=False) / (
+            f"{stamp}_event_{r.event_count:04d}_interval_{r.interval_index:04d}"
         )
         request = RecordingRequest(
             run_key=run_key,
@@ -221,6 +237,7 @@ def _enqueue_images(
             sample=sample,
             result=result,
             defect_keys=sorted(keys),
+            folders=class_folders(result.status, result.defects),
             metadata={
                 "storage_information": f.storage_information,
                 "saved_at": datetime.now(timezone.utc).isoformat(),

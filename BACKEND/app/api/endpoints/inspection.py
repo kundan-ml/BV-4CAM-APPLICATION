@@ -16,7 +16,12 @@ from app.core.config import settings
 from app.core.data_operations import run_data_io
 from app.core.identifiers import validate_dataset_id
 from app.core.workers import WorkLane, run_worker
-from app.models.inspection import JobState, RunInspectionRequest, SampleInspection
+from app.models.inspection import (
+    DefectPrediction,
+    JobState,
+    RunInspectionRequest,
+    SampleInspection,
+)
 from app.persistence.inspection_runs import (
     BatchRun,
     dataset_runs,
@@ -25,6 +30,8 @@ from app.persistence.inspection_runs import (
 )
 from app.persistence.job_archive import cancel_archived_job
 from app.persistence.results import read_result_file
+from app.recording.class_folders import inspection_timestamp
+from app.recording.export import InspectionImages, export_uploaded_frame
 from app.services import storage_service, system_state
 from app.services.bv_scripts import available_scripts, validate_requested_script
 from app.services.dataset_uploads import copy_frame_upload
@@ -57,10 +64,7 @@ from app.services.jobs import (
     resume_job,
     start_job,
 )
-from app.services.output_storage import (
-    output_folder,
-    save_image_set,
-)
+from app.services.output_storage import output_folder
 
 router = APIRouter()
 _PREPARING_RESUME: set[str] = set()
@@ -105,7 +109,7 @@ async def inspect_frame(
             suffix = Path(upload.filename or "frame.tif").suffix.lower()
             if suffix not in {".tif", ".tiff", ".bmp"}:
                 raise HTTPException(415, f"Unsupported {channel} image format")
-            target = Path(temporary) / f"{channel}{suffix}"
+            target = Path(temporary) / f"frame.{channel}{suffix}"
             with target.open("wb") as output:
                 # Keep large TIFF copies off the event loop, and wait for an
                 # in-flight copy before cancellation can remove its temp file.
@@ -116,20 +120,26 @@ async def inspect_frame(
             paths[channel] = str(target)
         frame_id = uuid.uuid4().hex[:16]
         try:
-            if system_state.SYSTEM_SETTINGS.output_directory:
-                await run_worker(
-                    WorkLane.IO,
-                    save_image_set,
-                    output_folder("Inspection Images") / frame_id,
-                    {channel: Path(path) for channel, path in paths.items()},
-                )
             async with frame_transaction():
                 result = await run_frame_step(inspect_frame_paths, paths)
-                response = {
-                    "frame_id": frame_id,
-                    "processed_at": datetime.now(timezone.utc),
-                    **result,
-                }
+                processed_at = datetime.now(timezone.utc)
+            if system_state.SYSTEM_SETTINGS.output_directory:
+                stamp = inspection_timestamp(processed_at)
+                target = output_folder("Inspection Images") / f"{stamp}_{frame_id}"
+                export = InspectionImages(
+                    target=target,
+                    export_id=frame_id,
+                    sources={channel: Path(path) for channel, path in paths.items()},
+                    status=result["status"],
+                    defects=[
+                        DefectPrediction.model_validate({"confidence": 1.0, **defect})
+                        for defect in result["defects"]
+                    ],
+                )
+                # Frame uploads are temporary, so finish the export before
+                # removing them. This IO runs outside the inference lock.
+                await run_worker(WorkLane.IO, export_uploaded_frame, export)
+            response = {"frame_id": frame_id, "processed_at": processed_at, **result}
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
     return response
@@ -157,10 +167,6 @@ async def inspect_one(
         try:
             required, _ = inspection_input_profile()
             validate_inspection_inputs([s], required, req.channels if req else None)
-            if system_state.SYSTEM_SETTINGS.output_directory:
-                await run_recording_step(
-                    storage_service.enqueue_inspection_originals, dataset_id, s
-                )
             rows = await run_frame_step(
                 inspect_sample, s, req.channels if req else None
             )
@@ -180,6 +186,12 @@ async def inspect_one(
             defects=[d for r in rows for d in r.defects],
             created_at=datetime.now(timezone.utc),
         )
+        try:
+            await run_recording_step(
+                storage_service.enqueue_inspection_images, s, result
+            )
+        except (OSError, ValueError) as error:
+            raise HTTPException(422, str(error)) from error
         await run_recording_step(storage_service.enqueue_store, m, s, result)
         baseline = await manual_baseline(m)
         publish_single_inspection(m, result, baseline)

@@ -31,7 +31,7 @@ class MLConfig(BaseModel):
     augment: bool = True
     half: bool = False
     max_detections: int = Field(default=1000, ge=1, le=10000)
-    no_detection_status: Literal["WARN", "NOK"] = "WARN"
+    no_detection_status: Literal["OK", "WARN", "NOK"] = "OK"
     class_order: list[str] = Field(min_length=1)
     pass_classes: list[str]
     fail_classes: list[str]

@@ -11,7 +11,7 @@
   "augment": true,
   "half": false,
   "max_detections": 1000,
-  "no_detection_status": "WARN",
+  "no_detection_status": "OK",
   "class_order": ["AB", "CS", "DC", "DB", "FL", "FE", "LNS", "LP", "MC", "PI", "SI", "HS"],
   "pass_classes": ["AB", "CS", "DC", "FL"],
   "fail_classes": ["DB", "FE", "LNS", "LP", "MC", "PI", "SI", "HS"],

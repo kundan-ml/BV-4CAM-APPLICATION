@@ -165,9 +165,9 @@ class MLInspectionTests(unittest.TestCase):
             self.assertEqual((entry["label"], entry["outcome"]), (f"{code} · {name}", "OK"))
         self.assertEqual((legend["ml-ab"]["color"], legend["ml-ab"]["symbol"]), ("#123456", "B"))
 
-    def test_no_detection_is_warning_not_automatic_ok(self):
+    def test_no_detection_passes_by_default(self):
         result, _ = self.predict([])
-        self.assertEqual(result["status"], "WARN")
+        self.assertEqual(result["status"], "OK")
         self.assertEqual(result["defects"], [])
         self.assertEqual(result["measurements"]["ml_no_detection_channels"], "h,d,n,p")
 

@@ -5,9 +5,7 @@ import tempfile
 from pathlib import Path
 
 from app.core.config import settings
-from app.core.identifiers import validate_dataset_id
 from app.core.storage_budget import ensure_storage_space
-from app.models.datasets import SampleRecord
 from app.services import system_state as state
 
 
@@ -31,21 +29,6 @@ def output_folder(category: str, legacy: str | None = None) -> Path:
     return (
         Path(root) / category if root else settings.storage_path / (legacy or category)
     )
-
-
-def inspection_image_set(
-    dataset_id: str, sample: SampleRecord
-) -> tuple[Path, dict[str, Path]]:
-    """Freeze the destination and source paths for the inspection copy."""
-    target = (
-        output_folder("Inspection Images")
-        / validate_dataset_id(dataset_id)
-        / validate_dataset_id(sample.id)
-    )
-    sources = {
-        channel: Path(image.absolute_path) for channel, image in sample.images.items()
-    }
-    return target, sources
 
 
 def save_image_set(target: Path, images: dict[str, Path]) -> None:

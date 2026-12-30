@@ -34,7 +34,6 @@ from app.persistence.results import (
     replace_result_file,
     result_path,
 )
-from app.services import system_state
 from app.services.catalog import load_manifest, manifest_path
 from app.services.frame_inspection import (
     frame_transaction,
@@ -42,7 +41,7 @@ from app.services.frame_inspection import (
     run_recording_step,
 )
 from app.services.halcon_adapter import inspect_sample
-from app.services.storage_service import enqueue_inspection_originals, enqueue_store
+from app.services.storage_service import enqueue_inspection_images, enqueue_store
 from app.services.system_state import add_log
 
 JOBS: dict[str, JobState] = {}
@@ -537,10 +536,6 @@ async def run_job(
                 await publish(
                     job_id, {"type": "progress", "job": job.model_dump(mode="json")}
                 )
-                if system_state.SYSTEM_SETTINGS.output_directory:
-                    await run_recording_step(
-                        enqueue_inspection_originals, manifest.id, sample
-                    )
                 started = time.perf_counter()
                 inspection_failed = False
                 try:
@@ -583,6 +578,10 @@ async def run_job(
                     defects=defects,
                     created_at=datetime.now(timezone.utc),
                 )
+                if not inspection_failed:
+                    await run_recording_step(
+                        enqueue_inspection_images, sample, result, job.started_at, job.id
+                    )
                 started = time.perf_counter()
                 await run_recording_step(append_result, run_path, result)
                 timings["result_write"] += (time.perf_counter() - started) * 1000

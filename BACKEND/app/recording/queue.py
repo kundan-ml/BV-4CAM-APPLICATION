@@ -18,12 +18,19 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.recording.export import OriginalImages, RecordingRequest, export_lens
+from app.recording.export import (
+    InspectionImages,
+    OriginalImages,
+    RecordingRequest,
+    export_inspection_images,
+    export_lens,
+)
 from app.recording.schema import initialize_queue_database
 from app.services.output_storage import save_image_set
 
 logger = logging.getLogger(__name__)
 MAX_PENDING_LENSES = 2048
+INSPECTION_EXPORT_RUN_KEY = "inspection-class-images"
 
 
 def lower_writer_priority() -> None:
@@ -166,9 +173,8 @@ class RecordingQueue:
                 "Check storage speed/free space and System Messages."
             )
 
-    def enqueue_originals(self, request: OriginalImages) -> None:
-        if request.target.is_dir():
-            return
+    def enqueue_inspection_images(self, request: InspectionImages) -> None:
+        target_key = str(request.target / request.export_id)
         with self._condition:
             if self._closing:
                 raise RuntimeError("Image recording is shutting down")
@@ -176,19 +182,19 @@ class RecordingQueue:
                 if (
                     db.execute(
                         "SELECT 1 FROM recording_tasks WHERE raw_target=?",
-                        (str(request.target),),
+                        (target_key,),
                     ).fetchone()
-                    or request.target.is_dir()
                 ):
                     return
                 self._require_capacity(db)
                 db.execute(
                     "INSERT INTO recording_tasks(run_key,payload,position,defect_keys,images,raw_target) "
-                    "VALUES ('inspection-originals', ?, '', '[]', ?, ?)",
+                    "VALUES (?, ?, '', '[]', ?, ?)",
                     (
+                        INSPECTION_EXPORT_RUN_KEY,
                         request.model_dump_json(),
                         len(request.sources),
-                        str(request.target),
+                        target_key,
                     ),
                 )
             self.start()
@@ -272,7 +278,7 @@ class RecordingQueue:
             with self._condition:
                 with self._database() as db:
                     row = db.execute(
-                        "SELECT id,payload,raw_target FROM recording_tasks "
+                        "SELECT id,payload,raw_target,run_key FROM recording_tasks "
                         "WHERE status='pending' ORDER BY id LIMIT 1"
                     ).fetchone()
                 if row is None:
@@ -280,11 +286,16 @@ class RecordingQueue:
                         return
                     self._condition.wait()
                     continue
-            identifier, payload, raw_target = row
+            identifier, payload, raw_target, run_key = row
             try:
                 if raw_target is not None:
-                    originals = OriginalImages.model_validate_json(payload)
-                    save_image_set(originals.target, originals.sources)
+                    if run_key == INSPECTION_EXPORT_RUN_KEY:
+                        images = InspectionImages.model_validate_json(payload)
+                        staging = images.target / f".inspection-images-{identifier}"
+                        export_inspection_images(images, staging)
+                    else:
+                        originals = OriginalImages.model_validate_json(payload)
+                        save_image_set(originals.target, originals.sources)
                     with self._database() as db:
                         db.execute(
                             "DELETE FROM recording_tasks WHERE id=?", (identifier,)

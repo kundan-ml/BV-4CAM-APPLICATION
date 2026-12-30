@@ -250,9 +250,15 @@ frames, drawing overlays on all four illuminations, PNG encoding and sidecars ru
 on a separate `bv4cam-image-writer` thread with lower OS scheduling priority
 (best effort on Windows/Linux). No decoded image arrays accumulate in the queue.
 Overlay PNGs use fast, lossless compression; raw image bytes are unchanged.
-When an output directory is configured, the separate `Inspection Images` copies
-for dataset inspections use the same durable writer. These copies preserve the
-selected output directory and do not count toward Image Filter quotas.
+When an output directory is configured, `Inspection Images` groups each run by
+UTC timestamp and result class. Passed lenses go in `good`. Failed lenses go
+in their defect class folders, with bounding boxes for defects that report a
+location. Multi-class results also appear as links under `_combinations`.
+Dataset and camera inspections use the durable writer for these copies. They do
+not count toward Image Filter quotas. The standalone frame upload saves before
+returning so its temporary source images can be cleaned up.
+Image Filter recordings use the same class folders and keep their `raw` and
+`defects` subfolders, including inspection metadata.
 
 The existing Image Filter / Storage controls still select the destination,
 positions, classes and quotas. Pending frames reserve quotas immediately, so a

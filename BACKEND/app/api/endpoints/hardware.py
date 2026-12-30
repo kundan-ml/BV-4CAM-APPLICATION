@@ -11,6 +11,7 @@ from app.core.camera_operations import (
     camera_inspection,
     camera_inspection_active,
 )
+from app.core.config import settings
 from app.core.workers import WorkLane, run_worker
 from app.engines.selection import selected_ml_engine
 from app.hardware.profiles import commissioning_profiles
@@ -41,7 +42,6 @@ from app.services.jobs import (
     manual_baseline,
     publish_single_inspection,
 )
-from app.services.output_storage import output_folder
 
 router = APIRouter(prefix="/hardware", tags=["Hardware commissioning"])
 
@@ -328,7 +328,7 @@ async def _inspect_camera_frame(
             frames = list(zip(group.frames, images, strict=True))
         engine = selected_ml_engine() if req.engine == "ml" else None
         frame_id = uuid.uuid4().hex[:12]
-        root = output_folder("Inspection Images", "uploads") / frame_id
+        root = settings.storage_path / "uploads" / frame_id
         sources = [
             (
                 metadata,
@@ -342,7 +342,6 @@ async def _inspect_camera_frame(
             manifest, sample = await run_frame_step(
                 captures.prepare_capture_set, sources, head, automatic=automatic
             )
-            keep_source = bool(state.SYSTEM_SETTINGS.output_directory)
             rows = await run_frame_step(
                 inspect_sample,
                 sample,
@@ -374,6 +373,9 @@ async def _inspect_camera_frame(
             keep_source = True
             await run_frame_step(
                 captures.commit_capture, manifest, sample, result, head
+            )
+            await run_recording_step(
+                storage_service.enqueue_inspection_images, sample, result
             )
             await run_recording_step(
                 storage_service.enqueue_store, manifest, sample, result

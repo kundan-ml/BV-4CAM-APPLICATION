@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from PIL import Image
 from starlette.datastructures import UploadFile
 
 from app.api.endpoints import inspection
@@ -50,6 +51,41 @@ class PartialFrameUploadTests(unittest.IsolatedAsyncioTestCase):
                     )
                 self.assertEqual(result["status"], "OK")
                 self.assertEqual(seen, [{key: key.encode() for key in channels}])
+
+    async def test_uploaded_frame_is_saved_with_the_engine_defect(self):
+        frame = io.BytesIO()
+        Image.new("L", (100, 100)).save(frame, "BMP")
+        frame.seek(0)
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            with (
+                patch.object(settings, "storage_root", temporary),
+                patch.object(inspection, "_require"),
+                patch.object(
+                    inspection.system_state.SYSTEM_SETTINGS,
+                    "output_directory",
+                    str(output),
+                ),
+                patch.object(
+                    inspection,
+                    "inspect_frame_paths",
+                    return_value={
+                        "status": "NOK",
+                        "defects": [
+                            {"name": "Scratch", "bbox_xywh_norm": [0.2, 0.4, 0.3, 0.2]},
+                        ],
+                    },
+                ),
+            ):
+                response = await inspection.inspect_frame(
+                    dark_field=UploadFile(frame, filename="capture.bmp")
+                )
+            self.assertEqual(response["status"], "NOK")
+            (saved,) = (output / "Inspection Images").glob("*/Scratch/frame.d.bmp")
+            with Image.open(saved) as image:
+                self.assertEqual(image.getpixel((50, 50)), (255, 82, 82))
+            self.assertFalse(list(Path(temporary).glob("lens-frame-*")))
+            self.assertFalse(list(saved.parent.parent.glob(".frame-*")))
 
     async def test_empty_request_fails_before_engine(self):
         with (
