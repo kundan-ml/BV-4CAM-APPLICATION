@@ -145,7 +145,7 @@ def check_configuration(config: Settings, *, backend_only: bool = False) -> list
         try:
             saved = saved_inspection_settings(config)
             for model in saved.get("inspection_pipeline") or [saved.get("ml_model_type", "detection")]:
-                validate_selected_ml(model)
+                validate_selected_ml(model, detection_profile=saved.get("detection_profile", "standard"))
         except (OSError, ValueError) as error:
             errors.append(str(error))
         return errors

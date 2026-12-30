@@ -60,6 +60,7 @@ _CONFIG_FILES = frozenset(
         "ml-inspection.json",
         DETECTION_INI,
         "classification-inspection.json",
+        "ml-inspection-tiled.ini",
         "status-symbol-legend.json",
         "tray-layout.json",
     }

@@ -22,7 +22,7 @@ PLATFORMS = {
 DEFAULTS = {
     "config.json", "ui-preferences.json", "config/tray-layout.json",
     "config/status-symbol-legend.json", "config/ml-inspection.json",
-    "config/classification-inspection.json", "halcon/algorithms/DSM_BV.hdev",
+    "config/classification-inspection.json", "config/ml-inspection-tiled.ini", "halcon/algorithms/DSM_BV.hdev",
     "halcon/algorithms/DSM_BV.hdpl",
 }
 PRIVATE_PARTS = {"licenses", "licences", "evaluation", "uploads", "previews", "catalogs", "results"}
@@ -88,7 +88,7 @@ def check_inventory() -> dict:
         "BACKEND/native_worker.py", "BACKEND/packaging/HalconWorker.spec",
         "BACKEND/packaging/config.example.json", "BACKEND/config/tray-layout.json",
         "BACKEND/config/status-symbol-legend.json", "BACKEND/config/ml-inspection.json",
-        "BACKEND/config/classification-inspection.json", "DESKTOP/package.json",
+        "BACKEND/config/classification-inspection.json", "BACKEND/config/ml-inspection-tiled.ini", "DESKTOP/package.json",
         "DESKTOP/src-tauri/tauri.conf.json", "DESKTOP/src-tauri/Cargo.toml",
         "NATIVE_MANIFEST.json",
     )

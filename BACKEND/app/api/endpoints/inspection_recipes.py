@@ -156,6 +156,8 @@ async def snapshot_inspection_recipe(request: RecipeInput):
     if (
         selected_pipeline() != request.pipeline.inspection_pipeline
         or current.pipeline_execution != request.pipeline.pipeline_execution
+        or ("detection" in request.pipeline.inspection_pipeline
+            and current.detection_profile != request.pipeline.detection_profile)
     ):
         raise HTTPException(
             409, "Apply the requested inspection sequence before saving the recipe"

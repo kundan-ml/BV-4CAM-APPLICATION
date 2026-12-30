@@ -147,7 +147,7 @@ if (!$DataDirectory -or ![IO.Path]::IsPathRooted($DataDirectory)) { throw 'An ab
 $DataDirectory = [IO.Path]::GetFullPath($DataDirectory)
 if (!(Test-Path -LiteralPath (Join-Path $models 'config/ml-inspection.ini'))) { throw 'The exported ML-ASSETS folder must be beside this script.' }
 
-foreach ($relative in @('models/ml/epoch54.pt','models/classification/Checkpoint-0149.hdf5.pb')) {
+foreach ($relative in @('models/ml/epoch54.pt','models/ml-tiled/last.pt','models/classification/Checkpoint-0148.hdf5')) {
     $source = Join-Path $models $relative
     $target = Join-Path $DataDirectory $relative
     New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
@@ -163,10 +163,12 @@ foreach ($relative in @('models/ml/epoch54.pt','models/classification/Checkpoint
 
 $config = Join-Path $DataDirectory 'config'
 New-Item -ItemType Directory -Force $config | Out-Null
-$detection = (Get-Content -LiteralPath (Join-Path $models 'config/ml-inspection.ini') -Raw) -replace '(?m)^python_executable\s*=[^\r\n]*$', ('python_executable = ' + $DetectionPython.Replace('$','$$')) -replace '(?m)^device\s*=[^\r\n]*$', "device = $runtimeDevice"
+foreach ($ini in @('ml-inspection.ini','ml-inspection-tiled.ini')) {
+    $detection = (Get-Content -LiteralPath (Join-Path $models "config/$ini") -Raw) -replace '(?m)^python_executable\s*=[^\r\n]*$', ('python_executable = ' + $DetectionPython.Replace('$','$$')) -replace '(?m)^device\s*=[^\r\n]*$', "device = $runtimeDevice"
+    Write-ModelConfig (Join-Path $config $ini) $detection
+}
 $classification = Get-Content -LiteralPath (Join-Path $models 'config/classification-inspection.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $classification.python_executable = $ClassificationPython
-Write-ModelConfig (Join-Path $config 'ml-inspection.ini') $detection
 Write-ModelConfig (Join-Path $config 'classification-inspection.json') ($classification | ConvertTo-Json -Depth 12)
 Write-Host "ML detection: $DetectionPython ($Device verified)"
 Write-Host "Classification: $ClassificationPython (CPU verified)"

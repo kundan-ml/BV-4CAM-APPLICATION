@@ -19,11 +19,13 @@ DETECTION_CLASS_NAMES = {
 
 
 def legend_revision() -> tuple:
-    from app.engines.ml_config import DETECTION_INI
+    from app.engines.ml_config import DETECTION_INI, TILED_DETECTION_INI
+    from app.engines.selection import active_detection_profile
 
     sources = (
         STATUS_LEGEND_PATH,
         config_file(DETECTION_INI),
+        config_file(TILED_DETECTION_INI),
         config_file("ml-inspection.json"),
         config_file("classification-inspection.json"),
     )
@@ -41,7 +43,7 @@ def legend_revision() -> tuple:
         except OSError:
             return (path,)
 
-    return tuple(signature(path) for path in sources)
+    return (active_detection_profile(), *(signature(path) for path in sources))
 
 
 def get_status_legend() -> dict[str, object]:
@@ -77,9 +79,14 @@ def get_status_legend() -> dict[str, object]:
             fallback["color"] = source["color"]
     # Merge trained detection codes into the legend and retain saved icons and colors.
     from app.engines.ml_config import load_ml_config
+    from app.engines.selection import active_detection_profile
 
     try:
-        config = load_ml_config()
+        config = (
+            load_ml_config("tiled")
+            if active_detection_profile() == "tiled"
+            else load_ml_config()
+        )
         known = {
             item.get("key"): item
             for item in payload.get("defects", [])

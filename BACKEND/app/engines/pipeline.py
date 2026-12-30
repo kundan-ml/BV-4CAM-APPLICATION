@@ -101,7 +101,14 @@ class PipelineEngine:
         started = time.perf_counter()
         defects, statuses, executed = [], [], []
         measurements = {"pipeline_order": ",".join(order), "pipeline_execution": mode}
-        snapshots = {stage: _configuration_snapshot(stage) for stage in order}
+        from app.services.ml_settings import runtime_model_type
+
+        snapshots = {
+            stage: _configuration_snapshot(
+                runtime_model_type(stage, settings.detection_profile)
+            )
+            for stage in order
+        }
         # Keep trace measurements separate: individual engines cannot overwrite
         # the pipeline's authoritative execution/skip/timing records.
         trace = {

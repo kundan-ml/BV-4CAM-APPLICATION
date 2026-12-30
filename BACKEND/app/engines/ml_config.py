@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field, model_validator
 from app.core.runtime_paths import config_file, data_directory, ensure_config_file
 
 DETECTION_INI = "ml-inspection.ini"
+TILED_DETECTION_INI = "ml-inspection-tiled.ini"
+DetectionProfile = Literal["standard", "tiled"]
 PAIRED_ILLUMINATIONS = (
     "h",
     "p",
@@ -36,6 +38,10 @@ class MLConfig(BaseModel):
     channels: list[Literal["h", "d", "n", "p"]] = Field(min_length=1, max_length=4)
     image_size: int = Field(default=1536, ge=32, le=4096)
     square_input: bool = False
+    tile_height: int = Field(default=0, ge=0, le=4096)
+    tile_width: int = Field(default=0, ge=0, le=4096)
+    tile_merge_iou: float = Field(default=0.5, gt=0, le=1)
+
     confidence: float = Field(default=0.005, gt=0, le=1, allow_inf_nan=False)
     iou: float = Field(default=0.4, gt=0, le=1, allow_inf_nan=False)
     augment: bool = True
@@ -52,8 +58,17 @@ class MLConfig(BaseModel):
     )
     debug_predictions: bool = False
 
+    @property
+    def tiled(self) -> bool:
+        return self.tile_height > 0
+
     @model_validator(mode="after")
     def validate_classes(self):
+        if self.tile_height or self.tile_width:
+            if min(self.tile_height, self.tile_width) < 32 or self.square_input:
+                raise ValueError(
+                    "Tiled detection requires rectangular tiles of at least 32 pixels"
+                )
         classes = set(self.class_order)
         if len(classes) != len(self.class_order) or len(set(self.channels)) != len(
             self.channels
@@ -72,9 +87,10 @@ class MLConfig(BaseModel):
             self.channels
         ):
             raise ValueError("Paired detection requires both ILL #1 (h) and #4 (p)")
-        if (self.paired_illuminations or self.illumination_thresholds) and set(
-            self.illumination_thresholds
-        ) != set(PAIRED_ILLUMINATIONS):
+        if (
+            (self.paired_illuminations and not self.tiled)
+            or self.illumination_thresholds
+        ) and set(self.illumination_thresholds) != set(PAIRED_ILLUMINATIONS):
             raise ValueError(
                 "Paired detection needs both illumination threshold columns"
             )
@@ -113,7 +129,11 @@ class MLConfig(BaseModel):
         return (path if path.is_absolute() else data_directory() / path).resolve()
 
 
-def ml_configuration_path(*, seed: bool = True) -> Path:
+def ml_configuration_path(
+    *, seed: bool = True, profile: DetectionProfile = "standard"
+) -> Path:
+    if profile == "tiled":
+        return (ensure_config_file if seed else config_file)(TILED_DETECTION_INI)
     ini = config_file(DETECTION_INI)
     if ini.exists() or ini.is_symlink():
         return ini
@@ -193,9 +213,23 @@ def detection_ini_text(config: MLConfig) -> str:
     return output.getvalue()
 
 
-def load_ml_config() -> MLConfig:
-    path = ml_configuration_path()
-    return parse_ml_configuration(path, path.read_bytes())
+def validate_detection_profile(config: MLConfig, profile: DetectionProfile) -> MLConfig:
+    if config.tiled != (profile == "tiled"):
+        raise ValueError(
+            f"The {profile} detection profile requires matching tile settings"
+        )
+    return config
+
+
+def load_ml_config(profile: DetectionProfile = "standard") -> MLConfig:
+    path = (
+        ml_configuration_path(profile=profile)
+        if profile == "tiled"
+        else ml_configuration_path()
+    )
+    return validate_detection_profile(
+        parse_ml_configuration(path, path.read_bytes()), profile
+    )
 
 
 def validate_ml_available(config: MLConfig | None = None) -> MLConfig:

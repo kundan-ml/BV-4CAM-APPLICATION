@@ -89,7 +89,8 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(
             [i for i, item in enumerate(self.config.classes) if item.outcome == "OK"], [7]
         )
-        self.assertTrue(all(item.threshold == 0.5 for item in self.config.classes))
+        self.assertEqual({item.code: item.threshold for item in self.config.classes},
+                         {item.code: 0.90 if item.code == "NC" else 0.5 for item in self.config.classes})
 
     def test_unconfirmed_mapping_never_loads_or_infers(self):
         with self.assertRaisesRegex(ValueError, "unconfirmed"):

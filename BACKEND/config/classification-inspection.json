@@ -1,7 +1,7 @@
 {
   "python_executable": "",
   "worker_timeout_seconds": 300,
-  "model_path": "models/classification/Checkpoint-0149.hdf5.pb",
+  "model_path": "models/classification/Checkpoint-0148.hdf5",
   "device": "cpu",
   "channels": ["h"],
   "image_height": 576,
@@ -19,7 +19,7 @@
     {"code": "LOC", "label": "Lens Off Center In Cuvette", "threshold": 0.5, "outcome": "NOK"},
     {"code": "ML", "label": "Multiple Contact Lenses", "threshold": 0.5, "outcome": "NOK"},
     {"code": "NL", "label": "No Lens", "threshold": 0.5, "outcome": "NOK"},
-    {"code": "NC", "label": "Non Circular lens", "threshold": 0.5, "outcome": "NOK"},
+    {"code": "NC", "label": "Non Circular lens", "threshold": 0.9, "outcome": "NOK"},
     {"code": "GL", "label": "Good Lens", "threshold": 0.5, "outcome": "OK"},
     {"code": "UP", "label": "Underdose PVA", "threshold": 0.5, "outcome": "NOK"},
     {"code": "WC", "label": "Water On Cuvette", "threshold": 0.5, "outcome": "NOK"},

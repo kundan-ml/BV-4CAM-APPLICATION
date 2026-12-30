@@ -158,6 +158,7 @@ def public_default_resources(config_file: Path) -> dict[str, Path]:
         "config/tray-layout.json": BACKEND / "config/tray-layout.json",
         "config/status-symbol-legend.json": BACKEND / "config/status-symbol-legend.json",
         "config/ml-inspection.json": BACKEND / "config/ml-inspection.json",
+        "config/ml-inspection-tiled.ini": BACKEND / "config/ml-inspection-tiled.ini",
         "config/classification-inspection.json": BACKEND / "config/classification-inspection.json",
         "halcon/algorithms/DSM_BV.hdev": ROOT / "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdev",
         "halcon/algorithms/DSM_BV.hdpl": ROOT / "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdpl",

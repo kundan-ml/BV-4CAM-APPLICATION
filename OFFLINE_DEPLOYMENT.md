@@ -10,9 +10,10 @@ full model bundle when it runs in a **private** repository.
    repository, change visibility before adding any private deployment inputs.
    Keep trained weights, runtime archives, licences and workstation data outside Git.
 2. In that private repository, publish a release tagged
-   `bv4cam-deployment-inputs`. Attach the approved `epoch54.pt` and
-   `Checkpoint-0149.hdf5.pb` files from `MODELS/`. The bundle builder checks
-   both against the approved model hashes. Use a published release so Actions
+   `bv4cam-deployment-inputs`. Attach `MODELS/epoch54.pt`,
+   `MODELS/detection_tilling/last.pt`, and
+   `MODELS/new_classification/Checkpoint-0148.hdf5`. The bundle builder checks
+   all three against their approved hashes. Use a published release so Actions
    can read it with its default read-only repository token.
 3. Optionally attach `halcon-26.05-progress-windows-x64.tar.gz` and/or
    `halcon-26.05-progress-linux-x64.tar.gz`. Use the corresponding MVTec runtime

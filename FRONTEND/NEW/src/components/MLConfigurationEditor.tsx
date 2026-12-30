@@ -4,14 +4,14 @@ import {useEffect,useState} from 'react';
 import {ArrowLeft,Loader2,RefreshCw,Save,ShieldCheck} from 'lucide-react';
 import {api} from '@/lib/api';
 import {SettingsPagination,useShortSettingsViewport} from './SettingsPagination';
-import type {ClassificationConfig,CommonModelConfig,DetectionConfig,Illumination,MLModelType,ModelConfiguration} from '@/lib/ml-model-settings';
+import type {ClassificationConfig,CommonModelConfig,DetectionConfig,Illumination,MLConfigurationType,ModelConfiguration} from '@/lib/ml-model-settings';
 
 const channels:{key:Illumination;label:string}[]=[
   {key:'h',label:'Telecentric'},{key:'d',label:'Dark Field'},
   {key:'n',label:'Diffuse Bright Field'},{key:'p',label:'Phase Contrast'},
 ];
 
-export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:MLModelType;editable:boolean;onClose:()=>void}){
+export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:MLConfigurationType;editable:boolean;onClose:()=>void}){
   const[value,setValue]=useState<ModelConfiguration|null>(null);
   const[original,setOriginal]=useState('');
   const[loading,setLoading]=useState(true);
@@ -37,7 +37,7 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
     setError('');setNotice('');
   }
   function detection(patch:Partial<DetectionConfig>){
-    setValue(current=>current?.model_type==='detection'?{...current,config:{...current.config,...patch}}:current);
+    setValue(current=>current&&current.model_type!=='classification'?{...current,config:{...current.config,...patch}}:current);
     setError('');setNotice('');
   }
   function classification(patch:Partial<ClassificationConfig>){
@@ -61,10 +61,10 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
     if(!dirty||window.confirm('Discard unsaved model configuration changes?'))onClose();
   }
   const config=value?.config;
-  const illuminationThresholds=value?.model_type==='detection'?value.config.illumination_thresholds:undefined;
+  const illuminationThresholds=value&&value.model_type!=='classification'?value.config.illumination_thresholds:undefined;
   const selectedThresholds=thresholdChannel==='fallback'?undefined:illuminationThresholds?.[thresholdChannel];
   function updateThreshold(code:string, threshold:number){
-    if(value?.model_type!=='detection')return;
+    if(!value||value.model_type==='classification')return;
     if(thresholdChannel==='fallback'||!selectedThresholds){
       detection({thresholds:{...value.config.thresholds,[code]:threshold}});
       return;
@@ -81,7 +81,7 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
   return <div className="mlConfigurationEditor" aria-label="ML model configuration">
     <div className="mlEditorHeading">
       <button type="button" onClick={close} disabled={saving}><ArrowLeft/>Models</button>
-      <div><h3>{modelType==='classification'?'TensorFlow classification':'YOLO detection'}</h3></div>
+      <div><h3>{modelType==='classification'?'TensorFlow classification':modelType==='detection-tiled'?'YOLO detection · Tiled':'YOLO detection · Standard'}</h3></div>
       <button type="button" onClick={()=>{if(!dirty||window.confirm('Discard changes and reload?'))setReload(v=>v+1)}} disabled={loading||saving} title="Reload saved configuration"><RefreshCw/>Reload</button>
       <nav className="mlEditorTabs" aria-label="Model configuration sections">
         <button type="button" aria-pressed={tab==='parameters'} onClick={()=>setTab('parameters')}>Parameters</button>
@@ -111,13 +111,17 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
         </fieldset>:<fieldset disabled={disabled}>
           <legend>Detection parameters</legend>
           <label>CPU threads<input type="number" min="1" max="32" value={value.config.cpu_threads} onChange={e=>detection({cpu_threads:Number(e.target.value)})}/></label>
-          <label>Image size<input type="number" min="32" max="4096" value={value.config.image_size} onChange={e=>detection({image_size:Number(e.target.value)})}/></label>
+          {modelType==='detection-tiled'?<>
+            <label>Tile width<input type="number" min="32" max="4096" value={value.config.tile_width} onChange={e=>detection({tile_width:Number(e.target.value)})}/></label>
+            <label>Tile height<input type="number" min="32" max="4096" value={value.config.tile_height} onChange={e=>detection({tile_height:Number(e.target.value)})}/></label>
+            <label>Tile merge IoU<input type="number" min="0.01" max="1" step="0.01" value={value.config.tile_merge_iou} onChange={e=>detection({tile_merge_iou:Number(e.target.value)})}/></label>
+          </>:<label>Image size<input type="number" min="32" max="4096" value={value.config.image_size} onChange={e=>detection({image_size:Number(e.target.value)})}/></label>}
           <label>Global confidence<input type="number" min="0.00001" max="1" step="0.001" value={value.config.confidence} onChange={e=>detection({confidence:Number(e.target.value)})}/></label>
           <label>IoU threshold<input type="number" min="0.01" max="1" step="0.01" value={value.config.iou} onChange={e=>detection({iou:Number(e.target.value)})}/></label>
           <label>Maximum detections<input type="number" min="1" max="10000" value={value.config.max_detections} onChange={e=>detection({max_detections:Number(e.target.value)})}/></label>
           <label>No accepted detections<select value={value.config.no_detection_status} onChange={e=>detection({no_detection_status:e.target.value as DetectionConfig['no_detection_status']})}><option value="OK">OK</option><option value="WARN">Warning</option><option value="NOK">NOK</option></select></label>
           <label>Precision<select value={String(value.config.half)} onChange={e=>detection({half:e.target.value==='true'})}><option value="false">FP32</option><option value="true">FP16 on CUDA · FP32 on CPU</option></select></label>
-          <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.square_input} onChange={e=>detection({square_input:e.target.checked})}/>Pad inference input to a square</label>
+          {modelType!=='detection-tiled'&&<label className="mlWide mlCheck"><input type="checkbox" checked={value.config.square_input} onChange={e=>detection({square_input:e.target.checked})}/>Pad inference input to a square</label>}
           <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.augment} onChange={e=>detection({augment:e.target.checked})}/>Test-time augmentation</label>
         </fieldset>}
       </div>:<fieldset className="mlClassParameters" disabled={disabled}>

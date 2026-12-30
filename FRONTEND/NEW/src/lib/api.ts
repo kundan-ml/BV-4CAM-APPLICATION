@@ -1,7 +1,7 @@
 import type {CameraCalibration,DatasetSummary,InspectionResult,InspectionRun,InspectionHeartbeat,InspectionOverlaySettings,InspectionStreamCursor,LiveInspectionSnapshot,LiveRegistrationVerification,Job,LogRow,RegistrationMethod,RegistrationResult,Sample,StatusSymbolLegend,SystemInfo,StorageRuntime} from '@/types';
 import {resolvedPreviewUrl} from './preview-cache';
 import {needsChunkUpload, uploadFolderInChunks, type UploadProgress} from './folder-upload';
-import type {ModelConfiguration,MLModelType} from './ml-model-settings';
+import type {DetectionProfile,ModelConfiguration,MLConfigurationType,MLModelType} from './ml-model-settings';
 declare global{
   interface Window{__LENS_RUNTIME_CONFIG__?:{backendWsUrl?:string;browserLifecycle?:boolean}}
 }
@@ -12,6 +12,7 @@ export interface MachineSettings extends Record<string,unknown>, InspectionOverl
  output_directory?:string;
  inspection_model_type?:'rule-based'|'ml'|'both';
  ml_model_type?:MLModelType;
+ detection_profile?:DetectionProfile;
  plc_ams_net_id:string;plc_port:number;triggerbox_ip:string;autologoff_minutes:number;
  spc_image_path:string;csv_memory_interval_minutes:number;csv_memory_enabled:boolean;
  csv_retention_minutes:number;image_format:'BMP'|'TIF';camera_trigger_pulse_distance_ms:number;
@@ -62,7 +63,7 @@ export async function request<T>(path:string,init?:RequestInit,timeoutMs?:number
   finally{window.clearTimeout(timeout);callerSignal?.removeEventListener('abort',cancelRequest)}
 }
 export const api={
- modelConfiguration:(modelType:MLModelType)=>request<ModelConfiguration>(`/config/ml-models/${modelType}`),
+ modelConfiguration:(modelType:MLConfigurationType)=>request<ModelConfiguration>(`/config/ml-models/${modelType}`),
  saveModelConfiguration:(value:ModelConfiguration)=>request<ModelConfiguration>(`/config/ml-models/${value.model_type}`,{method:'PUT',body:JSON.stringify(value)}),
  uploadSetupPreview:(file:File,signal:AbortSignal)=>{
    const form=new FormData();const extension=file.name.split('.').pop()?.toLowerCase() || 'tif';

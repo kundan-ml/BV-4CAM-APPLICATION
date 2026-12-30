@@ -323,7 +323,7 @@ for name in hardware_schemas:
     s['components']['schemas'].pop(name)
 for name in ('ChangePasswordRequest','ApplicationDiagnostic','ModelDiagnostic','PipelineDiagnostic','WorkerLaneDiagnostic','InferenceDiagnostic','RecordingDiagnostic','StorageDiagnostic','HardwareDiagnostic','WorkstationDiagnostic','StorageValidation','RecordingRetry','InspectionRecipe','RecipeDeletion','RecipeExport-Input','RecipeExport-Output','RecipeInput-Input','RecipeInput-Output','RecipeCamera','RecipeConfiguration-Input','RecipeConfiguration-Output','RecipeModel','JsonValue','RecipeList','RecipePipeline','HistoryItem','HistoryPage','HistorySummary','MetadataBackupPreview','Body_validate_metadata_backup_api_v1_maintenance_backup_validate_post','RetentionDataset','RetentionPreview'):
     s['components']['schemas'].pop(name)
-for field in ('inspection_model_type','ml_model_type','output_directory','inspection_pipeline','pipeline_execution','defect_overlay_overlap'):
+for field in ('inspection_model_type','ml_model_type','output_directory','inspection_pipeline','pipeline_execution','defect_overlay_overlap','detection_profile'):
     s['components']['schemas']['SystemSettings']['properties'].pop(field)
 for field in ('source_engine','class_outcome','applied_threshold'):
     s['components']['schemas']['DefectPrediction']['properties'].pop(field)

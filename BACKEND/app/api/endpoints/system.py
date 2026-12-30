@@ -39,7 +39,11 @@ def health():
         try:
             if state.SYSTEM_SETTINGS.inspection_pipeline:
                 for model in state.SYSTEM_SETTINGS.inspection_pipeline:
-                    if model != "rule-based":
+                    if model == "detection" and req.detection_profile == "tiled":
+                        validate_ml_available(model, detection_profile="tiled")
+                    elif model == "detection" and state.SYSTEM_SETTINGS.detection_profile == "tiled":
+                        validate_ml_available(model, detection_profile="standard")
+                    elif model != "rule-based":
                         validate_ml_available(model)
             else:
                 validate_ml_available()
@@ -186,16 +190,20 @@ def put_settings(req: SystemSettings):
         raise HTTPException(
             409, "Wait for the camera inspection to finish before changing settings"
         )
+    if "detection_profile" not in req.model_fields_set:
+        req.detection_profile = state.SYSTEM_SETTINGS.detection_profile
     changing_model = (
         req.inspection_model_type,
         req.ml_model_type,
         req.inspection_pipeline,
         req.pipeline_execution,
+        req.detection_profile,
     ) != (
         state.SYSTEM_SETTINGS.inspection_model_type,
         state.SYSTEM_SETTINGS.ml_model_type,
         state.SYSTEM_SETTINGS.inspection_pipeline,
         state.SYSTEM_SETTINGS.pipeline_execution,
+        state.SYSTEM_SETTINGS.detection_profile,
     )
     changing_output = req.output_directory != state.SYSTEM_SETTINGS.output_directory
     if changing_model or changing_output:

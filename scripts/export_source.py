@@ -19,7 +19,8 @@ def windows_model_payload(destination: Path) -> list[str]:
     config.mkdir(parents=True)
     models = {
         "models/ml/epoch54.pt": ROOT / "MODELS/epoch54.pt",
-        "models/classification/Checkpoint-0149.hdf5.pb": ROOT / "MODELS/Checkpoint-0149.hdf5.pb",
+        "models/ml-tiled/last.pt": ROOT / "MODELS/detection_tilling/last.pt",
+        "models/classification/Checkpoint-0148.hdf5": ROOT / "MODELS/new_classification/Checkpoint-0148.hdf5",
     }
     for filename, source in models.items():
         target = assets / filename
@@ -34,9 +35,16 @@ def windows_model_payload(destination: Path) -> list[str]:
     with (config / "ml-inspection.ini").open("w", encoding="utf-8") as target:
         detection.write(target)
 
+    tiled = ConfigParser(interpolation=None, delimiters=("=",))
+    tiled.optionxform = str
+    tiled.read(ROOT / "data/config/ml-inspection-tiled.ini", encoding="utf-8-sig")
+    tiled["model"].update(model_path="models/ml-tiled/last.pt", python_executable="", device="auto")
+    with (config / "ml-inspection-tiled.ini").open("w", encoding="utf-8") as target:
+        tiled.write(target)
+
     classification = json.loads((ROOT / "data/config/classification-inspection.json").read_text(encoding="utf-8-sig"))
     classification.update(
-        model_path="models/classification/Checkpoint-0149.hdf5.pb",
+        model_path="models/classification/Checkpoint-0148.hdf5",
         python_executable="",
         device="cpu",
     )

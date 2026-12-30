@@ -24,7 +24,7 @@ BACKEND_DIR = Path(__file__).resolve().parent
 DEFAULT_FRONTEND_DIR = BACKEND_DIR.parent / "FRONTEND" / "NEW"
 FRONTEND_DIST_DIR = ".next-portable"
 APP_NAME = "LensInspection"
-DEFAULT_FILES = ("status-symbol-legend.json", "tray-layout.json", "ml-inspection.json", "classification-inspection.json")
+DEFAULT_FILES = ("status-symbol-legend.json", "tray-layout.json", "ml-inspection.json", "classification-inspection.json", "ml-inspection-tiled.ini")
 ML_WORKER_FILES = (
     "ml_worker.py", "app/__init__.py", "app/core/__init__.py",
     "app/core/runtime_paths.py", "app/engines/__init__.py",

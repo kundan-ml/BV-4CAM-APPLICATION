@@ -21,16 +21,22 @@ def main():
 
             engine = ClassificationEngine()
         else:
-            from app.engines.ml_config import load_ml_config as load_config
+            from app.engines.ml_config import load_ml_config
             from app.engines.yolov8 import YoloV8Engine
 
             engine = YoloV8Engine()
+
+            def load_config():
+                return load_ml_config(
+                    "tiled" if model_type == "detection-tiled" else "standard"
+                )
+
     for line in sys.stdin:
         try:
             request = json.loads(line)
             with redirect_stdout(sys.stderr):
                 config = load_config()
-                if request.get("prepare") is True and model_type == "detection":
+                if request.get("prepare") is True and model_type != "classification":
                     engine.prepare_local(config)
                     result = {"prepared": True}
                 else:

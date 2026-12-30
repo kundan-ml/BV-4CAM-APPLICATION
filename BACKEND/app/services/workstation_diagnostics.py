@@ -111,7 +111,9 @@ def model_diagnostic(model: ModelName, selected: bool) -> ModelDiagnostic:
         message="Model configuration is missing, unreadable or invalid. Review Configure model.",
     )
     path = (
-        ml_configuration_path(seed=False)
+        ml_configuration_path(seed=False, profile="tiled")
+        if model == "detection" and state.SYSTEM_SETTINGS.detection_profile == "tiled"
+        else ml_configuration_path(seed=False)
         if model == "detection"
         else config_file("classification-inspection.json")
     )

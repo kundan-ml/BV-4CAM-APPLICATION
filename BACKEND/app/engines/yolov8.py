@@ -32,6 +32,7 @@ class YoloV8Engine:
         self._half = False
         self._precision_options: dict[str, int | bool] = {"half": False}
         self._worker = None
+        self._worker_tiled = False
         self._tested_worker = None
 
     @property
@@ -59,6 +60,8 @@ class YoloV8Engine:
         )
         if key == self._key:
             return self._model
+        self._model = None
+        self._key = None
         os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
         os.environ["YOLO_OFFLINE"] = "true"
         os.environ["YOLO_AUTOINSTALL"] = "false"
@@ -106,22 +109,32 @@ class YoloV8Engine:
         )
         return model
 
-    def _get_worker(self, executable: str):
+    def _get_worker(self, executable: str, *, tiled: bool = False):
         from app.engines.ml_process import MLWorker
 
         if (
             self._worker is None
             or self._worker.executable != executable
+            or self._worker_tiled != tiled
             or not self._worker.is_alive
         ):
             self.close()
-            self._worker = MLWorker(executable)
+            self._worker = (
+                MLWorker(executable, "detection-tiled")
+                if tiled
+                else MLWorker(executable)
+            )
+            self._worker_tiled = tiled
         return self._worker
 
     def prepare(self, config: MLConfig) -> None:
         with self._lock:
             if config.python_executable:
-                worker = self._get_worker(config.python_executable)
+                worker = (
+                    self._get_worker(config.python_executable, tiled=True)
+                    if config.tiled
+                    else self._get_worker(config.python_executable)
+                )
                 worker.prepare(config.worker_timeout_seconds)
                 self._tested_worker = worker
             else:
@@ -140,14 +153,24 @@ class YoloV8Engine:
     def _inspect(
         self, images: Mapping[str, str], available_only: bool
     ) -> dict[str, object]:
-        config = load_ml_config()
+        from app.engines.selection import active_detection_profile
+
+        config = (
+            load_ml_config("tiled")
+            if active_detection_profile() == "tiled"
+            else load_ml_config()
+        )
         if available_only:
             from app.engines.available_channels import available_configuration
 
             config = available_configuration(config, images)
         if config.python_executable:
             with self._lock:
-                worker = self._get_worker(config.python_executable)
+                worker = (
+                    self._get_worker(config.python_executable, tiled=True)
+                    if config.tiled
+                    else self._get_worker(config.python_executable)
+                )
                 call = worker.inspect_available if available_only else worker.inspect
                 result = call(dict(images), config.worker_timeout_seconds)
                 self._tested_worker = worker
@@ -228,7 +251,10 @@ class YoloV8Engine:
                     source=source,
                     conf=candidate_floor,
                     iou=config.iou,
-                    imgsz=config.image_size,
+                    imgsz=(config.tile_height, config.tile_width)
+                    if config.tiled
+                    else config.image_size,
+                    **({"batch": expected} if config.tiled else {}),
                     rect=not config.square_input,
                     device=self._device,
                     agnostic_nms=False,
@@ -255,7 +281,8 @@ class YoloV8Engine:
                 }
                 pair = list(paired_images.values())
                 if (
-                    config.square_input
+                    not config.tiled
+                    and config.square_input
                     and not config.augment
                     and pair[0].shape == pair[1].shape
                 ):
@@ -269,11 +296,16 @@ class YoloV8Engine:
                 image_height, image_width = image.shape[:2]
                 if not width:
                     width, height = image_width, image_height
-                rows = (
-                    paired_rows.pop(channel)
-                    if channel in paired_rows
-                    else predict(image, 1)[0]
-                )
+                if config.tiled:
+                    from app.engines.tiled_detection import predict_tiles
+
+                    rows = predict_tiles(image, config, predict)
+                else:
+                    rows = (
+                        paired_rows.pop(channel)
+                        if channel in paired_rows
+                        else predict(image, 1)[0]
+                    )
                 accepted = []
                 for row in rows:
                     if len(row) != 6 or not all(math.isfinite(value) for value in row):
@@ -294,7 +326,12 @@ class YoloV8Engine:
                         else float(np.float32(threshold))
                     )
                     if config.paired_illuminations:
-                        boundary = max(config.confidence, boundary)
+                        floor = (
+                            float(np.float32(config.confidence))
+                            if config.tiled
+                            else config.confidence
+                        )
+                        boundary = max(floor, boundary)
                     accepted_prediction = score >= boundary
                     if trace_id:
                         trace.append(
@@ -387,6 +424,7 @@ class YoloV8Engine:
                     "height_px": height,
                     "camera_count": len(images),
                     "ml_model": config.weights_path().name,
+                    "ml_detection_profile": "tiled" if config.tiled else "standard",
                     "ml_device": self._device,
                     "ml_precision": "fp16" if self._half else "fp32",
                     **(

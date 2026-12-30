@@ -128,7 +128,7 @@ jobs:
           RUNTIME_ASSET: halcon-26.05-progress-${{ matrix.platform }}-x64.tar.gz
         run: |
           test "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" = PRIVATE
-          gh release download bv4cam-deployment-inputs --repo "$GITHUB_REPOSITORY" --dir deployment-inputs --pattern epoch54.pt --pattern Checkpoint-0149.hdf5.pb
+          gh release download bv4cam-deployment-inputs --repo "$GITHUB_REPOSITORY" --dir deployment-inputs --pattern epoch54.pt --pattern last.pt --pattern Checkpoint-0148.hdf5
           if gh release view bv4cam-deployment-inputs --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$RUNTIME_ASSET"; then
             gh release download bv4cam-deployment-inputs --repo "$GITHUB_REPOSITORY" --dir deployment-inputs --pattern "$RUNTIME_ASSET"
           fi

@@ -20,11 +20,13 @@ LOG_STREAM: TextIO | None = None
 PYTHON_VERSIONS = {"3.12": "3.12.16", "3.11": "3.11.18"}
 MODEL_PATHS = {
     "detection": "models/ml/epoch54.pt",
-    "classification": "models/classification/Checkpoint-0149.hdf5.pb",
+    "detection-tiled": "models/ml-tiled/last.pt",
+    "classification": "models/classification/Checkpoint-0148.hdf5",
 }
 MODEL_HASHES = {
     "detection": "c7ea97731d2a875427abf4ac7df2ed33ecc4f54af3681f3f60ef0b001763bff7",
-    "classification": "ef274f7373304976c895fca00d249e2e34038eec68c63ba14121e604bac5a5ca",
+    "detection-tiled": "afcb99f71a879864ec5a36badbd36462521b287a52c551151fc88ca474db924e",
+    "classification": "abd10829e3a8e8f533dae2fbe87eda4c4cf3d210b2d6cc511f6a754be3824777",
 }
 
 
@@ -155,11 +157,11 @@ def atomic_write(target: Path, source: Path | None = None, text: str = "") -> No
 
 
 def model_configuration(bundle: Path, data: Path, engine: str):
-    stem = "ml-inspection" if engine == "detection" else "classification-inspection"
+    stem = {"detection": "ml-inspection", "detection-tiled": "ml-inspection-tiled", "classification": "classification-inspection"}[engine]
     target = data / "config" / f"{stem}.json"
     ini_path = target.with_suffix(".ini")
     defaults = bundle / "config"
-    if engine == "detection":
+    if engine != "classification":
         source = ini_path if ini_path.is_file() else None
         if source is None:
             if not target.is_file():
@@ -184,7 +186,18 @@ def model_configuration(bundle: Path, data: Path, engine: str):
             ini.read(source, encoding="utf-8-sig")
             return ini_path, ini["model"], ini
     source = target if target.is_file() else defaults / target.name
-    return target, json.loads(source.read_text(encoding="utf-8-sig")), None
+    saved = json.loads(source.read_text(encoding="utf-8-sig"))
+    if engine == "classification" and saved.get("model_path") == "models/classification/Checkpoint-0149.hdf5.pb":
+        updated = json.loads((defaults / target.name).read_text(encoding="utf-8-sig"))
+        backup = target.with_name("classification-inspection.before-0148.json")
+        if not backup.exists():
+            atomic_write(backup, source=target)
+        saved["model_path"] = updated["model_path"]
+        for item in saved["classes"]:
+            if item["code"] == "NC" and item["threshold"] == 0.5:
+                item["threshold"] = 0.90
+        atomic_write(target, text=json.dumps(saved, indent=2) + "\n")
+    return target, saved, None
 
 
 def configure_model(bundle: Path, data: Path, engine: str, device: str) -> None:
@@ -205,10 +218,10 @@ def configure_model(bundle: Path, data: Path, engine: str, device: str) -> None:
             existing = data / existing
         current = config.get("device", "cpu")
         current_profile = (
-            "cu128" if engine == "detection" and current == "0" else profile
+            "cu128" if engine != "classification" and current == "0" else profile
         )
         matches_request = (
-            engine != "detection"
+            engine == "classification"
             or device == "auto"
             or current_profile == ("cu128" if device == "cuda" else "cpu")
         )
@@ -217,7 +230,7 @@ def configure_model(bundle: Path, data: Path, engine: str, device: str) -> None:
             return
 
     runtime = data / "ml-runtime"
-    if engine == "detection" and (
+    if engine != "classification" and (
         device == "cuda" or device == "auto" and has_nvidia_driver()
     ):
         try:

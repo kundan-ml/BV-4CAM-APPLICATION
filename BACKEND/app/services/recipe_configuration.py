@@ -9,7 +9,11 @@ from app.engines.classification_config import (
     ClassificationConfig,
     validate_classification_available,
 )
-from app.engines.ml_config import MLConfig, validate_ml_available
+from app.engines.ml_config import (
+    MLConfig,
+    validate_detection_profile,
+    validate_ml_available,
+)
 from app.models.hardware import CameraParameters
 from app.models.inspection_recipe import (
     RecipeCamera,
@@ -48,10 +52,16 @@ def validate_portable(recipe: RecipeInput) -> None:
     for name, item in recipe.configuration.models.items():
         schema = _SCHEMAS[name]
         allowed = set(schema.model_fields) - _LOCAL_FIELDS
-        required = allowed - {"square_input"} if name == "detection" else allowed
+        required = (
+            allowed - {"square_input", "tile_height", "tile_width", "tile_merge_iou"}
+            if name == "detection"
+            else allowed
+        )
         if not required <= item.configuration.keys() <= allowed:
             raise ValueError(f"{name}: recipe must include its portable settings only")
-        schema.model_validate({**item.configuration, "model_path": "local"})
+        config = schema.model_validate({**item.configuration, "model_path": "local"})
+        if isinstance(config, MLConfig):
+            validate_detection_profile(config, recipe.pipeline.detection_profile)
 
 
 def snapshot(recipe: RecipeInput, inventory: dict) -> RecipeInput:
@@ -59,7 +69,10 @@ def snapshot(recipe: RecipeInput, inventory: dict) -> RecipeInput:
     for name in recipe.pipeline.inspection_pipeline:
         if name == "rule-based":
             continue
-        config = ml_settings.read_configuration(name).config
+        profile = ml_settings.runtime_model_type(
+            name, recipe.pipeline.detection_profile
+        )
+        config = ml_settings.read_configuration(profile).config
         path = config.weights_path()
         models[name] = RecipeModel(
             weights_sha256=_weight_digest(path, file_identity(path)),
@@ -107,7 +120,10 @@ def prepare(recipe: RecipeInput) -> dict[str, PreparedModel]:
     if recipe.configuration is None:
         return result
     for name, entry in recipe.configuration.models.items():
-        current = ml_settings.read_configuration(name)
+        profile = ml_settings.runtime_model_type(
+            name, recipe.pipeline.detection_profile
+        )
+        current = ml_settings.read_configuration(profile)
         local = current.config.model_dump(include=_LOCAL_FIELDS)
         updated = _SCHEMAS[name].model_validate({**entry.configuration, **local})
         path = updated.weights_path()
@@ -135,9 +151,10 @@ def commit_models(
 ) -> dict[Path, bytes]:
     previous = {}
     for name, item in prepared.items():
-        path = ml_settings.configuration_path(name)
+        path = ml_settings.configuration_path(item.current.model_type)
         if (
-            ml_settings.read_configuration(name).revision != item.current.revision
+            ml_settings.read_configuration(item.current.model_type).revision
+            != item.current.revision
             or file_identity(item.weight_file) != item.identity
         ):
             raise ValueError(

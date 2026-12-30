@@ -78,7 +78,7 @@ def _selected_engine(engine_name: str | None) -> str:
     )
 
 
-def paired_detection_configuration():
+def selected_detection_configuration():
     from app.engines.ml_config import load_ml_config
 
     selected = _selected_engine(None)
@@ -90,10 +90,17 @@ def paired_detection_configuration():
         or selected == "pipeline"
         and "detection" in (configured.inspection_pipeline or ())
     ):
-        config = load_ml_config()
-        if config.paired_illuminations:
-            return config
+        return (
+            load_ml_config("tiled")
+            if configured.detection_profile == "tiled"
+            else load_ml_config()
+        )
     return None
+
+
+def paired_detection_configuration():
+    config = selected_detection_configuration()
+    return config if config is not None and config.paired_illuminations else None
 
 
 def validate_paired_frame_filenames(filenames: dict[str, str]) -> None:
@@ -120,7 +127,7 @@ def validate_paired_frame_filenames(filenames: dict[str, str]) -> None:
 
 def preload_paired_detection() -> None:
     try:
-        config = paired_detection_configuration()
+        config = selected_detection_configuration()
         if config is not None:
             engine_workers.run(
                 EngineLane.ML, lambda: engines.get("yolov8").prepare(config)
@@ -131,7 +138,7 @@ def preload_paired_detection() -> None:
 
 
 def inspection_input_profile() -> tuple[set[str], dict[str, str]]:
-    from app.services.ml_settings import read_configuration
+    from app.services.ml_settings import read_configuration, runtime_model_type
 
     selected = _selected_engine(None)
     settings_snapshot = state.SYSTEM_SETTINGS
@@ -151,7 +158,9 @@ def inspection_input_profile() -> tuple[set[str], dict[str, str]]:
         if stage == "rule-based":
             required.update(CHANNELS)
         else:
-            model = read_configuration(stage)
+            model = read_configuration(
+                runtime_model_type(stage, settings_snapshot.detection_profile)
+            )
             profile[stage] = model.revision
             required.update(model.config.channels)
     return required, profile

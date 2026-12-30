@@ -6,7 +6,7 @@ export const executionLabel=(mode:string)=>mode==='parallel'?'Run in parallel':m
 export interface PipelineRecipeInput {
   name:string;
   description:string;
-  pipeline:{inspection_pipeline:PipelineStage[];pipeline_execution:PipelineExecution};
+  pipeline:{inspection_pipeline:PipelineStage[];pipeline_execution:PipelineExecution;detection_profile?:'standard'|'tiled'};
 }
 export interface PipelineRecipe extends PipelineRecipeInput {id:string;created_at:string;created_by:string}
 export interface RecipeDocument {format:'bv4cam-inspection-pipeline';version:1|2;recipe:PipelineRecipeInput}

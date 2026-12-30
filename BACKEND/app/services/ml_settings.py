@@ -16,13 +16,23 @@ from app.engines.classification_config import (
     ClassificationConfig,
 )
 from app.engines.ml_config import (
+    DetectionProfile,
     MLConfig,
     detection_ini_text,
     ml_configuration_path,
     parse_ml_configuration,
+    validate_detection_profile,
 )
 
-ModelType = Literal["detection", "classification"]
+ModelType = Literal["detection", "detection-tiled", "classification"]
+
+
+def runtime_model_type(stage: str, detection_profile: DetectionProfile) -> str:
+    return (
+        "detection-tiled"
+        if stage == "detection" and detection_profile == "tiled"
+        else stage
+    )
 
 
 class ModelConfiguration(BaseModel):
@@ -36,6 +46,8 @@ class ConfigurationConflict(ValueError):
 
 
 def configuration_path(model_type: ModelType) -> Path:
+    if model_type == "detection-tiled":
+        return ml_configuration_path(profile="tiled")
     if model_type == "detection":
         return ml_configuration_path()
     return ensure_config_file("classification-inspection.json")
@@ -45,8 +57,11 @@ def read_configuration(model_type: ModelType) -> ModelConfiguration:
     path = configuration_path(model_type)
     data = path.read_bytes()
     config = (
-        parse_ml_configuration(path, data)
-        if model_type == "detection"
+        validate_detection_profile(
+            parse_ml_configuration(path, data),
+            "tiled" if model_type == "detection-tiled" else "standard",
+        )
+        if model_type != "classification"
         else ClassificationConfig.model_validate_json(data)
     )
     return ModelConfiguration(
@@ -59,12 +74,14 @@ def read_configuration(model_type: ModelType) -> ModelConfiguration:
 def validate_configuration(
     request: ModelConfiguration, previous: ModelConfiguration
 ) -> None:
-    expected = MLConfig if request.model_type == "detection" else ClassificationConfig
+    expected = (
+        ClassificationConfig if request.model_type == "classification" else MLConfig
+    )
     if not isinstance(request.config, expected):
         raise ValueError("Configuration does not match the selected model type")
     config = request.config
     suffixes = (
-        {".pt"} if request.model_type == "detection" else CLASSIFICATION_WEIGHT_SUFFIXES
+        {".pt"} if isinstance(config, MLConfig) else CLASSIFICATION_WEIGHT_SUFFIXES
     )
     if (
         config.weights_path().suffix.lower() not in suffixes
@@ -91,7 +108,11 @@ def validate_configuration(
         if isinstance(config, MLConfig)
         else [(c.code, c.label) for c in config.classes]
     )
-    if request.model_type == "detection" and old_classes != new_classes:
+    if isinstance(config, MLConfig):
+        validate_detection_profile(
+            config, "tiled" if request.model_type == "detection-tiled" else "standard"
+        )
+    if isinstance(config, MLConfig) and old_classes != new_classes:
         raise ValueError(
             "Class order/names must match the trained model; only thresholds and outcomes can be edited here"
         )

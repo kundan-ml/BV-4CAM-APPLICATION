@@ -141,7 +141,7 @@ class MLWorkerLifecycleTests(unittest.TestCase):
         from app.engines.yolov8 import YoloV8Engine
 
         config = SimpleNamespace(
-            python_executable=sys.executable, worker_timeout_seconds=5
+            python_executable=sys.executable, worker_timeout_seconds=5, tiled=False
         )
         for engine_type, module, loader in (
             (YoloV8Engine, "app.engines.yolov8", "load_ml_config"),

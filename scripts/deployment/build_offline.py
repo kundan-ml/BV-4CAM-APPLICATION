@@ -136,8 +136,8 @@ def wheelhouse(runtime: Path, detection: Path, classification: Path) -> None:
 def smoke_worker(executable: Path, data: Path, engine: str, frame: Path) -> None:
     command = [str(executable), "-u", str(ROOT / "BACKEND/ml_worker.py"), engine]
     images = {"h": str(frame)}
-    if engine == "detection":
-        fourth = frame.with_name("smoke.p.bmp")
+    if engine != "classification":
+        fourth = frame.with_name(frame.name.replace(".h.bmp", ".p.bmp"))
         shutil.copyfile(
             frame, fourth
         )  # Separate synthetic fixture for the second view.
@@ -198,7 +198,7 @@ def assemble(platform: str, installers: Path, inputs: Path, output: Path) -> Non
     shutil.copyfile(
         ROOT / "BACKEND/config/ml-inspection.example.ini", config / "ml-inspection.ini"
     )
-    for name in ("ml-inspection.json", "classification-inspection.json"):
+    for name in ("ml-inspection.json", "ml-inspection-tiled.ini", "classification-inspection.json"):
         shutil.copyfile(ROOT / "BACKEND/config" / name, config / name)
     for name in ("requirements-ml.txt", "requirements-classification.txt"):
         shutil.copyfile(ROOT / "BACKEND" / name, runtime / name)
@@ -247,6 +247,13 @@ def assemble(platform: str, installers: Path, inputs: Path, output: Path) -> Non
             str(frame),
         )
         smoke_worker(detection_env, data, "detection", frame)
+        tile_frame = data / "tiled-smoke.h.bmp"
+        invoke(
+            classification_env, "-I", "-c",
+            "from PIL import Image; import sys; Image.new('L', (2448,2048), 128).save(sys.argv[1])",
+            str(tile_frame),
+        )
+        smoke_worker(detection_env, data, "detection-tiled", tile_frame)
         smoke_worker(classification_env, data, "classification", frame)
 
 

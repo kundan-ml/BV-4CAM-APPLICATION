@@ -12,6 +12,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.engines.ml_config import DetectionProfile
 from app.models.hardware import CameraParameters, Channel
 from app.models.system import PipelineExecution
 
@@ -23,6 +24,7 @@ class RecipePipeline(BaseModel):
 
     inspection_pipeline: list[InspectionStage] = Field(min_length=1, max_length=3)
     pipeline_execution: PipelineExecution = "all"
+    detection_profile: DetectionProfile = "standard"
 
     @field_validator("inspection_pipeline")
     @classmethod

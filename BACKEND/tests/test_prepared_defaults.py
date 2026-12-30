@@ -35,6 +35,7 @@ PUBLIC_DEFAULTS = {
     "config/tray-layout.json": "BACKEND/config/tray-layout.json",
     "config/status-symbol-legend.json": "BACKEND/config/status-symbol-legend.json",
     "config/ml-inspection.json": "BACKEND/config/ml-inspection.json",
+    "config/ml-inspection-tiled.ini": "BACKEND/config/ml-inspection-tiled.ini",
     "config/classification-inspection.json": "BACKEND/config/classification-inspection.json",
     "halcon/algorithms/DSM_BV.hdev": "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdev",
     "halcon/algorithms/DSM_BV.hdpl": "HALCON-EXPORT/DSM BV 4Cam/DSM_BV.hdpl",
@@ -119,7 +120,7 @@ class PreparedDefaultsTests(unittest.TestCase):
         with patch.object(CHECKER, "ROOT", root), redirect_stdout(io.StringIO()):
             CHECKER.check_prepared(operating_system, self.manifest)
 
-    def test_builder_and_checker_use_exactly_the_eight_reviewed_public_defaults(self):
+    def test_builder_and_checker_use_exactly_the_nine_reviewed_public_defaults(self):
         config = self.root / "generated-config.json"
         config.write_text("{}", encoding="utf-8")
         expected = {
@@ -129,7 +130,7 @@ class PreparedDefaultsTests(unittest.TestCase):
         self.assertEqual(BUILDER.public_default_resources(config), expected)
         self.assertEqual(CHECKER.DEFAULTS, set(PUBLIC_DEFAULTS))
 
-    def test_both_platforms_accept_all_eight_actual_public_resources(self):
+    def test_both_platforms_accept_all_nine_actual_public_resources(self):
         for operating_system in CHECKER.PLATFORMS:
             with self.subTest(platform=operating_system):
                 root = self.stage(operating_system)
@@ -149,6 +150,7 @@ class PreparedDefaultsTests(unittest.TestCase):
             for name in (
                 "config/ml-inspection.json",
                 "config/classification-inspection.json",
+                "config/ml-inspection-tiled.ini",
             ):
                 with self.subTest(platform=operating_system, missing=name):
                     root = self.stage(operating_system, Path(name).stem)
@@ -243,7 +245,7 @@ class PreparedDefaultsTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "dedicated HALCON worker"):
                         self.check(root, operating_system)
 
-    def test_source_inventory_requires_both_public_ml_configuration_files(self):
+    def test_source_inventory_requires_all_public_ml_configuration_files(self):
         required = (
             "FRONTEND/NEW/package.json",
             "FRONTEND/NEW/package-lock.json",
@@ -259,6 +261,7 @@ class PreparedDefaultsTests(unittest.TestCase):
             "BACKEND/config/status-symbol-legend.json",
             "BACKEND/config/ml-inspection.json",
             "BACKEND/config/classification-inspection.json",
+            "BACKEND/config/ml-inspection-tiled.ini",
             "DESKTOP/package.json",
             "DESKTOP/src-tauri/tauri.conf.json",
             "DESKTOP/src-tauri/Cargo.toml",
@@ -267,9 +270,10 @@ class PreparedDefaultsTests(unittest.TestCase):
         for missing in (
             "BACKEND/config/ml-inspection.json",
             "BACKEND/config/classification-inspection.json",
+            "BACKEND/config/ml-inspection-tiled.ini",
         ):
             with self.subTest(missing=missing):
-                root = self.root / Path(missing).stem
+                root = self.root / Path(missing).name
                 for name in required:
                     if name != missing:
                         target = root / name

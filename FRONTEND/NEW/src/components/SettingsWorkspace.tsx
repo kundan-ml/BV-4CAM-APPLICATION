@@ -11,7 +11,7 @@ import {MLConfigurationEditor} from './MLConfigurationEditor';
 import {HardwarePanel} from './HardwarePanel';
 import {WorkstationTools} from './WorkstationTools';
 import {BackendFolderPicker} from './FilterPickerDialog';
-import type {MLModelType} from '@/lib/ml-model-settings';
+import type {DetectionProfile,MLConfigurationType,MLModelType} from '@/lib/ml-model-settings';
 import '@/app/settings-manual.css';
 
 /** Keep the complete backend object when saving: PUT /system/settings replaces it. */
@@ -23,6 +23,7 @@ type SettingsDraft={
   defect_overlay_overlap:DefectOverlayOverlap;
   inspection_model_type:'rule-based'|'ml'|'both';
   ml_model_type:MLModelType;
+  detection_profile:DetectionProfile;
   plc_ams_net_id:string;
   plc_port:string;
   triggerbox_ip:string;
@@ -43,6 +44,7 @@ function toDraft(settings:SystemSettingsPayload):SettingsDraft{
     defect_overlay_overlap:settings.defect_overlay_overlap??'show-both',
     inspection_model_type:settings.inspection_model_type||'rule-based',
     ml_model_type:settings.ml_model_type||'detection',
+    detection_profile:settings.detection_profile||'standard',
     plc_ams_net_id:settings.plc_ams_net_id,
     plc_port:String(settings.plc_port),
     triggerbox_ip:settings.triggerbox_ip,
@@ -94,7 +96,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   const[notice,setNotice]=useState('');
   const[tab,setTab]=useState<'general'|'timing'|'inspection'|'hardware'|'tools'>('general');
   const[configOpen,setConfigOpen]=useState(false);
-  const[configurationModel,setConfigurationModel]=useState<MLModelType>('detection');
+  const[configurationModel,setConfigurationModel]=useState<MLConfigurationType>('detection');
   const[hardwareAutomaticBlock,setHardwareAutomaticBlock]=useState('');
   const[folderPicker,setFolderPicker]=useState(false);
   const[folders,setFolders]=useState<Awaited<ReturnType<typeof api.localFolders>>|null>(null);
@@ -316,6 +318,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
         }:{}),
         ...(changedKeys.includes('defect_overlay_overlap')?{defect_overlay_overlap:draft.defect_overlay_overlap}:{}),
         ...(changedKeys.includes('inspection_model_type')?{inspection_model_type:draft.inspection_model_type}:{}),
+        ...(changedKeys.includes('detection_profile')?{detection_profile:draft.detection_profile}:{}),
         ...(changedKeys.includes('ml_model_type')?{ml_model_type:draft.ml_model_type}:{}),
         ...(changedKeys.includes('plc_ams_net_id')?{plc_ams_net_id:draft.plc_ams_net_id.trim()}:{}),
         ...(changedKeys.includes('plc_port')?{plc_port:Number(draft.plc_port)}:{}),
@@ -433,6 +436,13 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
           </fieldset>
           <section className="settingsSection settingsPipeline" aria-label="Inspection execution">
             <h4>Model order</h4>
+            {draft.inspection_pipeline.includes('detection')&&<label className="settingsPipelineHeading">
+              Detection profile
+              <select value={draft.detection_profile} disabled={!editable||saving} onChange={event=>patch('detection_profile',event.target.value as DetectionProfile)}>
+                <option value="standard">Standard · Full image</option>
+                <option value="tiled">Tiled · Four crops per image</option>
+              </select>
+            </label>}
             <label className="settingsPipelineHeading">Execution<select aria-label="Pipeline execution" value={draft.pipeline_execution} disabled={!editable||saving} onChange={event=>patch('pipeline_execution',event.target.value as PipelineExecution)}><option value="parallel">Run in parallel</option><option value="all">Run in listed order</option><option value="filter">Stop on NOK</option></select></label>
             <ol>{draft.inspection_pipeline.map((stage,index)=><li key={stage}><span className="settingsPipelineRank">{index+1}</span><strong>{stage==='detection'?'ML detection':stage==='classification'?'Classification':'Rule-based · HALCON'}</strong><button type="button" aria-label={`Move ${stage} earlier`} disabled={!editable||saving||index===0} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index-1],order[index]]=[order[index],order[index-1]];patch('inspection_pipeline',order)}}>↑</button><button type="button" aria-label={`Move ${stage} later`} disabled={!editable||saving||index===draft.inspection_pipeline.length-1} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index],order[index+1]]=[order[index+1],order[index]];patch('inspection_pipeline',order)}}>↓</button></li>)}</ol>
             <p className="settingsFieldNote">{draft.pipeline_execution==='filter'?'The first NOK skips later models.':'Any NOK rejects the lens.'} Warnings are retained. Model errors fail inspection.</p>
@@ -448,7 +458,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
               <small id="settings-defect-overlap-hint">When keeping one, the lower-listed model supplies the box and class.</small>
             </div>
             <div className="settingsMLModelPicker">
-              <label>Model configuration<select aria-label="ML model" value={configurationModel} onChange={event=>setConfigurationModel(event.target.value as MLModelType)} disabled={!authorized||saving}><option value="detection">YOLO detection</option><option value="classification">TensorFlow classification</option></select></label>
+              <label>Model configuration<select aria-label="ML model" value={configurationModel} onChange={event=>setConfigurationModel(event.target.value as MLConfigurationType)} disabled={!authorized||saving}><option value="detection">YOLO detection · Standard</option><option value="detection-tiled">YOLO detection · Tiled</option><option value="classification">TensorFlow classification</option></select></label>
               <button type="button" onClick={()=>setConfigOpen(true)} disabled={!authorized||saving}><Settings2/>Configure</button>
             </div>
           </section>

@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.engines.ml_config import DetectionProfile
 from app.models.common import Role
 
 PipelineExecution = Literal["all", "filter", "parallel"]
@@ -21,6 +22,7 @@ class SystemSettings(BaseModel):
     inspection_pipeline: (
         list[Literal["detection", "classification", "rule-based"]] | None
     ) = Field(default=None, min_length=1, max_length=3)
+    detection_profile: DetectionProfile = "standard"
     pipeline_execution: PipelineExecution = "all"
     defect_overlay_overlap: Literal["show-both", "prefer-last"] = "show-both"
 

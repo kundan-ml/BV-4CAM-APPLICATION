@@ -356,15 +356,24 @@ inspection and stale edits from another session are rejected. Model workers relo
 after a successful configuration save; the ordered inference lane and background
 recording queue remain separate. Relative model paths use `data/`.
 
-`Checkpoint-0149.hdf5.pb` uses only illumination **#1 (`h`, Telecentric)**. The
-configuration follows `Test_V3.py` with PIL grayscale, TensorFlow area resize to
+In **Settings → Inspection model**, enable **ML detection** and choose **Standard**
+or **Tiled** under **Detection profile**, then click **Apply**. The pipeline has
+one detection stage. Configure each profile independently under **Model
+configuration**. Standard uses `config/ml-inspection.ini` and `models/ml/`;
+Tiled uses `config/ml-inspection-tiled.ini` and `models/ml-tiled/last.pt`.
+The tiled profile processes #1 and #4 by default, with four overlapping
+1120 × 1344 crops per image and same-class suppression at IoU 0.50.
+
+`Checkpoint-0148.hdf5` uses only illumination **#1 (`h`, Telecentric)**. The
+configuration follows the supplied threshold script with PIL grayscale,
+TensorFlow area resize to
 576 × 672, mean 63.367997287092855 and standard deviation 79.58048885600807.
-All 12 class thresholds are 0.5, with argmax fallback. **Good Lens** at index 7
+The Non Circular Lens threshold is 0.90. The other thresholds are 0.50, with argmax fallback when no class meets its threshold. **Good Lens** at index 7
 is OK. The other 11 classes are NOK. Classification reports a class and score
 for #1, while detection supplies the bounding boxes.
 
 The shipped classification profile expects the trusted checkpoint at
-`models/classification/Checkpoint-0149.hdf5.pb` relative to the workstation data
+`models/classification/Checkpoint-0148.hdf5` relative to the workstation data
 folder. The active settings live in `config/classification-inspection.json`.
 Set the model and Python paths in Configure model. Use a separate **Python 3.11**
 environment with `BACKEND/requirements-classification.txt`. TensorFlow and model
