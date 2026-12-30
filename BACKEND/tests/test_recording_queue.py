@@ -284,9 +284,14 @@ class RecordingQueueTests(unittest.TestCase):
         self.assertEqual(self.state.STORAGE_RUNTIME.saved_lenses, 0)
         saved = list((chosen / "Inspection Images").rglob("*.png"))
         self.assertEqual(len(saved), 8)
-        for file in saved:
-            self.assertEqual(file.parent.name, "good")
-            self.assertEqual(file.read_bytes(), (self.root / file.name.split("_", 1)[1]).read_bytes())
+        by_name = {file.name: file for file in saved}
+        for image in self.sample.images.values():
+            source = Path(image.absolute_path)
+            duplicate = source.with_stem(f"{source.stem}_2").name
+            for filename in (source.name, duplicate):
+                file = by_name[filename]
+                self.assertEqual(file.parent.name, "good")
+                self.assertEqual(file.read_bytes(), source.read_bytes())
         self.assertFalse((self.root / "changed").exists())
 
     def test_recording_filter_indexes_the_legend_once_and_refreshes_after_edit(self):
@@ -533,7 +538,10 @@ class RecordingQueueTests(unittest.TestCase):
         self.wait_for(lambda: queue.pending() == 0)
         self.storage.shutdown_recording()
         self.assertEqual(self.state.STORAGE_RUNTIME.saved_lenses, 1)
-        self.assertEqual(len(list((self.root / "output").rglob("raw/*"))), 4)
+        self.assertEqual(
+            {file.name for file in (self.root / "output").rglob("raw/*")},
+            {image.filename for image in self.sample.images.values()},
+        )
         self.assertFalse((self.root / "another-location").exists())
 
     def test_retry_after_queue_close_does_not_touch_database(self):

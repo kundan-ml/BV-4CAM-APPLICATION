@@ -149,7 +149,7 @@ def enqueue_inspection_images(
             },
             status=result.status,
             defects=lens_findings(result),
-            filename_prefix=f"{sample_id}_" if run_started is not None else "",
+            original_filenames=True,
         )
     )
 
@@ -238,6 +238,7 @@ def _enqueue_images(
             result=result,
             defect_keys=sorted(keys),
             folders=class_folders(result.status, lens_findings(result)),
+            original_filenames=True,
             metadata={
                 "storage_information": f.storage_information,
                 "saved_at": datetime.now(timezone.utc).isoformat(),

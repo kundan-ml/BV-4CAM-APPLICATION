@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Literal
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel
 from app.core.storage_budget import ensure_storage_space
 from app.models.datasets import SampleRecord
 from app.models.inspection import DefectPrediction, SampleInspection
+from app.persistence.files import replace_bytes
 from app.recording.class_folders import (
     class_folders,
     image_basename,
@@ -34,6 +36,7 @@ class RecordingRequest(BaseModel):
     defect_keys: list[str]
     sequence: int = 0
     folders: tuple[str, ...] = ()
+    original_filenames: bool = False
 
 
 class OriginalImages(BaseModel):
@@ -46,6 +49,7 @@ class InspectionImages(OriginalImages):
     status: Literal["OK", "WARN", "NOK"]
     defects: list[DefectPrediction]
     filename_prefix: str = ""
+    original_filenames: bool = False
 
 
 def lens_findings(result: SampleInspection) -> list[DefectPrediction]:
@@ -61,6 +65,79 @@ def lens_findings(result: SampleInspection) -> list[DefectPrediction]:
     )
 
 
+def _name_plan(staging: Path) -> Path:
+    return staging.parent / ".export-names" / (staging.name + ".plan")
+
+
+def forget_export_names(staging: Path) -> None:
+    plan = _name_plan(staging)
+    plan.unlink(missing_ok=True)
+    with suppress(OSError):
+        plan.parent.rmdir()
+
+
+def _numbered(path: Path, number: int) -> Path:
+    return path if number == 1 else path.with_stem(f"{path.stem}_{number}")
+
+
+def _reserve_names(
+    root: Path,
+    staging: Path,
+    folders: tuple[str, ...],
+    preferred: dict[str, list[Path]],
+    *,
+    reserve_existing: bool = True,
+) -> dict[str, list[Path]]:
+    """Reserve a collision suffix until the background queue acknowledges the export."""
+    plan = _name_plan(staging)
+    if reserve_existing and plan.is_file():
+        numbers = json.loads(plan.read_bytes())["numbers"]
+        return {
+            channel: [_numbered(path, numbers[channel]) for path in paths]
+            for channel, paths in preferred.items()
+        }
+
+    reserved = {
+        path
+        for other in (plan.parent.glob("*.plan") if reserve_existing else ())
+        for path in json.loads(other.read_bytes())["paths"]
+    }
+    numbers: dict[str, int] = {}
+    output: dict[str, list[Path]] = {}
+    allocated: set[str] = set()
+    for channel, paths in preferred.items():
+        number = 1
+        while True:
+            targets = [_numbered(path, number) for path in paths]
+            destinations = [
+                Path(folder) / path for folder in folders for path in targets
+            ]
+            keys = {path.as_posix().casefold() for path in destinations}
+            if not keys.intersection(reserved | allocated) and not (
+                reserve_existing
+                and any((root / path).exists() for path in destinations)
+            ):
+                break
+            number += 1
+        numbers[channel] = number
+        output[channel] = targets
+        allocated.update(keys)
+    if reserve_existing:
+        replace_bytes(
+            plan, json.dumps({"numbers": numbers, "paths": sorted(allocated)}).encode()
+        )
+    return output
+
+
+def _image_stem(source: Path, channel: str, prefix: str = "") -> str:
+    stem = prefix + source.stem
+    if len(stem) > 96:
+        base, parsed_channel, _ = parse_inspection_filename(source.name)
+        if parsed_channel == channel:
+            return image_basename(prefix + base) + f".{channel}"
+    return image_basename(stem)
+
+
 def export_inspection_images(request: InspectionImages, staging: Path) -> None:
     """Write class-organized inspection copies using stable filenames for retries."""
     staging.mkdir(parents=True, exist_ok=True)
@@ -71,22 +148,21 @@ def export_inspection_images(request: InspectionImages, staging: Path) -> None:
         if is_failing_defect(defect) and (defect.bbox_xywh_norm or defect.polygon_norm)
     ]
     transfers: list[tuple[Path, Path]] = []
-    names: set[str] = set()
+    preferred = {
+        channel: [
+            Path(_image_stem(source, channel, request.filename_prefix) + source.suffix)
+        ]
+        for channel, source in request.sources.items()
+    }
+    filenames = _reserve_names(
+        request.target,
+        staging,
+        folders,
+        preferred,
+        reserve_existing=request.original_filenames,
+    )
     for channel, source in request.sources.items():
-        stem = request.filename_prefix + source.stem
-        if len(stem) > 96:
-            base, parsed_channel, _ = parse_inspection_filename(source.name)
-            stem = image_basename(request.filename_prefix + base)
-            if parsed_channel == channel:
-                stem += f".{channel}"
-        else:
-            stem = image_basename(stem)
-        name = f"{stem}{source.suffix}"
-        number = 2
-        while name.casefold() in names:
-            name = f"{stem}_{number}{source.suffix}"
-            number += 1
-        names.add(name.casefold())
+        name = filenames[channel][0]
         staged = staging / name
         ensure_storage_space(staging, source.stat().st_size)
         overlays = defects_for_illumination(localized, channel)
@@ -121,23 +197,40 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
     overlays = lens_findings(request.result)
     basename = Path(request.sample.base_name.replace("\\", "/")).name
     transfers: list[tuple[Path, Path]] = []
+    preferred = {}
     for channel, record in request.sample.images.items():
         source = Path(record.absolute_path)
-        name = f"{request.sequence:06d}_{basename}.{channel}"
-        if request.folders:
+        if request.original_filenames:
+            name = _image_stem(Path(record.filename), channel)
+        elif request.folders:
             stamp = request.result.created_at.strftime("%H%M%S_%f")
             name = (
                 f"{request.sequence:06d}_{stamp}_{image_basename(basename)}.{channel}"
             )
+        else:
+            name = f"{request.sequence:06d}_{basename}.{channel}"
+        preferred[channel] = [
+            Path("raw") / (name + source.suffix),
+            Path("defects") / (name + ".png"),
+            Path("defects") / (name + ".json"),
+        ]
+    filenames = (
+        _reserve_names(root, staging, request.folders or ("",), preferred)
+        if request.original_filenames
+        else preferred
+    )
+    for channel, record in request.sample.images.items():
+        source = Path(record.absolute_path)
+        raw_path, annotated_path, sidecar_path = filenames[channel]
         with Image.open(source) as image:
             image.verify()
-        raw = raw_staging / (name + source.suffix)
+        raw = raw_staging / raw_path.name
         shutil.copy2(source, raw)
-        transfers.append((raw, Path("raw") / raw.name))
-        annotated = defect_staging / (name + ".png")
+        transfers.append((raw, raw_path))
+        annotated = defect_staging / annotated_path.name
         channel_overlays = defects_for_illumination(overlays, channel)
         _save_annotated(source, annotated, channel_overlays)
-        transfers.append((annotated, Path("defects") / annotated.name))
+        transfers.append((annotated, annotated_path))
         channel_result = next(
             (r for r in request.result.channels if r.channel == channel), None
         )
@@ -146,7 +239,7 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
             if channel_result
             else [d for d in request.result.defects if d.channel == channel]
         )
-        sidecar = defect_staging / (name + ".json")
+        sidecar = defect_staging / sidecar_path.name
         sidecar.write_text(
             json.dumps(
                 {
@@ -171,7 +264,7 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
             ),
             encoding="utf-8",
         )
-        transfers.append((sidecar, Path("defects") / sidecar.name))
+        transfers.append((sidecar, sidecar_path))
     # Stage on the destination filesystem: publishing does not copy images
     # across disks a second time and never exposes a partially encoded file.
     if request.folders:

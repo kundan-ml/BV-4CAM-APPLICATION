@@ -14,7 +14,7 @@ import os
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +24,7 @@ from app.recording.export import (
     RecordingRequest,
     export_inspection_images,
     export_lens,
+    forget_export_names,
 )
 from app.recording.schema import initialize_queue_database
 from app.services.output_storage import save_image_set
@@ -298,6 +299,9 @@ class RecordingQueue:
                         db.execute(
                             "DELETE FROM recording_tasks WHERE id=?", (identifier,)
                         )
+                    if run_key == INSPECTION_EXPORT_RUN_KEY:
+                        with suppress(OSError):
+                            forget_export_names(staging)
                     continue
                 request = RecordingRequest.model_validate_json(payload)
                 staging = Path(request.root) / f".recording-{identifier}"
@@ -330,6 +334,8 @@ class RecordingQueue:
                     "the backend to retry. Inspection can continue."
                 )
                 continue
+            with suppress(OSError):
+                forget_export_names(staging)
             try:
                 self.on_saved(request.run_key)
             except Exception as error:
