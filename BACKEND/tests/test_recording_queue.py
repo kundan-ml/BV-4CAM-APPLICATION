@@ -234,6 +234,13 @@ class RecordingQueueTests(unittest.TestCase):
         from app.services.catalog import save_manifest
         from app.recording.export import export_inspection_images
 
+        prefix = "4e2b70d714ffa3d2_"
+        for image in self.sample.images.values():
+            source = Path(image.absolute_path)
+            prefixed = source.rename(source.with_name(prefix + source.name))
+            image.absolute_path = str(prefixed)
+            image.filename = prefixed.name
+
         samples = [
             self.sample.model_copy(update={"id": f"lens-{i}", "position": i})
             for i in range(1, 3)
@@ -287,12 +294,28 @@ class RecordingQueueTests(unittest.TestCase):
         by_name = {file.name: file for file in saved}
         for image in self.sample.images.values():
             source = Path(image.absolute_path)
-            duplicate = source.with_stem(f"{source.stem}_2").name
-            for filename in (source.name, duplicate):
+            original = source.with_name(source.name.removeprefix(prefix))
+            duplicate = original.with_stem(f"{original.stem}_2").name
+            for filename in (original.name, duplicate):
                 file = by_name[filename]
                 self.assertEqual(file.parent.name, "good")
                 self.assertEqual(file.read_bytes(), source.read_bytes())
         self.assertFalse((self.root / "changed").exists())
+
+    def test_recording_removes_inherited_lens_ids_from_saved_names(self):
+        prefix = "4e2b70d714ffa3d2_"
+        names = {image.filename for image in self.sample.images.values()}
+        for image in self.sample.images.values():
+            image.filename = prefix + image.filename
+        self.storage.start()
+        self.storage.enqueue_store(self.manifest, self.sample, self.result)
+        self.storage.shutdown_recording()
+        output = self.root / "output"
+        self.assertEqual({path.name for path in output.rglob("raw/*")}, names)
+        self.assertEqual(
+            {path.name for path in output.rglob("defects/*.png")},
+            {str(Path(name).with_suffix(".png")) for name in names},
+        )
 
     def test_recording_filter_indexes_the_legend_once_and_refreshes_after_edit(self):
         from app.persistence.files import replace_bytes

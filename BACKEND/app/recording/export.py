@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 from contextlib import suppress
@@ -129,7 +130,16 @@ def _reserve_names(
     return output
 
 
-def _image_stem(source: Path, channel: str, prefix: str = "") -> str:
+_LEGACY_LENS_PREFIX = re.compile(r"^(?:[0-9a-fA-F]{16}_)+(?=.)")
+
+
+def _image_stem(
+    source: Path, channel: str, prefix: str = "", *, original: bool = False
+) -> str:
+    if original:
+        # Previously exported images can be loaded back as inspection sources.
+        source = Path(_LEGACY_LENS_PREFIX.sub("", source.name))
+        prefix = ""
     stem = prefix + source.stem
     if len(stem) > 96:
         base, parsed_channel, _ = parse_inspection_filename(source.name)
@@ -150,7 +160,15 @@ def export_inspection_images(request: InspectionImages, staging: Path) -> None:
     transfers: list[tuple[Path, Path]] = []
     preferred = {
         channel: [
-            Path(_image_stem(source, channel, request.filename_prefix) + source.suffix)
+            Path(
+                _image_stem(
+                    source,
+                    channel,
+                    request.filename_prefix,
+                    original=request.original_filenames,
+                )
+                + source.suffix
+            )
         ]
         for channel, source in request.sources.items()
     }
@@ -201,7 +219,7 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
     for channel, record in request.sample.images.items():
         source = Path(record.absolute_path)
         if request.original_filenames:
-            name = _image_stem(Path(record.filename), channel)
+            name = _image_stem(Path(record.filename), channel, original=True)
         elif request.folders:
             stamp = request.result.created_at.strftime("%H%M%S_%f")
             name = (
