@@ -179,7 +179,7 @@ class ClassificationTests(unittest.TestCase):
         current.config.class_mapping_confirmed = False
         with patch.object(self.endpoint.engines, "close"):
             saved = self.endpoint.save_model_configuration(current)
-        self.assertEqual(saved.config.weights_path(), weights)
+        self.assertTrue(saved.config.weights_path().samefile(weights))
         self.assertEqual(saved.config.channels, ["h"])
         with self.assertRaisesRegex(ValueError, "mapping is not confirmed"):
             validate_classification_available(saved.config)

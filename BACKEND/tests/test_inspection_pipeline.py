@@ -11,6 +11,7 @@ from app.core.engine_workers import EngineWorkers
 from app.core.inspection_mode import ml_only
 from app.engines import pipeline
 from app.models.system import SystemSettings
+from app.persistence.files import replace_bytes
 from app.services import ml_settings, system_state
 
 
@@ -178,12 +179,16 @@ class InspectionPipelineTests(unittest.TestCase):
         original = pipeline._configuration_snapshot("detection")
         self.configurations["detection"]["model_path"] = "/another/place/detector.pt"
         self.configurations["detection"]["python_executable"] = "/another/python"
-        self.snapshot_paths["detection"].write_text("moved", encoding="utf-8")
+        # Production saves replace the file atomically. Rapid in-place writes
+        # in a Windows temp directory can share the original stat metadata.
+        replace_bytes(self.snapshot_paths["detection"], b"moved")
         moved = pipeline._configuration_snapshot("detection")
         self.assertEqual(original, moved)
+        self.assertEqual(self.read_config.call_count, 2)
         self.configurations["detection"]["confidence"] = 0.3
-        self.snapshot_paths["detection"].write_text("changed", encoding="utf-8")
+        replace_bytes(self.snapshot_paths["detection"], b"changed")
         changed = pipeline._configuration_snapshot("detection")
+        self.assertEqual(self.read_config.call_count, 3)
         self.assertNotEqual(
             original["configuration_sha256"], changed["configuration_sha256"]
         )
