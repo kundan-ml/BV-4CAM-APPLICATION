@@ -110,7 +110,7 @@ class MLInspectionTests(unittest.TestCase):
         self.assertEqual(result["defects"][0]["overlay_color"], "#35d982")
 
     def test_epoch49_ini_round_trip_and_mixed_verdicts_on_illumination_one(self):
-        ini = Path(__file__).parents[1] / "config/ml-inspection.example.ini"
+        ini = Path(__file__).parents[1] / "config/ml-inspection.epoch49.ini"
         self.config = parse_ml_configuration(ini, ini.read_bytes())
         self.assertEqual(parse_ml_configuration(ini, detection_ini_text(self.config).encode()), self.config)
         self.assertEqual(self.config.pass_classes, ["AB", "CS", "DC", "FL", "TM"])
@@ -132,7 +132,7 @@ class MLInspectionTests(unittest.TestCase):
     def test_epoch49_pass_classes_have_green_boxes_and_named_legend_entries(self):
         from app.services import status_legend
 
-        ini = Path(__file__).parents[1] / "config/ml-inspection.example.ini"
+        ini = Path(__file__).parents[1] / "config/ml-inspection.epoch49.ini"
         self.config = parse_ml_configuration(ini, ini.read_bytes())
         names = {
             "AB": "Air bubble",

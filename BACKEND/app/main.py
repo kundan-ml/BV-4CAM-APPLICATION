@@ -90,8 +90,10 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(storage_service.start_recording_worker)
     maintenance = asyncio.create_task(maintain_runtime())
     from app.core.workers import WorkLane, run_worker
+    from app.services.halcon_adapter import preload_paired_detection
     from app.services.inspection_provenance import algorithm_identity
 
+    detection_startup = asyncio.create_task(asyncio.to_thread(preload_paired_detection))
     version_scan = asyncio.create_task(
         run_worker(WorkLane.MAINTENANCE, algorithm_identity, refresh=True)
     )
@@ -103,6 +105,7 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await maintenance
         await version_scan
+        await detection_startup
         await shutdown_inspection_runtime()
 
 

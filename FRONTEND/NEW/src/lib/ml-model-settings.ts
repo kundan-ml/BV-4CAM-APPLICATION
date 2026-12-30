@@ -10,6 +10,9 @@ export interface DetectionConfig extends CommonModelConfig{
   square_input:boolean;
   max_detections:number;no_detection_status:'OK'|'WARN'|'NOK';class_order:string[];
   pass_classes:string[];fail_classes:string[];thresholds:Record<string,number>;
+  paired_illuminations?:boolean;
+  illumination_thresholds?:Partial<Record<'h'|'p',Record<string,number>>>;
+  debug_predictions?:boolean;
 }
 export interface ClassificationConfig extends CommonModelConfig{
   device:'cpu'|'auto'|'0';image_height:number;image_width:number;

@@ -46,6 +46,7 @@ from app.services.halcon_adapter import (
     inspect_sample,
     inspection_input_profile,
     validate_inspection_inputs,
+    validate_paired_frame_filenames,
 )
 from app.services.jobs import (
     JOBS,
@@ -121,6 +122,13 @@ async def inspect_frame(
         frame_id = uuid.uuid4().hex[:16]
         try:
             async with frame_transaction():
+                await run_frame_step(
+                    validate_paired_frame_filenames,
+                    {
+                        channel: upload.filename or ""
+                        for channel, upload in uploads.items()
+                    },
+                )
                 result = await run_frame_step(inspect_frame_paths, paths)
                 processed_at = datetime.now(timezone.utc)
             if system_state.SYSTEM_SETTINGS.output_directory:

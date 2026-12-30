@@ -127,8 +127,17 @@ class MLWorker:
         with self._request_lock:
             return self._inspect(images, timeout, available_only=True)
 
+    def prepare(self, timeout: int) -> None:
+        with self._request_lock:
+            self._inspect({}, timeout, prepare=True)
+
     def _inspect(
-        self, images: dict[str, str], timeout: int, *, available_only: bool = False
+        self,
+        images: dict[str, str],
+        timeout: int,
+        *,
+        available_only: bool = False,
+        prepare: bool = False,
     ) -> dict:
         if not self.is_alive:
             raise RuntimeError(
@@ -136,6 +145,8 @@ class MLWorker:
             )
         try:
             payload = {"images": images}
+            if prepare:
+                payload["prepare"] = True
             if available_only:
                 payload["available_only"] = True
             self.process.stdin.write(json.dumps(payload) + "\n")

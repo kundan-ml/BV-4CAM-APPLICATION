@@ -147,7 +147,7 @@ if (!$DataDirectory -or ![IO.Path]::IsPathRooted($DataDirectory)) { throw 'An ab
 $DataDirectory = [IO.Path]::GetFullPath($DataDirectory)
 if (!(Test-Path -LiteralPath (Join-Path $models 'config/ml-inspection.ini'))) { throw 'The exported ML-ASSETS folder must be beside this script.' }
 
-foreach ($relative in @('models/ml/epoch49.pt','models/classification/Checkpoint-0149.hdf5.pb')) {
+foreach ($relative in @('models/ml/epoch54.pt','models/classification/Checkpoint-0149.hdf5.pb')) {
     $source = Join-Path $models $relative
     $target = Join-Path $DataDirectory $relative
     New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null

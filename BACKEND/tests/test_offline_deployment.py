@@ -69,12 +69,12 @@ class OfflineDeploymentTests(unittest.TestCase):
         verify.assert_called_once_with(self.data / "installed-python", "cu128")
         self.assertEqual(settings.read_text(), original)
 
-    def test_legacy_seed_selects_matching_epoch49_recipe(self):
+    def test_legacy_seed_selects_matching_epoch54_recipe(self):
         defaults = self.bundle / "config"
         defaults.mkdir(parents=True)
         legacy = '{"model_path": "models/ml/epoch26.pt", "python_executable": ""}'
         (defaults / "ml-inspection.ini").write_text(
-            "[model]\nmodel_path = models/ml/epoch49.pt\n[classes]\nAB = 0.2, OK\n",
+            "[model]\nmodel_path = models/ml/epoch54.pt\n[classes]\nAB = 0.2, OK\n",
             encoding="utf-8",
         )
         (defaults / "ml-inspection.json").write_text(legacy, encoding="utf-8")
@@ -85,7 +85,7 @@ class OfflineDeploymentTests(unittest.TestCase):
         with patch.object(runtime, "prepare_environment", return_value=managed):
             runtime.configure_model(self.bundle, self.data, "detection", "cpu")
         saved = (destination / "ml-inspection.ini").read_text()
-        self.assertIn("model_path = models/ml/epoch49.pt", saved)
+        self.assertIn("model_path = models/ml/epoch54.pt", saved)
         self.assertIn("AB = 0.2, OK", saved)
         self.assertEqual((destination / "ml-inspection.json").read_text(), legacy)
 

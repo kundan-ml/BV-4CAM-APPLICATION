@@ -135,9 +135,16 @@ def wheelhouse(runtime: Path, detection: Path, classification: Path) -> None:
 
 def smoke_worker(executable: Path, data: Path, engine: str, frame: Path) -> None:
     command = [str(executable), "-u", str(ROOT / "BACKEND/ml_worker.py"), engine]
+    images = {"h": str(frame)}
+    if engine == "detection":
+        fourth = frame.with_name("smoke.p.bmp")
+        shutil.copyfile(
+            frame, fourth
+        )  # Separate synthetic fixture for the second view.
+        images["p"] = str(fourth)
     probe = subprocess.run(
         command,
-        input=json.dumps({"images": {"h": str(frame)}}) + "\n",
+        input=json.dumps({"images": images}) + "\n",
         text=True,
         encoding="utf-8",
         capture_output=True,

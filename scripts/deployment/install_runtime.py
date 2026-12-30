@@ -19,11 +19,11 @@ from typing import TextIO
 LOG_STREAM: TextIO | None = None
 PYTHON_VERSIONS = {"3.12": "3.12.16", "3.11": "3.11.18"}
 MODEL_PATHS = {
-    "detection": "models/ml/epoch49.pt",
+    "detection": "models/ml/epoch54.pt",
     "classification": "models/classification/Checkpoint-0149.hdf5.pb",
 }
 MODEL_HASHES = {
-    "detection": "8f302176affea1b2803d58140cb12f3de9826b1e632d04cc9a7c3194c070aa13",
+    "detection": "c7ea97731d2a875427abf4ac7df2ed33ecc4f54af3681f3f60ef0b001763bff7",
     "classification": "ef274f7373304976c895fca00d249e2e34038eec68c63ba14121e604bac5a5ca",
 }
 

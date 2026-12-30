@@ -6,14 +6,19 @@ drawing, reports or image writes on the inference critical path.
 
 from __future__ import annotations
 
+import json
+import logging
 import math
 import os
 import threading
 import time
 from collections.abc import Mapping
+from uuid import uuid4
 
 from app.core.runtime_paths import data_directory
-from app.engines.ml_config import MLConfig, load_ml_config
+from app.engines.ml_config import PAIRED_ILLUMINATIONS, MLConfig, load_ml_config
+
+logger = logging.getLogger(__name__)
 
 
 class YoloV8Engine:
@@ -24,6 +29,8 @@ class YoloV8Engine:
         self._model = None
         self._key = None
         self._device = "cpu"
+        self._half = False
+        self._precision_options: dict[str, int | bool] = {"half": False}
         self._worker = None
         self._tested_worker = None
 
@@ -59,6 +66,7 @@ class YoloV8Engine:
         try:
             import torch
             from ultralytics import YOLO
+            from ultralytics.cfg import DEFAULT_CFG_DICT
         except ImportError as error:
             raise RuntimeError(
                 "Install BACKEND/requirements-ml.txt before running ML inspection"
@@ -66,10 +74,10 @@ class YoloV8Engine:
         device = "0" if torch.cuda.is_available() else "cpu"
         if config.device != "auto":
             device = config.device
-        if config.half and device == "cpu":
-            raise ValueError(
-                "Half precision requires an accelerator; use half=false on CPU"
-            )
+        cuda = device.isdigit() or device.startswith("cuda")
+        if cuda and not torch.cuda.is_available():
+            raise ValueError("The configured detection GPU is unavailable")
+        half = config.half and cuda
         # In the recommended setup this affects only the separate ML process.
         torch.set_num_threads(config.cpu_threads)
         import cv2
@@ -83,12 +91,45 @@ class YoloV8Engine:
         )
         names = model.names
         actual = [names[index] for index in sorted(names)]
-        if actual != config.class_order:
+        if (
+            set(names) != set(range(len(config.class_order)))
+            or actual != config.class_order
+        ):
             raise ValueError(
                 f"ML model class order does not match the detection configuration: {actual}"
             )
-        self._model, self._key, self._device = model, key, device
+        self._model, self._key, self._device, self._half = model, key, device, half
+        self._precision_options = (
+            {"quantize": 16 if half else 32}
+            if "quantize" in DEFAULT_CFG_DICT
+            else {"half": half}
+        )
         return model
+
+    def _get_worker(self, executable: str):
+        from app.engines.ml_process import MLWorker
+
+        if (
+            self._worker is None
+            or self._worker.executable != executable
+            or not self._worker.is_alive
+        ):
+            self.close()
+            self._worker = MLWorker(executable)
+        return self._worker
+
+    def prepare(self, config: MLConfig) -> None:
+        with self._lock:
+            if config.python_executable:
+                worker = self._get_worker(config.python_executable)
+                worker.prepare(config.worker_timeout_seconds)
+                self._tested_worker = worker
+            else:
+                self.prepare_local(config)
+
+    def prepare_local(self, config: MLConfig) -> None:
+        with self._lock:
+            self._load_model(config)
 
     def inspect_lens(self, images: Mapping[str, str]) -> dict[str, object]:
         return self._inspect(images, False)
@@ -105,23 +146,11 @@ class YoloV8Engine:
 
             config = available_configuration(config, images)
         if config.python_executable:
-            from app.engines.ml_process import MLWorker
-
             with self._lock:
-                if (
-                    self._worker is None
-                    or self._worker.executable != config.python_executable
-                    or not self._worker.is_alive
-                ):
-                    self.close()
-                    self._worker = MLWorker(config.python_executable)
-                call = (
-                    self._worker.inspect_available
-                    if available_only
-                    else self._worker.inspect
-                )
+                worker = self._get_worker(config.python_executable)
+                call = worker.inspect_available if available_only else worker.inspect
                 result = call(dict(images), config.worker_timeout_seconds)
-                self._tested_worker = self._worker
+                self._tested_worker = worker
                 return result
         with self._lock:
             if self._worker is not None:
@@ -140,9 +169,14 @@ class YoloV8Engine:
     def inspect_local(
         self, images: Mapping[str, str], config: MLConfig
     ) -> dict[str, object]:
+        config.validate_required_pair(images)
         missing = [channel for channel in config.channels if channel not in images]
         if missing:
             raise ValueError("ML illumination missing: " + ", ".join(missing))
+        if config.paired_illuminations and os.path.samefile(
+            images[PAIRED_ILLUMINATIONS[0]], images[PAIRED_ILLUMINATIONS[1]]
+        ):
+            raise ValueError("The same source cannot fill both paired illuminations")
         with self._lock:
             started = time.perf_counter()
             model = self._load_model(config)
@@ -159,9 +193,10 @@ class YoloV8Engine:
             empty = []
             inference_ms = 0.0
             width = height = 0
-            for channel in config.channels:
-                # IMREAD_COLOR matches the supplied script, including its
-                # conversion of 16-bit TIFF pixels to 8-bit BGR.
+            trace_id = uuid4().hex if config.debug_predictions else ""
+            trace = []
+
+            def decode(channel):
                 image = cv2.imread(images[channel], cv2.IMREAD_COLOR)
                 if image is None:
                     try:
@@ -174,34 +209,71 @@ class YoloV8Engine:
                             f"ML could not read {channel} image"
                         ) from error
                 if image is None:
-                    raise ValueError(
-                        f"ML could not decode {channel} image; no placeholder inference was performed"
-                    )
-                image_height, image_width = image.shape[:2]
-                if not width:
-                    width, height = image_width, image_height
+                    raise ValueError(f"ML could not decode {channel} image")
+                return image
+
+            # Ultralytics NMS uses a strict > comparison in the tensor's
+            # dtype. Leave one machine step below the requested floor there,
+            # then enforce the exact inclusive threshold on returned scores.
+            candidate_floor = config.confidence
+            if config.paired_illuminations:
+                candidate_floor -= math.ldexp(
+                    candidate_floor, -10 if self._half else -23
+                )
+
+            def predict(source, expected):
+                nonlocal inference_ms
                 tick = time.perf_counter()
                 results = model.predict(
-                    source=image,
-                    conf=config.confidence,
+                    source=source,
+                    conf=candidate_floor,
                     iou=config.iou,
                     imgsz=config.image_size,
                     rect=not config.square_input,
                     device=self._device,
                     agnostic_nms=False,
-                    half=config.half,
                     max_det=config.max_detections,
                     augment=config.augment,
                     save=False,
                     save_txt=False,
                     verbose=False,
+                    **self._precision_options,
                 )
-                if len(results) != 1:
+                if len(results) != expected:
                     raise ValueError(
                         "ML must return exactly one prediction per illumination"
                     )
-                rows = results[0].boxes.data.cpu().tolist()
+                rows = [result.boxes.data.cpu().tolist() for result in results]
                 inference_ms += (time.perf_counter() - tick) * 1000
+                return rows
+
+            paired_images = {}
+            paired_rows = {}
+            if config.paired_illuminations:
+                paired_images = {
+                    channel: decode(channel) for channel in PAIRED_ILLUMINATIONS
+                }
+                pair = list(paired_images.values())
+                if (
+                    config.square_input
+                    and not config.augment
+                    and pair[0].shape == pair[1].shape
+                ):
+                    paired_rows = dict(
+                        zip(PAIRED_ILLUMINATIONS, predict(pair, 2), strict=True)
+                    )
+            for channel in config.channels:
+                image = paired_images.pop(channel, None)
+                if image is None:
+                    image = decode(channel)
+                image_height, image_width = image.shape[:2]
+                if not width:
+                    width, height = image_width, image_height
+                rows = (
+                    paired_rows.pop(channel)
+                    if channel in paired_rows
+                    else predict(image, 1)[0]
+                )
                 accepted = []
                 for row in rows:
                     if len(row) != 6 or not all(math.isfinite(value) for value in row):
@@ -215,7 +287,28 @@ class YoloV8Engine:
                     ):
                         raise ValueError("ML returned an invalid class/confidence")
                     code = config.class_order[index]
-                    if score < float(np.float32(config.thresholds[code])):
+                    threshold = config.threshold_for(channel, code)
+                    boundary = (
+                        threshold
+                        if config.illumination_thresholds
+                        else float(np.float32(threshold))
+                    )
+                    if config.paired_illuminations:
+                        boundary = max(config.confidence, boundary)
+                    accepted_prediction = score >= boundary
+                    if trace_id:
+                        trace.append(
+                            {
+                                "illumination": channel,
+                                "class": code,
+                                "confidence": score,
+                                "threshold": threshold,
+                                "bbox_xyxy_px": [x1, y1, x2, y2],
+                                "accepted": accepted_prediction,
+                                "class_verdict": config.outcome_for(code),
+                            }
+                        )
+                    if not accepted_prediction:
                         continue
                     x1, x2 = max(0, min(image_width, x1)), max(0, min(image_width, x2))
                     y1, y2 = (
@@ -224,12 +317,15 @@ class YoloV8Engine:
                     )
                     if x2 <= x1 or y2 <= y1:
                         raise ValueError("ML returned an empty bounding box")
-                    fail = code in config.fail_classes
+                    outcome = config.outcome_for(code)
+                    fail = outcome == "NOK"
                     accepted.append(code)
                     defects.append(
                         {
                             "name": f"ML:{code}",
                             "confidence": float(score),
+                            "applied_threshold": threshold,
+                            "class_outcome": outcome,
                             "bbox_xywh_norm": [
                                 x1 / image_width,
                                 y1 / image_height,
@@ -252,6 +348,12 @@ class YoloV8Engine:
                 )
                 if not accepted:
                     empty.append(channel)
+            if config.paired_illuminations and any(
+                channel not in empty for channel in PAIRED_ILLUMINATIONS
+            ):
+                for channel in PAIRED_ILLUMINATIONS:
+                    if channel in empty:
+                        channel_statuses[channel] = "OK"
             status = (
                 "NOK"
                 if "NOK" in channel_statuses.values()
@@ -259,6 +361,22 @@ class YoloV8Engine:
                 if "WARN" in channel_statuses.values()
                 else "OK"
             )
+            if trace_id:
+                logger.info(
+                    "ML inspection %s",
+                    json.dumps(
+                        {
+                            "trace_id": trace_id,
+                            "decision": status,
+                            "predictions": trace,
+                            "inference_ms": round(inference_ms, 3),
+                            "total_ms": round(
+                                (time.perf_counter() - started) * 1000, 3
+                            ),
+                            "channel_statuses": channel_statuses,
+                        }
+                    ),
+                )
             return {
                 "status": status,
                 "defects": defects,
@@ -270,6 +388,17 @@ class YoloV8Engine:
                     "camera_count": len(images),
                     "ml_model": config.weights_path().name,
                     "ml_device": self._device,
+                    "ml_precision": "fp16" if self._half else "fp32",
+                    **(
+                        {
+                            "ml_pair_matching": "independent",
+                            "ml_ill1_status": channel_statuses["h"],
+                            "ml_ill4_status": channel_statuses["p"],
+                        }
+                        if config.paired_illuminations
+                        else {}
+                    ),
+                    **({"ml_trace_id": trace_id} if trace_id else {}),
                     "ml_images_inspected": len(config.channels),
                     "ml_detections": len(defects),
                     "ml_no_detection_channels": ",".join(empty),

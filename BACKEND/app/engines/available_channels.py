@@ -2,6 +2,9 @@
 
 
 def available_configuration(config, images):
+    validate_pair = getattr(config, "validate_required_pair", None)
+    if validate_pair is not None:
+        validate_pair(images)
     unknown = set(images).difference({"h", "d", "n", "p"})
     if unknown:
         raise ValueError(

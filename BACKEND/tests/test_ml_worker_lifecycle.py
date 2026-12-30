@@ -196,6 +196,7 @@ class MLWorkerLifecycleTests(unittest.TestCase):
                     "torch": torch,
                     "cv2": cv2,
                     "ultralytics": SimpleNamespace(YOLO=Mock(return_value=model)),
+                    "ultralytics.cfg": SimpleNamespace(DEFAULT_CFG_DICT={"quantize": None}),
                 },
             ),
         ):

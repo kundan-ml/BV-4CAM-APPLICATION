@@ -21,6 +21,7 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
   const[reload,setReload]=useState(0);
   const[tab,setTab]=useState<'parameters'|'classes'>('parameters');
   const[classOffset,setClassOffset]=useState(0);
+  const[thresholdChannel,setThresholdChannel]=useState<'fallback'|'h'|'p'>('h');
   const classPageSize = useShortSettingsViewport() ? 2 : 5;
   useEffect(()=>{
     let active=true;setLoading(true);setError('');setNotice('');
@@ -60,6 +61,18 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
     if(!dirty||window.confirm('Discard unsaved model configuration changes?'))onClose();
   }
   const config=value?.config;
+  const illuminationThresholds=value?.model_type==='detection'?value.config.illumination_thresholds:undefined;
+  const selectedThresholds=thresholdChannel==='fallback'?undefined:illuminationThresholds?.[thresholdChannel];
+  function updateThreshold(code:string, threshold:number){
+    if(value?.model_type!=='detection')return;
+    if(thresholdChannel==='fallback'||!selectedThresholds){
+      detection({thresholds:{...value.config.thresholds,[code]:threshold}});
+      return;
+    }
+    detection({illumination_thresholds:{
+      ...illuminationThresholds,[thresholdChannel]:{...selectedThresholds,[code]:threshold}
+    }});
+  }
   const disabled=!editable||saving;
   const classCount = value?.model_type==='classification' ? value.config.classes.length : value?.config.class_order.length ?? 0;
   const page = Math.min(Math.floor(classOffset / classPageSize), Math.max(0, Math.ceil(classCount / classPageSize) - 1));
@@ -103,13 +116,19 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
           <label>IoU threshold<input type="number" min="0.01" max="1" step="0.01" value={value.config.iou} onChange={e=>detection({iou:Number(e.target.value)})}/></label>
           <label>Maximum detections<input type="number" min="1" max="10000" value={value.config.max_detections} onChange={e=>detection({max_detections:Number(e.target.value)})}/></label>
           <label>No accepted detections<select value={value.config.no_detection_status} onChange={e=>detection({no_detection_status:e.target.value as DetectionConfig['no_detection_status']})}><option value="OK">OK</option><option value="WARN">Warning</option><option value="NOK">NOK</option></select></label>
-          <label>Precision<select value={String(value.config.half)} onChange={e=>detection({half:e.target.value==='true'})}><option value="false">FP32</option><option value="true">FP16 · accelerator only</option></select></label>
+          <label>Precision<select value={String(value.config.half)} onChange={e=>detection({half:e.target.value==='true'})}><option value="false">FP32</option><option value="true">FP16 on CUDA · FP32 on CPU</option></select></label>
           <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.square_input} onChange={e=>detection({square_input:e.target.checked})}/>Pad inference input to a square</label>
           <label className="mlWide mlCheck"><input type="checkbox" checked={value.config.augment} onChange={e=>detection({augment:e.target.checked})}/>Test-time augmentation</label>
         </fieldset>}
       </div>:<fieldset className="mlClassParameters" disabled={disabled}>
         <legend>Class thresholds &amp; verdicts</legend>
-        <p>Class indices stay in trained order. Thresholds use 0–1.</p>
+        <p>Class indices stay in trained order.</p>
+        {illuminationThresholds?.h&&illuminationThresholds.p&&
+          <label>Thresholds for <select value={thresholdChannel} onChange={event=>setThresholdChannel(event.target.value as typeof thresholdChannel)}>
+            <option value="h">ILL #1 · Telecentric</option>
+            <option value="p">ILL #4 · Phase Contrast</option>
+            <option value="fallback">Other illuminations</option>
+          </select></label>}
         {value.model_type==='classification'&&<div className="mlClassNotice"><ShieldCheck/>{value.config.class_mapping_confirmed?'Mapping confirmed. Class indices must match training; classification never produces bounding boxes.':`Mapping unconfirmed: ${value.config.classes.length} classes configured / ${value.config.expected_output_classes} model outputs. Inference is blocked until the exact trained class order is confirmed.`}</div>}
         <div className="mlClassTable" role="table" aria-label="Model class thresholds">
           <div className="mlClassRow mlClassTableHeading" role="row"><span>CLASS</span><span>THRESHOLD</span><span>VERDICT</span></div>
@@ -119,7 +138,7 @@ export function MLConfigurationEditor({modelType,editable,onClose}:{modelType:ML
             <select aria-label={`${item.label} verdict`} value={item.outcome} onChange={e=>classification({classes:value.config.classes.map((c,i)=>i===index?{...c,outcome:e.target.value as 'OK'|'NOK'}:c)})}><option value="NOK">NOK</option><option value="OK">OK</option></select>
           </div>}):value.config.class_order.slice(start,end).map(code=><div className="mlClassRow" key={code} role="row">
             <span role="cell"><b>{code}</b>{code}</span>
-            <input aria-label={`${code} threshold`} type="number" min="0" max="1" step="any" value={value.config.thresholds[code]} onChange={e=>detection({thresholds:{...value.config.thresholds,[code]:Number(e.target.value)}})}/>
+            <input aria-label={`${code} threshold`} type="number" min="0" max={selectedThresholds?0.5:1} step="any" value={(selectedThresholds??value.config.thresholds)[code]} onChange={e=>updateThreshold(code,Number(e.target.value))}/>
             <select aria-label={`${code} verdict`} value={value.config.pass_classes.includes(code)?'OK':'NOK'} onChange={e=>detection({pass_classes:e.target.value==='OK'?[...value.config.pass_classes.filter(c=>c!==code),code]:value.config.pass_classes.filter(c=>c!==code),fail_classes:e.target.value==='NOK'?[...value.config.fail_classes.filter(c=>c!==code),code]:value.config.fail_classes.filter(c=>c!==code)})}><option value="NOK">NOK</option><option value="OK">OK</option></select>
           </div>)}
         </div>

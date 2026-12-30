@@ -285,7 +285,13 @@ workers still share physical CPU, memory and disk bandwidth; identical native
 inference timings cannot be guaranteed on a saturated machine. A separate fast
 storage drive is useful for sustained recording.
 
-## Epoch-49 detection
+## Epoch-54 paired detection
+
+New offline packages carry the 27-class Epoch 54 checkpoint. The deployment
+INI applies separate thresholds to ILL #1 (`h`) and ILL #4 (`p`) of the
+same lens. See [configuration, validation and rollback](BACKEND/EPOCH54_INTEGRATION.md).
+
+### Legacy Epoch-49 detection
 
 Backend resource limits, completed-job archival, upload isolation, large-history
 reads and production acceptance checks are documented in
@@ -308,7 +314,7 @@ The detector returns WARN when it accepts no boxes. The final lens verdict also
 includes the other selected engines.
 
 To configure Epoch-49 on a workstation, copy
-[the detection INI template](BACKEND/config/ml-inspection.example.ini) to
+[the saved Epoch 49 detection template](BACKEND/config/ml-inspection.epoch49.ini) to
 `config/ml-inspection.ini` inside the workstation data folder. Put the trusted
 checkpoint at `models/ml/epoch49.pt` in that folder or set `model_path` to its
 absolute path. Set `python_executable` to the workstation's ML Python if needed.

@@ -18,7 +18,7 @@ def windows_model_payload(destination: Path) -> list[str]:
     config = assets / "config"
     config.mkdir(parents=True)
     models = {
-        "models/ml/epoch49.pt": ROOT / "MODELS/epoch49.pt",
+        "models/ml/epoch54.pt": ROOT / "MODELS/epoch54.pt",
         "models/classification/Checkpoint-0149.hdf5.pb": ROOT / "MODELS/Checkpoint-0149.hdf5.pb",
     }
     for filename, source in models.items():
@@ -30,7 +30,7 @@ def windows_model_payload(destination: Path) -> list[str]:
     detection.optionxform = str
     with (ROOT / "data/config/ml-inspection.ini").open(encoding="utf-8-sig") as source:
         detection.read_file(source)
-    detection["model"].update(model_path="models/ml/epoch49.pt", python_executable="", device="auto")
+    detection["model"].update(model_path="models/ml/epoch54.pt", python_executable="", device="auto")
     with (config / "ml-inspection.ini").open("w", encoding="utf-8") as target:
         detection.write(target)
 

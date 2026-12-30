@@ -78,6 +78,58 @@ def _selected_engine(engine_name: str | None) -> str:
     )
 
 
+def paired_detection_configuration():
+    from app.engines.ml_config import load_ml_config
+
+    selected = _selected_engine(None)
+    configured = state.SYSTEM_SETTINGS
+    if (
+        selected == "yolov8"
+        or selected == "both"
+        and configured.ml_model_type == "detection"
+        or selected == "pipeline"
+        and "detection" in (configured.inspection_pipeline or ())
+    ):
+        config = load_ml_config()
+        if config.paired_illuminations:
+            return config
+    return None
+
+
+def validate_paired_frame_filenames(filenames: dict[str, str]) -> None:
+    """An external frame upload must identify both views of the same capture."""
+    from app.engines.ml_config import PAIRED_ILLUMINATIONS
+    from app.utils.filename_parser import parse_inspection_filename
+
+    config = paired_detection_configuration()
+    if config is None:
+        return
+    config.validate_required_pair(filenames)
+    capture_ids = set()
+    for channel in PAIRED_ILLUMINATIONS:
+        name = filenames[channel].replace("\\", "/").rsplit("/", 1)[-1]
+        base, identified_channel, _ = parse_inspection_filename(name)
+        if channel != identified_channel:
+            raise ValueError(
+                "Paired upload filenames must identify ILL #1 (h) and #4 (p)"
+            )
+        capture_ids.add(base.casefold())
+    if len(capture_ids) != 1:
+        raise ValueError("Paired illuminations have different capture identifiers")
+
+
+def preload_paired_detection() -> None:
+    try:
+        config = paired_detection_configuration()
+        if config is not None:
+            engine_workers.run(
+                EngineLane.ML, lambda: engines.get("yolov8").prepare(config)
+            )
+    except Exception as error:
+        # Keep Settings reachable. An unavailable engine still fails inspection.
+        state.add_log("error", f"Detection startup check failed: {error}")
+
+
 def inspection_input_profile() -> tuple[set[str], dict[str, str]]:
     from app.services.ml_settings import read_configuration
 
@@ -269,6 +321,7 @@ def inspect_sample(
                 DefectPrediction(
                     name=defect.get("name", "Unknown HALCON defect"),
                     confidence=float(defect.get("confidence", 1.0)),
+                    applied_threshold=defect.get("applied_threshold"),
                     bbox_xywh_norm=defect.get("bbox_xywh_norm"),
                     polygon_norm=defect.get("polygon_norm"),
                     # DSM returns registered overlay geometry rather than a source

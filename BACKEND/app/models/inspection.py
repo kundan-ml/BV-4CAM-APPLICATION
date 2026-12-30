@@ -13,6 +13,7 @@ class DefectPrediction(BaseModel):
     class_outcome: Literal["OK", "NOK"] | None = None
     name: str
     confidence: float
+    applied_threshold: float | None = None
     bbox_xywh_norm: list[float] | None = None
     polygon_norm: list[list[float]] | None = None
     channel: str | None = None

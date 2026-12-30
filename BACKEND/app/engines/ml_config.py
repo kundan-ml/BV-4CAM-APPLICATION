@@ -14,7 +14,17 @@ from pydantic import BaseModel, Field, model_validator
 from app.core.runtime_paths import config_file, data_directory, ensure_config_file
 
 DETECTION_INI = "ml-inspection.ini"
-_CLASS_FIELDS = {"class_order", "pass_classes", "fail_classes", "thresholds"}
+PAIRED_ILLUMINATIONS = (
+    "h",
+    "p",
+)  # Catalog ILL #1 and #4, independent of camera serials.
+_CLASS_FIELDS = {
+    "class_order",
+    "pass_classes",
+    "fail_classes",
+    "thresholds",
+    "illumination_thresholds",
+}
 
 
 class MLConfig(BaseModel):
@@ -36,6 +46,11 @@ class MLConfig(BaseModel):
     pass_classes: list[str]
     fail_classes: list[str]
     thresholds: dict[str, float]
+    paired_illuminations: bool = False
+    illumination_thresholds: dict[Literal["h", "p"], dict[str, float]] = Field(
+        default_factory=dict
+    )
+    debug_predictions: bool = False
 
     @model_validator(mode="after")
     def validate_classes(self):
@@ -44,22 +59,54 @@ class MLConfig(BaseModel):
             self.channels
         ):
             raise ValueError("ML class names and channels must be unique")
-        if (
-            set(self.pass_classes) & set(self.fail_classes)
-            or set(self.pass_classes) | set(self.fail_classes) != classes
-        ):
-            raise ValueError(
-                "Every ML class must belong to exactly one PASS/FAIL category"
-            )
+        codes = self.pass_classes + self.fail_classes
+        if set(codes) != classes or len(codes) != len(classes):
+            raise ValueError("Each ML class needs exactly one OK or NOK verdict")
         if set(self.thresholds) != classes or any(
             not 0 < value <= 1 for value in self.thresholds.values()
         ):
             raise ValueError(
                 "Provide a threshold greater than 0 and at most 1 for every ML class"
             )
-        if self.confidence > min(self.thresholds.values()):
-            raise ValueError("Global confidence cannot exceed a class threshold")
+        if self.paired_illuminations and not set(PAIRED_ILLUMINATIONS).issubset(
+            self.channels
+        ):
+            raise ValueError("Paired detection requires both ILL #1 (h) and #4 (p)")
+        if (self.paired_illuminations or self.illumination_thresholds) and set(
+            self.illumination_thresholds
+        ) != set(PAIRED_ILLUMINATIONS):
+            raise ValueError(
+                "Paired detection needs both illumination threshold columns"
+            )
+        for overrides in self.illumination_thresholds.values():
+            if set(overrides) != classes or any(
+                not 0 < value <= 0.5 for value in overrides.values()
+            ):
+                raise ValueError(
+                    "Provide each illumination threshold above 0 and at most 0.5"
+                )
+        for channel in self.channels:
+            if self.confidence > min(
+                self.illumination_thresholds.get(channel, self.thresholds).values()
+            ):
+                raise ValueError("Global confidence cannot exceed a class threshold")
         return self
+
+    def threshold_for(self, channel: str, code: str) -> float:
+        return self.illumination_thresholds.get(channel, {}).get(
+            code, self.thresholds[code]
+        )
+
+    def outcome_for(self, code: str) -> Literal["OK", "NOK"]:
+        return "NOK" if code in self.fail_classes else "OK"
+
+    def validate_required_pair(self, images) -> None:
+        if self.paired_illuminations and any(
+            channel not in images for channel in PAIRED_ILLUMINATIONS
+        ):
+            raise ValueError(
+                "Incomplete detection pair: supply both ILL #1 (h) and #4 (p) from the same lens"
+            )
 
     def weights_path(self) -> Path:
         path = Path(self.model_path).expanduser()
@@ -96,22 +143,28 @@ def parse_ml_configuration(path: Path, data: bytes) -> MLConfig:
     channels = [
         channel.strip() for channel in model_settings.get("channels", "").split(",")
     ]
-    thresholds, pass_classes, fail_classes = {}, [], []
+    thresholds: dict[str, str] = {}
+    verdicts: dict[str, list[str]] = {"OK": [], "NOK": []}
+    illumination_thresholds: dict[str, dict[str, str]] = {}
     for code, value in parser["classes"].items():
-        threshold, separator, outcome = value.partition(",")
-        outcome = outcome.strip().upper()
-        if not separator or outcome not in {"OK", "NOK"}:
-            raise ValueError(f"Set {code} to a threshold followed by OK or NOK")
-        thresholds[code] = threshold.strip()
-        (pass_classes if outcome == "OK" else fail_classes).append(code)
+        fields = [field.strip() for field in value.split(",")]
+        if len(fields) not in {2, 4} or fields[1].upper() not in verdicts:
+            raise ValueError(
+                f"Set {code} to threshold, verdict and optionally ILL #1 and #4 thresholds"
+            )
+        thresholds[code] = fields[0]
+        verdicts[fields[1].upper()].append(code)
+        for channel, threshold in zip(PAIRED_ILLUMINATIONS, fields[2:]):
+            illumination_thresholds.setdefault(channel, {})[code] = threshold
     return MLConfig.model_validate(
         {
             **model_settings,
             "channels": channels,
             "class_order": list(thresholds),
             "thresholds": thresholds,
-            "pass_classes": pass_classes,
-            "fail_classes": fail_classes,
+            "pass_classes": verdicts["OK"],
+            "fail_classes": verdicts["NOK"],
+            "illumination_thresholds": illumination_thresholds,
         }
     )
 
@@ -122,7 +175,17 @@ def detection_ini_text(config: MLConfig) -> str:
     settings["channels"] = ", ".join(config.channels)
     parser["model"] = {key: str(value) for key, value in settings.items()}
     parser["classes"] = {
-        code: f"{config.thresholds[code]}, {'OK' if code in config.pass_classes else 'NOK'}"
+        code: ", ".join(
+            [
+                str(config.thresholds[code]),
+                config.outcome_for(code),
+                *(
+                    str(config.threshold_for(channel, code))
+                    for channel in PAIRED_ILLUMINATIONS
+                    if channel in config.illumination_thresholds
+                ),
+            ]
+        )
         for code in config.class_order
     }
     output = StringIO()

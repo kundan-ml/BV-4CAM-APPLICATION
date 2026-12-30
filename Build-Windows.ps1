@@ -13,7 +13,7 @@ try {
         if (Test-Path -LiteralPath $DeploymentFolder) {
             throw 'Choose a new deployment folder to preserve existing releases.'
         }
-        if (!(Test-Path -LiteralPath 'ML-ASSETS/models/ml/epoch49.pt')) {
+        if (!(Test-Path -LiteralPath 'ML-ASSETS/models/ml/epoch54.pt')) {
             throw 'Build a deployment folder from the Windows source handoff containing ML-ASSETS.'
         }
     }

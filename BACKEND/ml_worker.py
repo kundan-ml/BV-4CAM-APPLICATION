@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from contextlib import redirect_stdout
 
 
 def main():
+    logging.basicConfig(level=logging.INFO)
     protocol = sys.stdout
     with redirect_stdout(sys.stderr):
         model_type = sys.argv[1] if len(sys.argv) > 1 else "detection"
@@ -28,11 +30,17 @@ def main():
             request = json.loads(line)
             with redirect_stdout(sys.stderr):
                 config = load_config()
-                if request.get("available_only") is True:
-                    from app.engines.available_channels import available_configuration
+                if request.get("prepare") is True and model_type == "detection":
+                    engine.prepare_local(config)
+                    result = {"prepared": True}
+                else:
+                    if request.get("available_only") is True:
+                        from app.engines.available_channels import (
+                            available_configuration,
+                        )
 
-                    config = available_configuration(config, request["images"])
-                result = engine.inspect_local(request["images"], config)
+                        config = available_configuration(config, request["images"])
+                    result = engine.inspect_local(request["images"], config)
             response = {"result": result}
         except Exception as error:
             response = {"error": f"{type(error).__name__}: {error}"}
