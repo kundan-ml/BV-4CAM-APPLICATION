@@ -1,4 +1,4 @@
-name: Build unsigned desktop applications
+name: Build desktop and private offline deployments
 
 on:
   workflow_dispatch:
@@ -95,5 +95,68 @@ jobs:
             DESKTOP/src-tauri/target/release/bundle/deb/*.deb
             DESKTOP/src-tauri/target/release/bundle/appimage/*.AppImage
 
-# This workflow creates Actions artifacts only. It does not publish a
-# public GitHub Release, push code, provision accounts on CI, or run HALCON inference.
+  offline-deployment:
+    name: Private offline deployment (${{ matrix.platform }} x64)
+    if: github.event.repository.private == true
+    needs: desktop
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows
+          - os: ubuntu-22.04
+            platform: linux
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/download-artifact@v8
+        with:
+          name: BV-4CAM-${{ matrix.platform }}-x64-unsigned
+          path: desktop-packages
+      - name: Fetch exact model and optional runtime assets from this private repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_ASSET: halcon-26.05-progress-${{ matrix.platform }}-x64.tar.gz
+        run: |
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" = PRIVATE
+          gh release download bv4cam-deployment-inputs --repo "$GITHUB_REPOSITORY" --dir deployment-inputs --pattern epoch49.pt --pattern Checkpoint-0149.hdf5.pb
+          if gh release view bv4cam-deployment-inputs --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$RUNTIME_ASSET"; then
+            gh release download bv4cam-deployment-inputs --repo "$GITHUB_REPOSITORY" --dir deployment-inputs --pattern "$RUNTIME_ASSET"
+          fi
+      - name: Install Linux image runtime prerequisites for the offline smoke test
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libglib2.0-0
+      - name: Collect native installers, models, Python and offline CPU/CUDA packages
+        run: python scripts/deployment/build_offline.py --platform ${{ matrix.platform }} --installers desktop-packages --inputs deployment-inputs --output BV-4CAM-Offline
+      - name: Preserve Linux executable permissions and library links
+        if: runner.os == 'Linux'
+        run: tar -cf BV-4CAM-Linux-x64-Offline.tar BV-4CAM-Offline
+      - name: Upload private Windows deployment
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: BV-4CAM-windows-x64-offline
+          path: BV-4CAM-Offline/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Upload private Linux deployment
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: BV-4CAM-linux-x64-offline
+          path: BV-4CAM-Linux-x64-Offline.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

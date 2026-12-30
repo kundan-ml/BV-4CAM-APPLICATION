@@ -179,12 +179,10 @@ class RecordingQueue:
             if self._closing:
                 raise RuntimeError("Image recording is shutting down")
             with self._database() as db:
-                if (
-                    db.execute(
-                        "SELECT 1 FROM recording_tasks WHERE raw_target=?",
-                        (target_key,),
-                    ).fetchone()
-                ):
+                if db.execute(
+                    "SELECT 1 FROM recording_tasks WHERE raw_target=?",
+                    (target_key,),
+                ).fetchone():
                     return
                 self._require_capacity(db)
                 db.execute(

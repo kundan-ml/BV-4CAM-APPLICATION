@@ -82,6 +82,26 @@ class HalconSetupTests(unittest.TestCase):
         halcon_setup.apply_saved_setup()
         self.assertEqual(os.environ["HALCON_ROOT"], str(runtime))
 
+    def test_packaged_halcon_is_used_only_without_an_explicit_runtime(self):
+        from app.core.config import Settings
+
+        if os.name == "nt":
+            bundled = self.installation("halcon/runtime")
+        else:
+            bundled = self.root / "halcon/runtime"
+            libraries = bundled / "lib/x64-linux"
+            libraries.mkdir(parents=True)
+            for name in ("libhalcon", "libhalconcpp", "libhdevenginecpp"):
+                (libraries / f"{name}.so.26.05.0").touch()
+        self.assertEqual(Settings().halcon_root_path, bundled)
+        with patch.dict(os.environ, {"HALCONROOT": str(self.root / "missing-runtime")}):
+            self.assertEqual(Settings().halcon_root_path, bundled)
+        explicit = bundled.rename(self.root / "explicit")
+        self.assertEqual(Settings(halcon_root=str(explicit)).halcon_root_path, explicit)
+        with patch.dict(os.environ, {"HALCONROOT": str(explicit)}):
+            self.assertEqual(Settings().halcon_root_path, explicit)
+        self.assertIsNone(Settings().license_path)
+
     def test_missing_inputs_are_not_saved(self):
         with self.assertRaises(ValueError):
             halcon_setup.save_setup(str(self.root), str(self.root / "missing.dat"))

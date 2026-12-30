@@ -97,4 +97,17 @@ FunctionEnd
     MessageBox MB_ICONSTOP "Could not save the workstation storage location. Run setup again before starting BV 4CAM."
     Abort
   ${EndIf}
+
+  ReadEnvStr $0 "BV4CAM_OFFLINE_SETUP"
+  ${If} $0 == "1"
+    DetailPrint "Preparing offline inspection models. This may take several minutes."
+    IfFileExists "$EXEDIR\Runtime\python\3.12\python.exe" 0 offline_failed
+    IfFileExists "$EXEDIR\Runtime\install_runtime.py" 0 offline_failed
+    ExecWait '"$EXEDIR\Runtime\python\3.12\python.exe" -I "$EXEDIR\Runtime\install_runtime.py" --data "$BVDataRoot\." --log' $0
+    StrCmp $0 "0" offline_done
+    offline_failed:
+    IfSilent offline_done
+    MessageBox MB_ICONEXCLAMATION "Offline model setup could not finish. See logs\offline-runtime-setup.log in the selected data folder. Keep the full download together and use Repair-ML-Windows.cmd to retry."
+    offline_done:
+  ${EndIf}
 !macroend

@@ -580,7 +580,11 @@ async def run_job(
                 )
                 if not inspection_failed:
                     await run_recording_step(
-                        enqueue_inspection_images, sample, result, job.started_at, job.id
+                        enqueue_inspection_images,
+                        sample,
+                        result,
+                        job.started_at,
+                        job.id,
                     )
                 started = time.perf_counter()
                 await run_recording_step(append_result, run_path, result)

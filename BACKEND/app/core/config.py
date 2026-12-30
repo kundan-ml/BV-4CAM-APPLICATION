@@ -146,7 +146,18 @@ class Settings(BaseSettings):
             or os.environ.get("HALCONROOT", "").strip()
             or self.halcon_root.strip()
         )
-        return self._resolve_path(value) if value else None
+        configured = self._resolve_path(value) if value else None
+        if not portable_mode():
+            return configured
+        bundled = data_directory() / "halcon" / "runtime"
+        if not bundled.is_dir():
+            return configured
+        from halcon_setup import runtime_arch
+
+        expected = "x64-win64" if os.name == "nt" else "x64-linux"
+        if configured is not None and runtime_arch(configured) == expected:
+            return configured
+        return bundled if runtime_arch(bundled) == expected else configured
 
     @property
     def license_path(self) -> Path | None:

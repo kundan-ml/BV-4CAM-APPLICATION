@@ -1,5 +1,8 @@
 # BV-4CAM desktop release
 
+For private GitHub builds that include model weights and offline Python/ML
+setup, see the [offline deployment guide](OFFLINE_DEPLOYMENT.md).
+
 Release workspace: **15 October 2026**. Includes source and verified existing
 Windows/Linux HALCON bridge inputs. For the completed local Linux builds, launch
 instructions and test results, see [README_LINUX.md](README_LINUX.md) and

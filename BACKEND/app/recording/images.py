@@ -136,7 +136,9 @@ def _save_annotated(
             elif bounding_boxes_only and points:
                 xs, ys = zip(*points)
                 left, top = min(xs), min(ys)
-                draw.rectangle((left, top, max(xs), max(ys)), outline=color, width=stroke)
+                draw.rectangle(
+                    (left, top, max(xs), max(ys)), outline=color, width=stroke
+                )
                 anchor = (left, top)
             if anchor:
                 label = defect.name
