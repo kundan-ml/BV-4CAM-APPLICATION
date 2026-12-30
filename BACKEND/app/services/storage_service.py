@@ -18,7 +18,7 @@ from app.models.inspection import SampleInspection
 from app.models.storage import ImageFilterSettings
 from app.persistence.files import replace_bytes
 from app.recording.class_folders import class_folders, inspection_timestamp
-from app.recording.export import InspectionImages, RecordingRequest
+from app.recording.export import InspectionImages, RecordingRequest, lens_findings
 from app.recording.filters import _matching_keys
 from app.recording.images import _save_annotated, defects_for_illumination
 from app.recording.images import _save_image as _save_image
@@ -148,7 +148,7 @@ def enqueue_inspection_images(
                 for channel, image in sample.images.items()
             },
             status=result.status,
-            defects=result.defects,
+            defects=lens_findings(result),
             filename_prefix=f"{sample_id}_" if run_started is not None else "",
         )
     )
@@ -237,7 +237,7 @@ def _enqueue_images(
             sample=sample,
             result=result,
             defect_keys=sorted(keys),
-            folders=class_folders(result.status, result.defects),
+            folders=class_folders(result.status, lens_findings(result)),
             metadata={
                 "storage_information": f.storage_information,
                 "saved_at": datetime.now(timezone.utc).isoformat(),

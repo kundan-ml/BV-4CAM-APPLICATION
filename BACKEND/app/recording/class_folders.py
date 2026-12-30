@@ -40,7 +40,10 @@ def class_folders(status: str, defects: list[DefectPrediction]) -> tuple[str, ..
     for defect in sorted(defects, key=lambda item: (item.name.casefold(), item.name)):
         if not is_failing_defect(defect):
             continue
-        name = re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', "_", defect.name.strip())
+        label = defect.name.strip()
+        if defect.source_engine == "ml" and label.startswith("ML:"):
+            label = label.removeprefix("ML:").strip()
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', "_", label)
         name = name.strip(" ._") or "defect"
         if name.casefold() in {
             "good",

@@ -48,6 +48,19 @@ class InspectionImages(OriginalImages):
     filename_prefix: str = ""
 
 
+def lens_findings(result: SampleInspection) -> list[DefectPrediction]:
+    """Collect the whole lens's findings while preserving each finding's view."""
+    return list(
+        {
+            defect.model_dump_json(): defect
+            for defect in [
+                *result.defects,
+                *(defect for row in result.channels for defect in row.defects),
+            ]
+        }.values()
+    )
+
+
 def export_inspection_images(request: InspectionImages, staging: Path) -> None:
     """Write class-organized inspection copies using stable filenames for retries."""
     staging.mkdir(parents=True, exist_ok=True)
@@ -105,13 +118,7 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
     raw_staging, defect_staging = staging / "raw", staging / "defects"
     raw_staging.mkdir(exist_ok=True)
     defect_staging.mkdir(exist_ok=True)
-    overlays = {
-        defect.model_dump_json(): defect
-        for defect in [
-            *request.result.defects,
-            *(d for channel in request.result.channels for d in channel.defects),
-        ]
-    }
+    overlays = lens_findings(request.result)
     basename = Path(request.sample.base_name.replace("\\", "/")).name
     transfers: list[tuple[Path, Path]] = []
     for channel, record in request.sample.images.items():
@@ -128,7 +135,7 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
         shutil.copy2(source, raw)
         transfers.append((raw, Path("raw") / raw.name))
         annotated = defect_staging / (name + ".png")
-        channel_overlays = defects_for_illumination(list(overlays.values()), channel)
+        channel_overlays = defects_for_illumination(overlays, channel)
         _save_annotated(source, annotated, channel_overlays)
         transfers.append((annotated, Path("defects") / annotated.name))
         channel_result = next(
@@ -155,7 +162,7 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
                         d.model_dump(mode="json") for d in channel_overlays
                     ],
                     "overlay_scope": "channel-aware"
-                    if any(d.source_engine == "ml" for d in overlays.values())
+                    if any(d.source_engine == "ml" for d in overlays)
                     else "all-illuminations",
                     "inspection": request.result.model_dump(mode="json"),
                 },

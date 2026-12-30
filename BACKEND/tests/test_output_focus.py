@@ -108,14 +108,14 @@ class StorageAndFocusTests(unittest.TestCase):
             status="NOK",
             defects=[
                 DefectPrediction(
-                    name="Scratch",
+                    name="ML:Scratch",
                     confidence=0.9,
                     source_engine="ml",
                     channel="d",
                     bbox_xywh_norm=[0.20, 0.40, 0.30, 0.20],
                 ),
                 DefectPrediction(
-                    name="Chip",
+                    name="ML:Chip",
                     confidence=0.8,
                     source_engine="ml",
                     channel="p",
@@ -128,7 +128,7 @@ class StorageAndFocusTests(unittest.TestCase):
                     channel="h",
                 ),
                 DefectPrediction(
-                    name="Accepted",
+                    name="ML:Accepted",
                     confidence=0.8,
                     source_engine="ml",
                     channel="n",
@@ -173,7 +173,12 @@ class StorageAndFocusTests(unittest.TestCase):
             self.assertEqual(Path(target.strip()).resolve(), primary.resolve())
         else:
             self.assertEqual((combined / primary.name).resolve(), primary)
-        self.assertEqual(len(list(combined.iterdir())), 4)
+        suffix = ".lnk" if os.name == "nt" else ""
+        self.assertEqual(
+            {entry.name for entry in combined.iterdir()},
+            {path.name + suffix for path in paths.values()},
+        )
+        self.assertFalse((run / "Accepted").exists())
 
     def test_snapshot_with_path_traversal_is_rejected(self):
         archive, _ = self.snapshot_file("../n/lens.n.png")
