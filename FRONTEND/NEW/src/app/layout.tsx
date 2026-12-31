@@ -2,7 +2,6 @@ import './globals.css';
 import './manual.css';
 import './registration.css';
 import './focus.css';
-import './settings-workspace.css';
 import './bv-test-workspace.css';
 import './info-workspace.css';
 import './studio-readable.css';

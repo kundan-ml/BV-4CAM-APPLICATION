@@ -94,6 +94,43 @@ class StorageAndFocusTests(unittest.TestCase):
         self.assertEqual(storage_service._target_root(), self.output / "Image Storage")
         self.assertTrue((self.station / "catalogs").is_dir())
 
+    def test_classwise_export_burns_one_detection_into_both_saved_views(self):
+        paths = {}
+        for channel, size in {"h": (100, 100), "p": (200, 100), "d": (100, 100)}.items():
+            path = self.base / f"lens.{channel}.bmp"
+            Image.new("L", size, 0).save(path)
+            paths[channel] = path
+        for source in ("h", "p"):
+            with self.subTest(source=source):
+                target = self.output / source
+                export_inspection_images(
+                    InspectionImages(
+                        target=target,
+                        export_id="lens",
+                        sources=paths,
+                        status="NOK",
+                        defects=[
+                            DefectPrediction(
+                                name="ML:Scratch",
+                                confidence=0.9,
+                                source_engine="ml",
+                                channel=source,
+                                bbox_xywh_norm=[0.2, 0.4, 0.3, 0.2],
+                            )
+                        ],
+                    ),
+                    target / ".staged",
+                )
+                for channel, expected in (("h", (50, 50)), ("p", (100, 50))):
+                    with Image.open(target / "Scratch" / paths[channel].name) as image:
+                        self.assertEqual(image.getpixel(expected), (255, 82, 82))
+                    with Image.open(paths[channel]) as original:
+                        self.assertEqual(original.getpixel(expected), 0)
+                self.assertEqual(
+                    (target / "Scratch" / paths["d"].name).read_bytes(),
+                    paths["d"].read_bytes(),
+                )
+
     def test_classwise_images_draw_only_localized_failing_predictions(self):
         paths = {}
         for channel in "hdnp":

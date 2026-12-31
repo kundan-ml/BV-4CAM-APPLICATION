@@ -1,0 +1,177 @@
+.mlConfigurationEditor {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+.mlEditorHeading, .mlEditorFooter {
+  display: grid;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 7px 12px;
+}
+.mlEditorHeading { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.mlEditorHeading h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.mlEditorTabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.mlEditorTabs button[aria-pressed=true] { border-color: var(--primary); color: var(--text-primary); }
+.mlEditorBody {
+  min-width: 0;
+  min-height: 0;
+  padding: 3px 12px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong, var(--border)) transparent;
+}
+.mlEditorParameters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+.mlConfigurationEditor fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 7px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+  background: var(--surface-elevated);
+}
+.mlConfigurationEditor legend { padding: 0 4px; color: var(--text-primary); font-size: 11px; font-weight: 700; }
+.mlConfigurationEditor label { display: grid; align-content: start; gap: 3px; min-width: 0; color: var(--text-secondary); font-size: 11px; }
+.mlConfigurationEditor label > small { color: var(--text-secondary); font-size: 10px; line-height: 1.3; }
+.mlConfigurationEditor .mlWide { grid-column: 1 / -1; }
+.mlChannelOptions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.mlChannelOptions > span { grid-column: 1 / -1; font-size: 11px; }
+.mlChannelOptions label, .mlConfigurationEditor .mlCheck { display: flex; align-items: center; gap: 5px; }
+.mlConfigurationEditor input[type=checkbox] { width: 14px; height: 14px; margin: 0; flex: none; accent-color: var(--primary); }
+.mlConfigurationEditor :is(input:not([type=checkbox]), select) { width: 100%; }
+.mlConfigurationEditor .mlClassParameters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  justify-items: stretch;
+  gap: 5px;
+}
+.mlClassParameters > label { justify-self: start; }
+.mlClassParameters > p, .mlClassNotice { margin: 0; color: var(--text-secondary); font-size: 11px; }
+.mlClassNotice { display: flex; gap: 6px; padding: 6px; border-radius: 5px; background: var(--surface); }
+.mlClassNotice svg { flex: none; width: 14px; height: 14px; color: var(--primary); }
+.mlClassRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(70px, 100px) minmax(62px, 80px);
+  align-items: center;
+  gap: 5px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.mlClassRow > span { min-width: 0; font-size: 11px; color: var(--text-secondary); }
+.mlClassRow > span > b { color: var(--primary); }
+.mlClassRow .mlClassMapping {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px;
+}
+.mlClassMapping > span { display: grid; grid-template-columns: 53px minmax(0, 1fr); gap: 4px; min-width: 0; }
+.mlClassMapping > small { font-size: 10px; }
+.mlClassParameters > button { justify-self: start; }
+.mlClassTableHeading { font-weight: 650; }
+.mlEditorFooter {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: var(--settings-footer-height, 48px);
+  border-top: 1px solid var(--border);
+  background: var(--studio-header-fill, var(--fill-elevated));
+}
+.mlEditorFooter p {
+  margin: 0;
+  max-height: 4.2em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.mlEditorFooter .is-error { color: var(--status-nok); }
+.mlEditorEmpty { display: grid; align-content: center; justify-items: center; gap: 7px; padding: 8px; overflow: auto; color: var(--text-secondary); font-size: 12px; }
+
+@container settings-dialog (max-width: 650px) {
+  .mlEditorHeading { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .mlEditorTabs { grid-column: 1 / -1; }
+}
+@container settings-dialog (max-width: 500px) {
+  .mlClassTable.is-classification .mlClassTableHeading {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .mlClassRowClassification { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mlClassRowClassification .mlClassMapping { grid-column: 1 / -1; }
+  .mlClassRowClassification [data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 10px;
+  }
+}
+@container settings-dialog (max-width: 360px) {
+  .mlEditorFooter { grid-template-columns: minmax(0, 1fr); }
+  .mlEditorFooter button { justify-self: end; }
+  .mlChannelOptions { grid-template-columns: minmax(0, 1fr); }
+}
+@container settings-overlay (max-height: 575px) {
+  .mlEditorHeading, .mlEditorBody { padding: 5px 7px; }
+  .mlConfigurationEditor fieldset { padding: 6px; gap: 4px; }
+  .mlConfigurationEditor label { gap: 2px; }
+  .settingsManualWindow .mlConfigurationEditor :is(select, input:not([type=checkbox])),
+  .mlConfigurationEditor button { min-height: 27px; padding-block: 3px; }
+}
+
+.mlModelSelection, .mlAdvancedFields, .mlMappingControls {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, .35fr);
+  align-items: start;
+  min-width: 0;
+}
+.mlBasicFields .mlChannelOptions {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 6px 0 2px;
+}
+.mlChannelOptions > small {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.mlAdvanced {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+}
+.mlAdvanced > summary {
+  padding: 8px;
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+.mlAdvanced:not([open]) > .mlAdvancedFields { display: none; }
+.mlAdvancedFields {
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1fr);
+  padding: 0 8px 8px;
+}
+.mlClassTools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.mlMappingControls { grid-template-columns: minmax(120px, .35fr) minmax(0, 1fr); align-items: end; }
+.mlMappingControls .mlCheck { min-height: 30px; }
+.mlClassName { display: flex; flex-wrap: wrap; gap: 2px 6px; overflow-wrap: anywhere; }
+@container settings-dialog (max-width: 650px) {
+  .mlAdvancedFields { grid-template-columns: minmax(0, 1fr); }
+  .mlBasicFields .mlChannelOptions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container settings-dialog (max-width: 395px) {
+  .mlModelSelection, .mlMappingControls { grid-template-columns: minmax(0, 1fr); }
+}

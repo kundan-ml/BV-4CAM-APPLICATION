@@ -81,7 +81,9 @@ export function defectBounds(defect:Defect):DefectBounds|null{
 }
 
 export function defectVisibleOnChannel(defect: Defect, channel: string, sharedGeometry: boolean): boolean {
-  return !defect.channel || defect.channel === channel || (sharedGeometry && defect.source_engine !== 'ml' && !isDetectionBox(defect));
+  return !defect.channel || defect.channel === channel
+    || defect.overlay_channels?.some(view => view === channel) === true
+    || (sharedGeometry && defect.source_engine !== 'ml' && !isDetectionBox(defect));
 }
 
 type OverlayModel = 'detection' | 'rule-based';

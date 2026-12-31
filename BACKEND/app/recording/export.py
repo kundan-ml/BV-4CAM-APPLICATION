@@ -183,7 +183,9 @@ def export_inspection_images(request: InspectionImages, staging: Path) -> None:
         name = filenames[channel][0]
         staged = staging / name
         ensure_storage_space(staging, source.stat().st_size)
-        overlays = defects_for_illumination(localized, channel)
+        overlays = defects_for_illumination(
+            localized, channel, available_channels=request.sources
+        )
         if overlays:
             _save_annotated(source, staged, overlays, bounding_boxes_only=True)
         else:
@@ -246,7 +248,9 @@ def export_lens(request: RecordingRequest, staging: Path) -> None:
         shutil.copy2(source, raw)
         transfers.append((raw, raw_path))
         annotated = defect_staging / annotated_path.name
-        channel_overlays = defects_for_illumination(overlays, channel)
+        channel_overlays = defects_for_illumination(
+            overlays, channel, available_channels=request.sample.images
+        )
         _save_annotated(source, annotated, channel_overlays)
         transfers.append((annotated, annotated_path))
         channel_result = next(

@@ -178,6 +178,29 @@ class StorageReliabilityTests(unittest.TestCase):
                     self.assertNotEqual(image.getpixel((20,10)),(128,128,128))
         self.assertEqual(self.state.STORAGE_RUNTIME.pending_images,[])
 
+    def test_paired_saved_overlays_keep_raw_bytes_and_source_channel(self):
+        defect = DefectPrediction(
+            name="ML:Bubble",
+            confidence=0.9,
+            source_engine="ml",
+            channel="p",
+            bbox_xywh_norm=[0.25, 0.25, 0.5, 0.5],
+        )
+        self.result.defects = [defect]
+        self.sample.images["p"] = self.image("p", self.source)
+        self.storage.start()
+        paths = self.storage.maybe_store(self.manifest, self.sample, self.result)
+        self.assertEqual(len(paths), 2)
+        for raw in map(Path, paths):
+            self.assertEqual(raw.read_bytes(), self.source.read_bytes())
+            annotated = raw.parent.parent / "defects" / (raw.stem + ".png")
+            metadata = json.loads(annotated.with_suffix(".json").read_text())
+            self.assertEqual(len(metadata["overlay_defects"]), 1)
+            self.assertEqual(metadata["overlay_defects"][0]["channel"], "p")
+            self.assertEqual(len(metadata["defects"]), int(metadata["channel"] == "p"))
+            with Image.open(annotated) as image:
+                self.assertEqual(image.getpixel((20, 10)), (255, 82, 82))
+
     def test_atomic_model_save_preserves_previous_json_when_replace_fails(self):
         original = SystemSettings(image_format="BMP")
         self.state.save_model("atomic-fixture.json", original)

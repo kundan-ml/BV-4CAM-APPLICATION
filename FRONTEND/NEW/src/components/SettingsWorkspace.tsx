@@ -2,7 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useRouter} from 'next/navigation';
-import {Activity,BrainCircuit,Cable,Clock3,Database,FolderOpen,HardDrive,Layers3,Loader2,Network,Play,Save,ScanLine,Settings2,ShieldCheck,X} from 'lucide-react';
+import {Activity,BrainCircuit,Cable,Clock3,Database,FolderOpen,HardDrive,Layers3,Loader2,Network,Play,Save,ScanLine,Settings2,X} from 'lucide-react';
 import {api,type MachineSettings,type PipelineExecution} from '@/lib/api';
 import {hardwareApi} from '@/lib/hardware';
 import type {DefectOverlayOverlap,SystemInfo} from '@/types';
@@ -12,10 +12,29 @@ import {HardwarePanel} from './HardwarePanel';
 import {WorkstationTools} from './WorkstationTools';
 import {BackendFolderPicker} from './FilterPickerDialog';
 import type {DetectionProfile,MLConfigurationType,MLModelType} from '@/lib/ml-model-settings';
+import '@/app/settings-workspace.css';
 import '@/app/settings-manual.css';
 
 /** Keep the complete backend object when saving: PUT /system/settings replaces it. */
 type SystemSettingsPayload=MachineSettings;
+
+const inspectionModels = [
+  {value:'rule-based',label:'Rule-based',detail:'HALCON rules and measurements',Icon:ScanLine},
+  {value:'detection',label:'ML Detection',detail:'YOLO bounding-box detection',Icon:BrainCircuit},
+  {value:'classification',label:'Classification',detail:'TensorFlow lens classification',Icon:Layers3},
+] as const;
+
+const outputLocations = [
+  ['Inspection Images','Inspection outputs grouped by defect class'],
+  ['Image Storage','Recorded originals and annotated images'],
+  ['Snapshots','Lens snapshots for review and Focus'],
+  ['Downloads','Exported archives'],
+] as const;
+
+const detectionMethods = [
+  {value:'standard',label:'Without tiling',detail:'Full image'},
+  {value:'tiled',label:'With tiling',detail:'Four overlapping crops'},
+] as const;
 
 type SettingsDraft={
   inspection_pipeline:('detection'|'classification'|'rule-based')[];
@@ -87,6 +106,7 @@ function validate(draft:SettingsDraft,original:SettingsDraft):string|null{
 export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   const router=useRouter();
   const[system,setSystem]=useState<SystemInfo|null>(null);
+  const[statusUnavailable,setStatusUnavailable]=useState(false);
   const[settings,setSettings]=useState<SystemSettingsPayload|null>(null);
   const[draft,setDraft]=useState<SettingsDraft|null>(null);
   const[original,setOriginal]=useState<SettingsDraft|null>(null);
@@ -95,8 +115,8 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   const[error,setError]=useState('');
   const[notice,setNotice]=useState('');
   const[tab,setTab]=useState<'general'|'timing'|'inspection'|'hardware'|'tools'>('general');
-  const[configOpen,setConfigOpen]=useState(false);
-  const[configurationModel,setConfigurationModel]=useState<MLConfigurationType>('detection');
+  const[configurationModel,setConfigurationModel]=useState<MLConfigurationType|null>(null);
+  const configOpen=configurationModel!==null;
   const[hardwareAutomaticBlock,setHardwareAutomaticBlock]=useState('');
   const[folderPicker,setFolderPicker]=useState(false);
   const[folders,setFolders]=useState<Awaited<ReturnType<typeof api.localFolders>>|null>(null);
@@ -123,6 +143,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
       api.getSettings(),
     ]);
     setSystem(systemResult.status==='fulfilled'?systemResult.value:null);
+    setStatusUnavailable(systemResult.status==='rejected');
     if(settingsResult.status==='fulfilled'){
       setSettings(settingsResult.value);
       const next=toDraft(settingsResult.value);
@@ -146,9 +167,12 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
       pending=true;
       try{
         const next=await api.system();
-        if(active)setSystem(next);
+        if(active){
+          setSystem(next);
+          setStatusUnavailable(false);
+        }
       }catch{
-        if(active)setSystem(null);
+        if(active)setStatusUnavailable(true);
       }finally{pending=false}
     };
     const onRefresh=()=>{void refresh()};
@@ -210,8 +234,18 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   // customization remains governed independently by UIProvider's Superuser gate.
   const authorized=!!system?.session.logged_in&&hasServiceAccess(role);
   const canStartAutomatic=!!system?.session.logged_in&&role!=='NoUser'&&setup;
-  const editable=authorized&&setup;
+  const editable=authorized&&setup&&!statusUnavailable;
   const dirty=!!draft&&!!original&&JSON.stringify(draft)!==JSON.stringify(original);
+
+  function closeModelConfiguration(){
+    setConfigurationModel(null);
+    requestAnimationFrame(()=>{
+      const selector=configurationModel==='classification'
+        ? '[aria-label="Configure Classification"]'
+        : '[aria-label="Configure ML Detection"]';
+      dialogRef.current?.querySelector<HTMLButtonElement>(selector)?.focus({preventScroll:true});
+    });
+  }
 
   function patch<K extends keyof SettingsDraft>(key:K,value:SettingsDraft[K]){
     setDraft(current=>current?{...current,[key]:value}:current);
@@ -229,7 +263,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   }
 
   async function enableEditing(){
-    if(!authorized||saving)return;
+    if(!authorized||statusUnavailable||saving)return;
     setSaving(true);
     setError('');
     setNotice('');
@@ -250,7 +284,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   }
 
   async function startAutomatic(){
-    if(!canStartAutomatic||saving||loading||configOpen)return;
+    if(!canStartAutomatic||statusUnavailable||saving||loading||configOpen)return;
     const blocker=hardwareAutomaticBlock||(dirty?'Apply your settings before starting Automatic.':'');
     if(blocker){
       setError(blocker);
@@ -270,7 +304,7 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
   }
 
   async function switchToAutomatic(){
-    if(!canStartAutomatic||saving||loading||configOpen)return;
+    if(!canStartAutomatic||statusUnavailable||saving||loading||configOpen)return;
     if(dirty){setError('Apply your changes before switching to Automatic, or close and reopen Settings to discard them.');return}
     if(hardwareAutomaticBlock){setError(hardwareAutomaticBlock);return}
     setSaving(true);setError('');setNotice('');
@@ -344,10 +378,13 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
     }finally{setSaving(false)}
   }
 
-  const readOnlyMessage=!system?'Connection status unavailable. Changes are disabled.':!authorized?'Sign in as Service or Administrator to edit settings.':!setup?'Switch to Setup to enable editing.':'';
+  const readOnlyMessage=statusUnavailable||!system?'Connection status unavailable. Changes are disabled.':!authorized?'Sign in as Service or Administrator to edit settings.':!setup?'Switch to Setup to enable editing.':'';
+  const localTab=tab==='hardware'||tab==='tools';
+  const footerMessage=error||readOnlyMessage||notice||(dirty?'Unsaved changes':'');
+
 
   return <div className="settingsModal" role="presentation" onPointerDown={event=>{if(event.target===event.currentTarget)onClose()}}>
-    <section ref={dialogRef} className="settingsWindow settingsManualWindow" data-settings-panel={configOpen?'model-editor':tab} role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-subtitle" tabIndex={-1}>
+    <section ref={dialogRef} className="settingsWindow settingsManualWindow" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-subtitle" tabIndex={-1}>
       <header className="settingsHeader">
         <span className="settingsHeaderIcon"><Settings2 aria-hidden="true"/></span>
         <div className="settingsHeaderCopy"><h2 id="settings-title">Settings</h2><span>Inspection workstation</span></div>
@@ -356,13 +393,16 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
       </header>
 
       <div className="settingsContext" id="settings-subtitle">
-        <span><small>LINE</small><b>{system?.settings.line_name||'—'}</b></span>
-        <span><small>STATION</small><b>{system?.settings.station_name||'—'}</b></span>
-        <span><small>ACCESS</small><b>{role||'Unavailable'}</b></span>
-        <span className="settingsContextNote"><ShieldCheck aria-hidden="true"/>{editable?'Editing enabled':readOnlyMessage}</span>
-        {authorized&&!setup&&<button type="button" className="settingsEnableEditing" onClick={()=>void enableEditing()} disabled={saving||loading}>{saving?<Loader2 className="settingsSpinner"/>:<Settings2/>}Switch to Setup</button>}
-        {canStartAutomatic&&<button type="button" className="settingsEnableEditing" onClick={()=>void switchToAutomatic()} disabled={saving||loading||configOpen} title="Apply changes first. Changes mode without connecting or triggering cameras.">{saving?<Loader2 className="settingsSpinner"/>:<Play/>}Switch to Automatic</button>}
-        {canStartAutomatic&&<button type="button" className="settingsEnableEditing" onClick={()=>void startAutomatic()} disabled={saving||loading||configOpen} title="Starts the connected four-camera acquisition loop">Start cameras</button>}
+        <dl className="settingsStationIdentity">
+          <div><dt>Line</dt><dd title={system?.settings.line_name}>{system?.settings.line_name||'—'}</dd></div>
+          <div><dt>Station</dt><dd title={system?.settings.station_name}>{system?.settings.station_name||'—'}</dd></div>
+          <div><dt>Access</dt><dd title={role}>{role||'Unavailable'}</dd></div>
+        </dl>
+        {(authorized&&!setup||canStartAutomatic)&&<div className="settingsModeActions">
+          {authorized&&!setup&&<button type="button" className="settingsEnableEditing" onClick={()=>void enableEditing()} disabled={statusUnavailable||saving||loading}>{saving?<Loader2 className="settingsSpinner"/>:<Settings2/>}Switch to Setup</button>}
+          {canStartAutomatic&&<button type="button" className="settingsEnableEditing" onClick={()=>void switchToAutomatic()} disabled={statusUnavailable||saving||loading||configOpen} title="Apply changes first. Changes mode without connecting or triggering cameras.">{saving?<Loader2 className="settingsSpinner"/>:<Play/>}Switch to Automatic</button>}
+          {canStartAutomatic&&<button type="button" className="settingsEnableEditing" onClick={()=>void startAutomatic()} disabled={statusUnavailable||saving||loading||configOpen} title="Starts the connected four-camera acquisition loop">Start cameras</button>}
+        </div>}
       </div>
 
       {loading?<div className="settingsLoading"><Loader2 className="settingsSpinner"/><span>Loading system settings…</span></div>:!draft?<div className="settingsLoading settingsLoadError"><span>{error||'System settings are unavailable.'}</span><button type="button" onClick={()=>void load()}>Retry</button></div>:<form className={configOpen?"settingsForm settingsEditingModel":"settingsForm"} onSubmit={event=>void apply(event)}>
@@ -374,101 +414,149 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
           <button type="button" disabled={configOpen||!system?.session.logged_in} aria-pressed={tab==='tools'} className={tab==='tools'?'active':''} onClick={()=>setTab('tools')}><Activity/>Workstation</button>
           <span>{system?.settings.wt_capacity||16} positions / tray</span>
         </nav>
-        <div className="settingsFields" hidden={tab!=='general'}>
-          <section className="settingsSection settingsPlc" aria-labelledby="settings-plc-title">
-            <div className="settingsSectionHeading"><span><Network/></span><h3 id="settings-plc-title">PLC connection</h3></div>
-            <div className="settingsCsvFields settingsPlcFields">
-              <label>AMS-Net ID<input value={draft.plc_ams_net_id} onChange={event=>patch('plc_ams_net_id',event.target.value)} disabled={!editable||saving} autoComplete="off" spellCheck={false} placeholder="5.1.204.160.1.1"/></label>
-              <label>Port<input type="number" min="1" max="65535" step="1" value={draft.plc_port} onChange={event=>patch('plc_port',event.target.value)} disabled={!editable||saving} placeholder="801"/></label>
+        <div className="settingsTabStage">
+          {tab==='general'&&<div className="settingsFields">
+            <div className="settingsGeneralColumn">
+              <section className="settingsSection" aria-labelledby="settings-connection-title">
+                <div className="settingsSectionHeading"><span><Network/></span><h3 id="settings-connection-title">Controller connection</h3></div>
+                <div className="settingsCsvFields settingsPlcFields">
+                  <label>AMS-Net ID<input value={draft.plc_ams_net_id} onChange={event=>patch('plc_ams_net_id',event.target.value)} disabled={!editable||saving} autoComplete="off" spellCheck={false} placeholder="5.1.204.160.1.1"/></label>
+                  <label>Port<input type="number" min="1" max="65535" step="1" value={draft.plc_port} onChange={event=>patch('plc_port',event.target.value)} disabled={!editable||saving} placeholder="801"/></label>
+                </div>
+                <label>Trigger box IP address<input value={draft.triggerbox_ip} onChange={event=>patch('triggerbox_ip',event.target.value)} disabled={!editable||saving} autoComplete="off" spellCheck={false} inputMode="decimal" placeholder="192.168.10.40"/></label>
+              </section>
+              <section className="settingsSection settingsSession" aria-labelledby="settings-session-title">
+                <div className="settingsSectionHeading"><span><Clock3/></span><h3 id="settings-session-title">Session</h3></div>
+                <label>Auto-logoff (min)<input type="number" min="1" max="120" step="1" value={draft.autologoff_minutes} onChange={event=>patch('autologoff_minutes',event.target.value)} disabled={!editable||saving}/></label>
+              </section>
             </div>
-          </section>
-
-          <section className="settingsSection settingsTrigger" aria-labelledby="settings-trigger-title">
-            <div className="settingsSectionHeading"><span><Network/></span><h3 id="settings-trigger-title">Trigger box</h3></div>
-            <label>IP address<input value={draft.triggerbox_ip} onChange={event=>patch('triggerbox_ip',event.target.value)} disabled={!editable||saving} autoComplete="off" spellCheck={false} inputMode="decimal" placeholder="192.168.10.40"/></label>
-          </section>
-
-          <section className="settingsSection settingsSession" aria-labelledby="settings-session-title">
-            <div className="settingsSectionHeading"><span><Clock3/></span><h3 id="settings-session-title">Session</h3></div>
-            <label>Auto-logoff (min)<input type="number" min="1" max="120" step="1" value={draft.autologoff_minutes} onChange={event=>patch('autologoff_minutes',event.target.value)} disabled={!editable||saving}/></label>
-          </section>
-
-          <section className="settingsSection settingsSpc" aria-labelledby="settings-spc-title">
-            <div className="settingsSectionHeading"><span><HardDrive/></span><h3 id="settings-spc-title">Storage &amp; images</h3></div>
-            <div className="settingsOutputFolder">
-              <label>Output folder<input value={draft.output_directory} onChange={event=>patch('output_directory',event.target.value)} disabled={!editable||saving} autoComplete="off" spellCheck={false} placeholder="Absolute path on the inspection PC"/></label>
-              <button type="button" aria-label="Browse for the storage location" disabled={!editable||saving} onClick={()=>void browseOutput(draft.output_directory||undefined)}><FolderOpen/></button>
+            <div className="settingsGeneralColumn">
+              <section className="settingsSection settingsSpc" aria-labelledby="settings-spc-title">
+                <div className="settingsSectionHeading"><span><HardDrive/></span><h3 id="settings-spc-title">Storage &amp; images</h3></div>
+                <div className="settingsOutputFolder">
+                  <label>Output folder<input value={draft.output_directory} onChange={event=>patch('output_directory',event.target.value)} disabled={!editable||saving} autoComplete="off" spellCheck={false} placeholder="Absolute path on the inspection PC"/></label>
+                  <button type="button" aria-label="Browse for the storage location" disabled={!editable||saving} onClick={()=>void browseOutput(draft.output_directory||undefined)}><FolderOpen/></button>
+                </div>
+                <fieldset className="settingsImageFormat" disabled={!editable||saving}>
+                  <legend>Image output format <small>All illuminations</small></legend>
+                  <label className={draft.image_format==='BMP'?'selected':''}><input type="radio" name="settings-image-format" value="BMP" checked={draft.image_format==='BMP'} onChange={()=>patch('image_format','BMP')}/><b>BMP</b><span>Bitmap</span></label>
+                  <label className={draft.image_format==='TIF'?'selected':''}><input type="radio" name="settings-image-format" value="TIF" checked={draft.image_format==='TIF'} onChange={()=>patch('image_format','TIF')}/><b>TIFF</b><span>Metadata supported</span></label>
+                </fieldset>
+              </section>
+              <section className="settingsSection settingsCsv" aria-labelledby="settings-csv-title">
+                <div className="settingsSectionHeading"><span><Database/></span><h3 id="settings-csv-title">CSV statistics</h3>
+                  <label className="settingsSwitch"><input type="checkbox" checked={draft.csv_memory_enabled} onChange={event=>patch('csv_memory_enabled',event.target.checked)} disabled={!editable||saving}/><span aria-hidden="true"/><b>{draft.csv_memory_enabled?'Enabled':'Disabled'}</b></label>
+                </div>
+                <div className="settingsCsvFields">
+                  <label>Save interval (min)<input type="number" min="1" max="1440" step="1" value={draft.csv_memory_interval_minutes} onChange={event=>patch('csv_memory_interval_minutes',event.target.value)} disabled={!editable||saving}/></label>
+                  <label>Delete after (min)<input type="number" min="0" step="1" value={draft.csv_retention_minutes} onChange={event=>patch('csv_retention_minutes',event.target.value)} disabled={!editable||saving}/></label>
+                </div>
+              </section>
             </div>
-            <fieldset className="settingsImageFormat" disabled={!editable||saving}>
-              <legend>Image output format <small>All illuminations</small></legend>
-              <label className={draft.image_format==='BMP'?'selected':''}><input type="radio" name="settings-image-format" value="BMP" checked={draft.image_format==='BMP'} onChange={()=>patch('image_format','BMP')}/><b>BMP</b><span>Bitmap</span></label>
-              <label className={draft.image_format==='TIF'?'selected':''}><input type="radio" name="settings-image-format" value="TIF" checked={draft.image_format==='TIF'} onChange={()=>patch('image_format','TIF')}/><b>TIFF</b><span>Metadata supported</span></label>
-            </fieldset>
-            <p className="settingsFieldNote">The output folder holds inspections, recordings, snapshots, reports and desktop downloads.</p>
-          </section>
-
-          <section className="settingsSection settingsCsv" aria-labelledby="settings-csv-title">
-            <div className="settingsSectionHeading"><span><Database/></span><h3 id="settings-csv-title">CSV statistics</h3>
-              <label className="settingsSwitch"><input type="checkbox" checked={draft.csv_memory_enabled} onChange={event=>patch('csv_memory_enabled',event.target.checked)} disabled={!editable||saving}/><span aria-hidden="true"/><b>{draft.csv_memory_enabled?'Enabled':'Disabled'}</b></label>
+            <section className="settingsSection settingsOutputFolders" aria-labelledby="settings-output-folders">
+              <div className="settingsSectionHeading"><span><FolderOpen/></span><h3 id="settings-output-folders">Output subfolders</h3></div>
+              <dl className="settingsDetailGrid settingsDestinationGrid">
+                {outputLocations.map(([name,detail])=><div key={name}><dt>{name}</dt><dd>{detail}</dd></div>)}
+              </dl>
+            </section>
+          </div>}
+          {tab==='timing'&&<TimingPanel draft={draft} capacity={system?.settings.wt_capacity||16} disabled={!editable||saving} patch={patch}/>}
+          {tab==='hardware'&&<HardwarePanel editable={editable&&!saving} onAutomaticBlockChange={setHardwareAutomaticBlock}/>}
+          {tab==='tools'&&settings&&(system?.session.logged_in?<WorkstationTools key={system.session.username} settings={settings} role={role} editable={editable&&!saving} dirty={dirty} onActivated={saved=>{setSettings(saved);const next=toDraft(saved);setDraft(next);setOriginal(next);window.dispatchEvent(new Event('lens-system-settings-changed'))}}/>:<div className="settingsLoading">Sign in to use workstation tools.</div>)}
+          {tab==='inspection'&&configurationModel&&<MLConfigurationEditor modelType={configurationModel} editable={editable&&!saving} onClose={closeModelConfiguration}/>}
+          {tab==='inspection'&&!configOpen&&<div className="settingsInspectionFields">
+            <div className="settingsInspectionHeading">
+              <div><h3>Inspection pipeline</h3><p>Applies to folders, individual lenses, and camera frames.</p></div>
+              <span className="settingsModelCount">{draft.inspection_pipeline.length} of {inspectionModels.length} models enabled</span>
             </div>
-            <div className="settingsCsvFields">
-              <label>Save interval (min)<input type="number" min="1" max="1440" step="1" value={draft.csv_memory_interval_minutes} onChange={event=>patch('csv_memory_interval_minutes',event.target.value)} disabled={!editable||saving}/></label>
-              <label>Delete after (min)<input type="number" min="0" step="1" value={draft.csv_retention_minutes} onChange={event=>patch('csv_retention_minutes',event.target.value)} disabled={!editable||saving}/></label>
+            <div className="settingsModelOptions" role="group" aria-label="Inspection models">
+              {inspectionModels.map(({value,label,detail,Icon})=>{
+                const enabled=draft.inspection_pipeline.includes(value);
+                const configuration=value==='detection'
+                  ? draft.detection_profile==='tiled'?'detection-tiled':'detection'
+                  : 'classification';
+                return <section key={value} className={`settingsModelOption ${enabled?'selected':''}`}>
+                  <label className="settingsModelToggle">
+                    <span className="settingsModelIcon"><Icon aria-hidden="true"/></span>
+                    <span><b>{label}</b><small>{detail}</small></span>
+                    <input type="checkbox" aria-label={value==='detection'?'Enable ML detection':`Enable ${label}`} checked={enabled}
+                      disabled={!editable||saving||(enabled&&draft.inspection_pipeline.length===1)}
+                      onChange={()=>patch('inspection_pipeline',enabled?draft.inspection_pipeline.filter(stage=>stage!==value):[...draft.inspection_pipeline,value])}/>
+                  </label>
+                  {value==='detection'&&<fieldset className="settingsDetectionMethods" disabled={!enabled||!editable||saving}>
+                    <legend>Detection method</legend>
+                    <div>
+                      {detectionMethods.map(method=><label key={method.value}>
+                        <input type="radio" name="settings-detection-method" value={method.value}
+                          checked={draft.detection_profile===method.value}
+                          onChange={()=>patch('detection_profile',method.value)}/>
+                        <span><b>{method.label}</b><small>{method.detail}</small></span>
+                      </label>)}
+                    </div>
+                  </fieldset>}
+                  {value==='rule-based'&&<dl className="settingsDetailGrid settingsModelDetails">
+                    <div><dt>Input</dt><dd>Four illuminations</dd></div>
+                    <div><dt>Output</dt><dd>Defect regions and measurements</dd></div>
+                  </dl>}
+                  {value==='classification'&&<dl className="settingsDetailGrid settingsModelDetails">
+                    <div><dt>Output</dt><dd>Lens class and confidence</dd></div>
+                    <div><dt>Localization</dt><dd>No bounding boxes</dd></div>
+                  </dl>}
+                  {value!=='rule-based'&&<button type="button" className="settingsModelConfigure"
+                    aria-label={`Configure ${label}`} onClick={()=>setConfigurationModel(configuration)}
+                    disabled={!authorized||saving}><Settings2 aria-hidden="true"/>Configure</button>}
+                </section>;
+              })}
             </div>
-          </section>
+            <div className="settingsInspectionPolicies">
+              <section className="settingsSection settingsPipeline" aria-label="Inspection execution">
+                <div className="settingsPipelineHeader">
+                  <h4>Model order</h4>
+                  <label className="settingsPipelineHeading">Execution
+                    <select aria-label="Pipeline execution" value={draft.pipeline_execution} disabled={!editable||saving} onChange={event=>patch('pipeline_execution',event.target.value as PipelineExecution)}>
+                      <option value="parallel">Run in parallel</option>
+                      <option value="all">Run in listed order</option>
+                      <option value="filter">Stop on NOK</option>
+                    </select>
+                  </label>
+                </div>
+                <ol>{draft.inspection_pipeline.map((stage,index)=><li key={stage}><span className="settingsPipelineRank">{index+1}</span><strong>{stage==='detection'?(draft.detection_profile==='tiled'?'ML Detection · Tiled':'ML Detection · Full image'):stage==='classification'?'Classification':'Rule-based · HALCON'}</strong><button type="button" aria-label={`Move ${stage} earlier`} disabled={!editable||saving||index===0} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index-1],order[index]]=[order[index],order[index-1]];patch('inspection_pipeline',order)}}>↑</button><button type="button" aria-label={`Move ${stage} later`} disabled={!editable||saving||index===draft.inspection_pipeline.length-1} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index],order[index+1]]=[order[index+1],order[index]];patch('inspection_pipeline',order)}}>↓</button></li>)}</ol>
+                <dl className="settingsDetailGrid">
+                  <div><dt>Run behavior</dt><dd>{draft.pipeline_execution==='parallel'?'Selected models run concurrently.':draft.pipeline_execution==='filter'?'The first NOK skips the remaining models.':'Each selected model runs in order.'}</dd></div>
+                  <div><dt>Lens decision</dt><dd>Any NOK rejects the lens. Model errors fail inspection.</dd></div>
+                </dl>
+              </section>
+              <section className="settingsSection settingsInspectionControls" aria-label="Defect overlays">
+                <h4>Defect overlays</h4>
+                <div className="settingsOverlapControl">
+                  <label htmlFor="settings-defect-overlap">Overlapping ML and HALCON boxes</label>
+                  <select id="settings-defect-overlap" aria-describedby="settings-defect-overlap-hint" value={draft.defect_overlay_overlap} disabled={!editable||saving} onChange={event=>patch('defect_overlay_overlap',event.target.value as DefectOverlayOverlap)}>
+                    <option value="show-both">Show both findings</option>
+                    <option value="prefer-last">Show lower-listed model only</option>
+                  </select>
+                  <small id="settings-defect-overlap-hint">Controls the displayed boxes. The inspection decision stays the same.</small>
+                </div>
+                {draft.inspection_pipeline.includes('detection')&&draft.inspection_pipeline.includes('rule-based')?
+                  <div className="settingsOverlayPreview">
+                    <div className="settingsOverlayExample" aria-hidden="true">
+                      <i className="settingsOverlayDetection" hidden={draft.defect_overlay_overlap==='prefer-last'&&draft.inspection_pipeline.indexOf('detection')<draft.inspection_pipeline.indexOf('rule-based')}/>
+                      <i className="settingsOverlayHalcon" hidden={draft.defect_overlay_overlap==='prefer-last'&&draft.inspection_pipeline.indexOf('rule-based')<draft.inspection_pipeline.indexOf('detection')}/>
+                    </div>
+                    <div><b>Display preview</b><p>{draft.defect_overlay_overlap==='show-both'
+                      ?'Both overlapping boxes stay visible.'
+                      :draft.inspection_pipeline.indexOf('detection')>draft.inspection_pipeline.indexOf('rule-based')
+                        ?'The ML Detection box takes priority.'
+                        :'The HALCON box takes priority.'}</p></div>
+                  </div>:<p className="settingsFieldNote">The overlap rule applies when both ML Detection and HALCON are enabled.</p>}
+              </section>
+            </div>
+          </div>}
         </div>
-        {tab==='timing'&&<TimingPanel draft={draft} capacity={system?.settings.wt_capacity||16} disabled={!editable||saving} patch={patch}/>}
-        {tab==='hardware'&&<HardwarePanel editable={editable&&!saving} onAutomaticBlockChange={setHardwareAutomaticBlock}/>}
-        {tab==='tools'&&settings&&(system?.session.logged_in?<WorkstationTools key={system.session.username} settings={settings} role={role} editable={editable&&!saving} dirty={dirty} onActivated={saved=>{setSettings(saved);const next=toDraft(saved);setDraft(next);setOriginal(next);window.dispatchEvent(new Event('lens-system-settings-changed'))}}/>:<div className="settingsLoading">Sign in to use workstation tools.</div>)}
-        {tab==='inspection'&&configOpen&&<MLConfigurationEditor modelType={configurationModel} editable={editable&&!saving} onClose={()=>setConfigOpen(false)}/>}
-        {tab==='inspection'&&!configOpen&&<div className="settingsInspectionFields">
-          <div className="settingsInspectionHeading"><h3>Inspection pipeline</h3><p>Select the models used for folders, individual lenses and camera frames.</p></div>
-          <fieldset className="settingsModelOptions" disabled={!editable||saving}>
-            <legend className="sr-only">Select inspection models</legend>
-            {([
-              {value:'rule-based',label:'Rule-based',detail:'HALCON rules and measurements',Icon:ScanLine},
-              {value:'detection',label:'ML detection',detail:'YOLO · Defect detection and regions',Icon:BrainCircuit},
-              {value:'classification',label:'Classification',detail:'TensorFlow · Lens classification',Icon:Layers3},
-            ] as const).map(({value,label,detail,Icon})=><label key={value} className={`settingsModelOption ${draft.inspection_pipeline.includes(value)?'selected':''}`}>
-              <input type="checkbox" aria-label={`Enable ${label}`} value={value} checked={draft.inspection_pipeline.includes(value)} disabled={draft.inspection_pipeline.length===1&&draft.inspection_pipeline.includes(value)} onChange={()=>patch('inspection_pipeline',draft.inspection_pipeline.includes(value)?draft.inspection_pipeline.filter(stage=>stage!==value):[...draft.inspection_pipeline,value])}/>
-              <Icon aria-hidden="true"/><b>{label}</b><span>{detail}</span>
-            </label>)}
-          </fieldset>
-          <section className="settingsSection settingsPipeline" aria-label="Inspection execution">
-            <h4>Model order</h4>
-            {draft.inspection_pipeline.includes('detection')&&<label className="settingsPipelineHeading">
-              Detection profile
-              <select value={draft.detection_profile} disabled={!editable||saving} onChange={event=>patch('detection_profile',event.target.value as DetectionProfile)}>
-                <option value="standard">Standard · Full image</option>
-                <option value="tiled">Tiled · Four crops per image</option>
-              </select>
-            </label>}
-            <label className="settingsPipelineHeading">Execution<select aria-label="Pipeline execution" value={draft.pipeline_execution} disabled={!editable||saving} onChange={event=>patch('pipeline_execution',event.target.value as PipelineExecution)}><option value="parallel">Run in parallel</option><option value="all">Run in listed order</option><option value="filter">Stop on NOK</option></select></label>
-            <ol>{draft.inspection_pipeline.map((stage,index)=><li key={stage}><span className="settingsPipelineRank">{index+1}</span><strong>{stage==='detection'?'ML detection':stage==='classification'?'Classification':'Rule-based · HALCON'}</strong><button type="button" aria-label={`Move ${stage} earlier`} disabled={!editable||saving||index===0} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index-1],order[index]]=[order[index],order[index-1]];patch('inspection_pipeline',order)}}>↑</button><button type="button" aria-label={`Move ${stage} later`} disabled={!editable||saving||index===draft.inspection_pipeline.length-1} onClick={()=>{const order=[...draft.inspection_pipeline];[order[index],order[index+1]]=[order[index+1],order[index]];patch('inspection_pipeline',order)}}>↓</button></li>)}</ol>
-            <p className="settingsFieldNote">{draft.pipeline_execution==='filter'?'The first NOK skips later models.':'Any NOK rejects the lens.'} Warnings are retained. Model errors fail inspection.</p>
-          </section>
-          <section className="settingsSection settingsInspectionControls" aria-label="Overlay and model configuration">
-            <h4>Overlays &amp; model settings</h4>
-            <div className="settingsOverlapControl">
-              <label htmlFor="settings-defect-overlap">Overlapping ML and HALCON boxes</label>
-              <select id="settings-defect-overlap" aria-describedby="settings-defect-overlap-hint" value={draft.defect_overlay_overlap} disabled={!editable||saving} onChange={event=>patch('defect_overlay_overlap',event.target.value as DefectOverlayOverlap)}>
-                <option value="show-both">Show both findings</option>
-                <option value="prefer-last">Show lower-listed model only</option>
-              </select>
-              <small id="settings-defect-overlap-hint">When keeping one, the lower-listed model supplies the box and class.</small>
-            </div>
-            <div className="settingsMLModelPicker">
-              <label>Model configuration<select aria-label="ML model" value={configurationModel} onChange={event=>setConfigurationModel(event.target.value as MLConfigurationType)} disabled={!authorized||saving}><option value="detection">YOLO detection · Standard</option><option value="detection-tiled">YOLO detection · Tiled</option><option value="classification">TensorFlow classification</option></select></label>
-              <button type="button" onClick={()=>setConfigOpen(true)} disabled={!authorized||saving}><Settings2/>Configure</button>
-            </div>
-          </section>
-        </div>}
 
         {!configOpen&&<footer className="settingsFooter">
-          <p className={error?'is-error':notice?'is-success':''} role="status" aria-live="polite">{error||(tab==='hardware'?'Use Save assignments or Apply to camera above.':notice||(dirty?'Unsaved changes':editable?'Ready to edit':readOnlyMessage||'Read-only'))}</p>
-          <span className="settingsOutboxNote" title={tab==='tools'?'Use each tool’s action above. Backend permissions and inspection safety gates apply.':tab==='hardware'?'Assignments are saved locally. Physical writes require an explicit camera action.':'Apply preserves active settings and writes a complete Settings.json with the saving user and timestamp to Outbox/Machine.'}>{tab==='tools'?'Local · protected actions':tab==='hardware'?'Local PC · manual commissioning':'JSON + audited Outbox'}</span>
-          <button type="button" className="settingsCancel" onClick={onClose}>{tab==='hardware'||tab==='tools'?'Close':'Cancel'}</button>
-          {tab!=='hardware'&&tab!=='tools'&&<button type="submit" className="settingsApply" disabled={!editable||!dirty||saving||configOpen}>{saving?<Loader2 className="settingsSpinner"/>:<Save/>}Apply</button>}
+          <p className={error?'is-error':notice&&!readOnlyMessage?'is-success':''} role="status" aria-live="polite" title={footerMessage}>{footerMessage}</p>
+          <button type="button" className="settingsCancel" onClick={onClose}>{localTab?'Close':'Cancel'}</button>
+          {!localTab&&<button type="submit" className="settingsApply" disabled={!editable||!dirty||saving}>{saving?<Loader2 className="settingsSpinner"/>:<Save/>}Apply</button>}
         </footer>}
       </form>}
     </section>
@@ -480,16 +568,28 @@ export function SettingsWorkspace({onClose}:{onClose:()=>void}){
 function TimingPanel({draft,capacity,disabled,patch}:{draft:SettingsDraft;capacity:number;disabled:boolean;patch:<K extends keyof SettingsDraft>(key:K,value:SettingsDraft[K])=>void}){
   const spacing=Number(draft.camera_trigger_pulse_distance_ms),processing=Number(draft.image_processing_timeout_ms);
   const valid=validWholeNumber(draft.camera_trigger_pulse_distance_ms,1)&&validWholeNumber(draft.image_processing_timeout_ms,1);
-  const total=valid?(capacity-1)*spacing+processing:0;
+  const triggerSpan=valid?(capacity-1)*spacing:0;
+  const total=valid?triggerSpan+processing:0;
   const positions=Array.from({length:capacity},(_,index)=>index+1);
-  return <div className="settingsTimingFields">
-    <section className="settingsSection settingsTimingInputs" aria-labelledby="settings-timing-title">
-      <div className="settingsSectionHeading"><span><Clock3/></span><h3 id="settings-timing-title">Trigger parameters</h3></div>
-      <label>Camera trigger spacing<input type="number" min="1" step="1" value={draft.camera_trigger_pulse_distance_ms} onChange={event=>patch('camera_trigger_pulse_distance_ms',event.target.value)} disabled={disabled}/><small>Milliseconds between lens triggers</small></label>
-      <label>Image processing timeout<input type="number" min="1" step="1" value={draft.image_processing_timeout_ms} onChange={event=>patch('image_processing_timeout_ms',event.target.value)} disabled={disabled}/><small>Milliseconds after the final lens trigger</small></label>
-      <div className="settingsTimeoutSummary"><small>Tray deadline</small><b>{valid?`${total.toLocaleString()} ms`:'—'}</b><span>{capacity} positions</span></div>
-      <p className="settingsTimingNotice">Configuration preview only. Hardware trigger and runtime timeout enforcement require a connected controller.</p>
-    </section>
+  return <div className="settingsTimingFields" data-roomy-preview={capacity>=12&&capacity<=32||undefined}>
+    <div className="settingsTimingSidebar">
+      <section className="settingsSection settingsTimingInputs" aria-labelledby="settings-timing-title">
+        <div className="settingsSectionHeading"><span><Clock3/></span><h3 id="settings-timing-title">Trigger parameters</h3></div>
+        <label>Camera trigger spacing<input type="number" min="1" step="1" value={draft.camera_trigger_pulse_distance_ms} onChange={event=>patch('camera_trigger_pulse_distance_ms',event.target.value)} disabled={disabled}/><small>Milliseconds between lens triggers</small></label>
+        <label>Image processing timeout<input type="number" min="1" step="1" value={draft.image_processing_timeout_ms} onChange={event=>patch('image_processing_timeout_ms',event.target.value)} disabled={disabled}/><small>Milliseconds after the final lens trigger</small></label>
+      </section>
+      <section className="settingsSection settingsTriggerWindow" aria-labelledby="settings-trigger-window-title">
+        <div className="settingsSectionHeading"><span><Clock3/></span><h3 id="settings-trigger-window-title">Tray schedule</h3></div>
+        <dl className="settingsDetailGrid settingsTimingTotals">
+          <div><dt>Final trigger</dt><dd>{valid?`${triggerSpan.toLocaleString()} ms`:'—'}</dd></div>
+          <div><dt>Tray deadline</dt><dd>{valid?`${total.toLocaleString()} ms`:'—'}</dd></div>
+        </dl>
+        <div className="settingsTriggerWindowTrack" aria-hidden="true">
+          {valid&&<><i style={{width:`${triggerSpan/total*100}%`}}/><i/></>}
+        </div>
+        <p className="settingsTimingNotice">{valid?'Schedule starts at the first trigger (0 ms).':'Enter positive whole numbers to preview the schedule.'} Timing is a preview until a controller is connected.</p>
+      </section>
+    </div>
     <section className="settingsSection settingsTimingPreview" aria-labelledby="settings-timeout-title">
       <div className="settingsSectionHeading"><span><Network/></span><h3 id="settings-timeout-title">Time available by position</h3></div>
       <div className="settingsTimingLegend"><span><i/>Remaining triggers</span><span><i/>Processing timeout</span><em>ms</em></div>

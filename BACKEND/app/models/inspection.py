@@ -17,6 +17,7 @@ class DefectPrediction(BaseModel):
     bbox_xywh_norm: list[float] | None = None
     polygon_norm: list[list[float]] | None = None
     channel: str | None = None
+    overlay_channels: list[Literal["h", "p"]] | None = None
     severity: Literal["minor", "major", "critical"] = "major"
     tolerance: Literal["IT", "AT"] = "AT"
     size_px: float | None = None

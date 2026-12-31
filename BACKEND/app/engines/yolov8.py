@@ -370,6 +370,14 @@ class YoloV8Engine:
                                 (y2 - y1) / image_height,
                             ],
                             "channel": channel,
+                            # Share the drawing across the pair without counting
+                            # the other camera as a second detection.
+                            **(
+                                {"overlay_channels": list(PAIRED_ILLUMINATIONS)}
+                                if config.paired_illuminations
+                                and channel in PAIRED_ILLUMINATIONS
+                                else {}
+                            ),
                             "source_engine": "ml",
                             "severity": "major" if fail else "minor",
                             "tolerance": "AT" if fail else "IT",

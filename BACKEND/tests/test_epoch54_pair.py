@@ -11,6 +11,8 @@ from unittest.mock import Mock, patch
 from app.engines.available_channels import available_configuration
 from app.engines.ml_config import detection_ini_text, parse_ml_configuration
 from app.engines.yolov8 import YoloV8Engine
+from app.models.inspection import DefectPrediction
+from app.recording.images import defects_for_illumination
 from app.services import halcon_adapter
 
 PROFILE = Path(__file__).resolve().parents[1] / "config/ml-inspection.example.ini"
@@ -99,6 +101,33 @@ class Epoch54PairTests(unittest.TestCase):
                 self.assertEqual(
                     result["measurements"]["ml_pair_matching"], "independent"
                 )
+
+    def test_a_finding_on_either_view_draws_on_both_without_a_second_detection(self):
+        row = self.row("DB", 0.4)
+        for source, first, fourth in (("h", [row], []), ("p", [], [row])):
+            with self.subTest(source=source):
+                raw = self.predict(first, fourth)
+                self.assertEqual(len(raw["defects"]), 1)
+                self.assertEqual(raw["channel_statuses"][source], "NOK")
+                other = "p" if source == "h" else "h"
+                self.assertEqual(raw["channel_statuses"][other], "OK")
+                sample = SimpleNamespace(
+                    images={
+                        key: SimpleNamespace(absolute_path=path)
+                        for key, path in self.paths.items()
+                    }
+                )
+                with patch.object(
+                    halcon_adapter, "inspect_frame_paths", return_value=raw
+                ):
+                    results = halcon_adapter.inspect_sample(sample)
+                defects = [defect for view in results for defect in view.defects]
+                self.assertEqual(len(defects), 1)
+                self.assertIsInstance(defects[0], DefectPrediction)
+                self.assertEqual(defects[0].channel, source)
+                self.assertEqual(defects_for_illumination(defects, "h"), defects)
+                self.assertEqual(defects_for_illumination(defects, "p"), defects)
+                self.assertEqual(defects_for_illumination(defects, "d"), [])
 
     def test_no_detection_policy_applies_to_the_complete_pair(self):
         self.config.no_detection_status = "WARN"

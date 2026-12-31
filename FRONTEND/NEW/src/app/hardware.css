@@ -1,57 +1,365 @@
-.hardwarePanel{display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;gap:7px;min-width:0;min-height:0;padding:12px;color:var(--text-primary);background:var(--surface)}
-.hardwarePanel:has(.hardwarePeripheralBody){grid-template-rows:auto minmax(0,1fr) auto}
-.hardwareToolbar,.hardwareDiscovery,.hardwareConnection,.hardwareCaptureActions,.hardwareControlHeading,.hardwarePeripheralHeading{display:flex;align-items:center;gap:8px;min-width:0}
-.hardwareToolbar>div:first-child{margin-right:auto}.hardwareToolbar small{font-size:8px;letter-spacing:.12em;color:var(--text-muted)}.hardwareToolbar h3{display:flex;align-items:center;gap:6px;font-size:17px;margin:3px 0 0}
-.hardwarePanel button,.hardwareCaptureActions>a{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-elevated);color:var(--text-primary);font-size:10px;font-weight:650;cursor:pointer;text-decoration:none;transition:background .18s,border-color .18s}
-.hardwarePanel button:hover:not(:disabled){background:var(--surface-hover);border-color:var(--border-strong)}.hardwarePanel button:disabled,.hardwarePanel select:disabled{opacity:.5;cursor:default}.hardwarePanel :focus-visible{outline:2px solid var(--primary);outline-offset:2px}.hardwarePanel svg{width:15px;height:15px;flex:none}
-.hardwarePanel .hardwarePrimary{border-color:color-mix(in srgb,var(--primary) 55%,var(--border));background:color-mix(in srgb,var(--primary) 16%,var(--surface-elevated))}.hardwarePrimary>svg{color:var(--primary)}
-.hardwarePanel input,.hardwarePanel select{min-height:31px;min-width:0;width:100%;padding:5px 8px;border:1px solid var(--border);border-radius:5px;background:var(--surface-elevated);color:var(--text-primary);font-size:11px;color-scheme:inherit}.hardwarePanel input:disabled{opacity:.65}
-.hardwarePanel label{display:grid;gap:5px;min-width:0;font-size:9px;color:var(--text-secondary)}.hardwarePanel label small{font-size:8px;color:var(--text-muted)}
-.hardwarePageTabs{display:flex;gap:3px;padding:3px;background:var(--background-secondary);border-radius:7px}.hardwarePageTabs button{border-color:transparent;background:transparent;min-height:29px}.hardwarePageTabs button[aria-pressed=true]{background:var(--surface-elevated);color:var(--primary);box-shadow:var(--shadow-sm)}
-.hardwareDiscovery select{max-width:270px;flex:1}.hardwareDiscovery>span{margin-left:auto;font-size:9px;color:var(--text-muted);white-space:nowrap}.hardwareDiscovery>button{flex:none}
-.hardwareCameraStrip{display:flex;gap:6px;flex-wrap:wrap;min-width:0}.hardwareCameraStrip>button{justify-content:flex-start;min-height:34px;max-width:250px}.hardwareCameraStrip>button>b{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hardwareCameraStrip small{font-size:8px;color:var(--text-muted);white-space:nowrap}.hardwareCameraStrip>button[aria-pressed=true]{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 10%,var(--surface-elevated))}.hardwareCameraStrip i{width:6px;height:6px;flex:none;border-radius:50%;background:var(--text-muted)}.hardwareCameraStrip i.is-connected{background:var(--success)}.hardwareCameraStrip>span{font-size:10px;color:var(--text-muted);padding:4px 0}
-.hardwareBody{display:grid;grid-template-columns:minmax(232px,.85fr) minmax(0,1.15fr);gap:10px;min-height:0;min-width:0}.hardwareControls{display:flex;flex-direction:column;gap:7px;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--surface-elevated)}.hardwareControlHeading{font-size:10px}.hardwareControlHeading>svg{color:var(--primary)}.hardwareControlHeading>span{margin-left:auto;font-size:9px;color:var(--text-muted)}.hardwareControlHeading>button{padding:4px;min-height:28px;border:0;background:transparent}
-.hardwarePanel fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0;margin:0;border:0;min-width:0}.hardwarePanel legend{font-size:10px;font-weight:650;padding:0 0 8px;color:var(--text-primary)}.hardwareParameters{padding-top:10px!important;border-top:1px solid var(--border)!important}.hardwareParameters>button{grid-column:1/-1}.hardwareConnection>button{flex:1}
-.hardwarePanel .liveCameraParameters{grid-template-columns:minmax(0,1fr);gap:6px}.hardwarePanel .liveCameraParameters[data-compact] legend{padding-bottom:2px}.hardwarePanel .liveCameraParameters[data-compact] small:empty{display:none}
-.hardwareConnectedAssignment{display:grid;gap:4px;margin:0;font-size:9px;color:var(--text-muted)}.hardwareConnectedAssignment b{font-size:10px;color:var(--text-secondary);font-weight:550}
-.hardwarePanel .hardwareVerdict.is-nok{color:var(--status-nok,#ef4444)}.hardwarePanel .hardwareVerdict.is-ok{color:var(--status-ok,#22c55e)}.hardwarePanel .hardwareVerdict.is-warn{color:var(--status-warn,#f59e0b)}.hardwarePanel .hardwareMessage.is-error{color:var(--status-nok,#ef4444)}.hardwarePanel .hardwareCameraStrip i.is-connected{background:var(--status-ok,#22c55e)}.hardwarePanel .hardwarePending{color:var(--status-warn,#f59e0b)}
-.hardwarePreviewColumn{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:6px;min-width:0;min-height:0}.hardwarePreview{position:relative;display:flex;align-items:center;justify-content:center;min-height:72px;overflow:hidden;border-radius:8px;background:#000;border:1px solid var(--border)}.hardwarePreview img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}.hardwarePreviewLabel{position:absolute;left:10px;top:10px;max-width:calc(100% - 75px);font-size:9px;color:#fff;opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 4px #000}.hardwareVerdict{position:absolute;right:10px;top:10px;font-size:11px;color:var(--warning)}.hardwareVerdict.is-ok{color:var(--success)}.hardwareVerdict.is-nok{color:var(--error)}
-.hardwareCaptureMode{display:flex;align-items:center;gap:5px;min-width:0}.hardwareCaptureMode>button{min-height:30px;font-size:9px;padding:5px 9px}.hardwareCaptureMode>button[aria-pressed=true]{border-color:var(--primary);color:var(--primary)}.hardwareCaptureMode>span{margin-left:auto;color:var(--text-muted);font-size:8px;white-space:nowrap}.hardwarePreviewGroup{position:absolute;inset:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:1px;background:#303030}.hardwarePreviewGroup>figure{position:relative;min-width:0;min-height:0;margin:0;background:#000;overflow:hidden}.hardwarePreviewGroup .hardwarePreviewLabel{font-size:8px;left:7px;top:7px}.hardwarePreviewGroup .hardwareVerdict{font-size:9px;right:7px;top:7px}
-.hardwareEmpty{display:flex;flex:1;min-height:80px;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px;color:var(--text-muted);text-align:center}.hardwareEmpty svg{width:30px;height:30px;opacity:.5}.hardwareEmpty b{font-size:12px}.hardwareEmpty span{font-size:9px;line-height:1.5}.hardwarePreview .hardwareEmpty{color:#a4a4a4}
-.hardwareCaptureActions{flex-wrap:wrap}.hardwareCaptureActions>select{flex:1;min-width:130px;max-width:100%;font-size:9px}.hardwareCaptureActions>a{padding:6px}.hardwareScope{font-size:9px;line-height:1.5;color:var(--text-muted);margin:0}.hardwareScope b{color:var(--text-secondary)}
-.hardwareWorking{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;font-size:11px;color:#fff;background:#0008}.hardwareWorking svg{animation:hardware-spin .9s linear infinite}@keyframes hardware-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.hardwareWorking svg{animation:none}}
-.hardwareMessage{font-size:10px;line-height:1.45;min-height:28px;padding-top:7px;border-top:1px solid var(--border);color:var(--text-secondary);overflow-wrap:anywhere}.hardwareMessage.is-error{color:var(--error)}
-.hardwarePeripheralBody{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0;overflow:auto}.hardwarePeripheralHeading{align-items:flex-start}.hardwarePeripheralHeading>div{flex:1}.hardwarePeripheralHeading h4{font-size:13px;margin:0 0 5px}.hardwarePeripheralHeading p{max-width:560px;font-size:10px;line-height:1.5;color:var(--text-muted);margin:0}.hardwarePeripheralList{min-height:0;overflow:auto;display:grid;align-content:start;gap:6px;scrollbar-width:thin}.hardwarePeripheral{display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto auto;gap:8px;align-items:end;padding-bottom:6px;border-bottom:1px solid var(--border)}.hardwarePending{font-size:9px;color:var(--warning);align-self:center;white-space:nowrap}
-@media(max-width:780px){.hardwarePanel{padding:10px;gap:8px}.hardwareBody{grid-template-columns:minmax(220px,.9fr) minmax(0,1fr);gap:10px}.hardwareDiscovery>span{display:none}.hardwareToolbar{flex-wrap:wrap}.hardwareToolbar small{display:none}.hardwarePeripheral{grid-template-columns:1fr 1fr}.hardwarePeripheralHeading{flex-wrap:wrap}}
-@media(max-width:600px){.hardwarePanel{overflow:auto;display:flex;flex-direction:column}.hardwareBody{grid-template-columns:1fr}.hardwareControls{overflow:visible;flex:none}.hardwarePreviewColumn{min-height:330px}.hardwareToolbar>div:first-child{display:none}.hardwareToolbar{flex:none}.hardwarePeripheralBody{min-height:260px;overflow:visible}.hardwarePeripheralList{overflow:visible}}
-
-.hardwarePfs{border:1px solid var(--border);border-radius:6px;padding:7px;font-size:11px;overflow-wrap:anywhere}.hardwarePfs summary{cursor:pointer;min-height:24px}.hardwarePfs>div{display:flex;flex-wrap:wrap;gap:5px}.hardwarePfs>div>div{flex-basis:100%}.hardwarePfs p{margin:4px 0}
-
-.hardwarePanel .hardwareCameraSelect {
+.hardwarePanel {
+  container: hardware-panel / inline-size;
   display: grid;
-  grid-template-columns: auto minmax(190px, 300px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  color: var(--text-primary);
+  background: var(--surface);
+}
+.hardwareToolbar,
+.hardwareToolbarActions,
+.hardwareDiscovery,
+.hardwareConnection,
+.hardwareControlHeading,
+.hardwarePeripheralHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.hardwareToolbar {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+.hardwareToolbar h3 {
+  display: flex;
   align-items: center;
   gap: 7px;
+  margin: 0;
+  font-size: 14px;
 }
-.hardwarePanel .liveCameraParameterGrid { grid-template-columns: repeat(3,minmax(0,1fr)); max-height: none; }
-.hardwareToolbar h3 { margin: 0; font-size: 14px; }
-.hardwarePanel :is(.hardwarePageTabs, .hardwareCaptureMode) button[aria-pressed="true"] {
-  border-color: color-mix(in srgb,var(--primary) 48%,var(--border));
-  background: color-mix(in srgb,var(--primary) 8%,var(--surface-elevated));
+.hardwareToolbar h3 svg { color: var(--primary); }
+.hardwareToolbarActions { margin-left: auto; }
+
+.hardwarePanel button, .hardwareCaptureActions > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 31px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-elevated);
   color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 650;
+  text-decoration: none;
 }
-@media (max-height:575px) and (min-width:601px) {
-  .hardwarePanel { gap: 5px; padding: 7px; }
-  .hardwarePanel button { min-height: 27px; }
-  .hardwarePanel .hardwareMessage { min-height: 20px; padding-top: 3px; }
-  .hardwarePeripheral { padding-bottom: 3px; }
+.hardwarePanel button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
 }
-.hardwareParameterTabs { display: flex; gap: 4px; }
-.hardwarePanel .hardwareParameterTabs button { min-height: 27px; }
-.hardwarePanel .hardwareParameterTabs button[aria-pressed="true"] { border-color: var(--primary); }
-.hardwarePanel .liveCameraParameterGrid { overflow: visible; }
-.hardwarePanel .liveCameraParameterGrid label { gap: 3px; }
-.hardwarePanel .liveCameraParameterGrid input[type="number"] { min-height: 29px; }
-.hardwarePanel .liveCameraParameterGrid small { min-height: 0; }
-.hardwarePanel .hardwareConnectedAssignment { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.hardwarePanel button:disabled { opacity: .55; }
+.hardwarePanel svg { width: 15px; height: 15px; flex: none; }
+.hardwarePanel .hardwarePrimary {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface-elevated));
+}
+.hardwarePrimary > svg { color: var(--primary); }
+.hardwarePanel :is(input:not([type="file"], [type="checkbox"], [type="radio"]), select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 31px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+.hardwarePanel select:disabled {
+  appearance: none;
+  background: var(--surface);
+  color: var(--text-secondary);
+  opacity: 1;
+}
+.hardwarePanel label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.hardwarePanel input:is([type="checkbox"], [type="radio"]) {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0;
+  accent-color: var(--primary);
+}
+.hardwarePanel label small { font-size: 9px; color: var(--text-muted); }
+.hardwarePageTabs, .hardwareParameterTabs, .hardwareCaptureMode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.hardwarePageTabs {
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.hardwarePageTabs button { min-height: 27px; border-color: transparent; background: transparent; }
+.hardwarePanel :is(.hardwarePageTabs, .hardwareParameterTabs, .hardwareCaptureMode) button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface-elevated));
+}
+
+.hardwareContent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--border-strong) transparent;
+  padding: 8px 10px;
+}
+.hardwareCameraInventory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+}
+.hardwareCameraInventory, .hardwarePeripheralBody { flex: none; }
+.hardwareDiscovery select { flex: 1 1 155px; max-width: 300px; text-overflow: ellipsis; }
+.hardwareDiscovery > span, .hardwareCaptureMode > span {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.hardwareCameraStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+.hardwareCameraStrip:empty { display: none; }
+.hardwareCameraStrip > button { flex: 1 1 145px; min-width: 0; max-width: 100%; justify-content: flex-start; }
+.hardwareCameraStrip b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hardwareCameraStrip small { flex: none; margin-inline-start: auto; color: var(--text-secondary); white-space: nowrap; }
+.hardwareCameraStrip > button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface-elevated));
+}
+.hardwareCameraStrip i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.hardwareCameraStrip i.is-connected { background: var(--status-ok); }
+.hardwarePanel .hardwareCameraSelect {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  width: min(100%, 380px);
+}
+
+.hardwareBody {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(225px, .9fr) minmax(0, 1.1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.hardwareControls, .hardwarePreviewColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  align-self: start;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+}
+.hardwareControlHeading { min-height: 28px; font-size: 11px; }
+.hardwareControlHeading > svg { color: var(--primary); }
+.hardwareControlHeading > span { margin-left: auto; font-size: 10px; color: var(--text-secondary); }
+.hardwareControlHeading > button { min-height: 27px; padding: 4px; }
+.hardwarePanel fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.hardwarePanel .liveCameraParameters { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .hardwarePanel .liveCameraParameters legend { padding-bottom: 3px; }
+.hardwarePanel .liveCameraParameters[data-compact] small:empty { display: none; }
+.hardwarePanel .liveCameraParameterGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-height: none;
+  overflow: visible;
+}
+.hardwareConnection > button { flex: 1 1 auto; }
+.hardwareConnectedAssignment {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.hardwarePreview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: clamp(144px, 25cqh, 252px);
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #000;
+}
+.hardwarePreview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.hardwarePreviewLabel, .hardwareVerdict {
+  position: absolute;
+  top: 7px;
+  font-size: 10px;
+  text-shadow: 0 1px 4px #000;
+}
+.hardwarePreviewLabel {
+  left: 7px;
+  max-width: calc(100% - 65px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+}
+.hardwareVerdict { right: 7px; color: var(--status-warning); }
+.hardwareVerdict.is-ok { color: var(--status-ok); }
+.hardwareVerdict.is-nok, .hardwareMessage.is-error { color: var(--status-nok); }
+.hardwarePreviewGroup {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: #303030;
+}
+.hardwarePreviewGroup > figure { position: relative; min-width: 0; min-height: 0; margin: 0; background: #000; }
+.hardwareEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 12px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.hardwareEmpty svg { width: 24px; height: 24px; opacity: .7; }
+.hardwareEmpty b { font-size: 12px; }
+.hardwareEmpty span { font-size: 11px; line-height: 1.35; }
+.hardwarePreview .hardwareEmpty { color: #b5b5b5; }
+.hardwareCaptureHint {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.hardwareCaptureHint > svg { color: var(--primary); }
+.hardwareCaptureActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+}
+.hardwareCaptureTools {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  min-width: 0;
+  gap: 5px;
+}
+.hardwareCaptureTools > :is(button, a) { flex: 1 1 auto; min-width: 0; }
+.hardwareScope { margin: 0; font-size: 10px; line-height: 1.4; color: var(--text-secondary); }
+.hardwareWorking {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #fff;
+  background: #0008;
+}
+.hardwareWorking svg { animation: hardware-spin .9s linear infinite; }
+@keyframes hardware-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .hardwareWorking svg { animation: none; } }
+.hardwareMessage {
+  max-height: 5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.hardwarePeripheralBody, .hardwarePeripheralList { display: grid; gap: 7px; min-width: 0; }
+.hardwarePeripheralHeading { justify-content: space-between; }
+.hardwarePeripheralHeading > div { flex: 1 1 230px; }
+.hardwarePeripheralHeading h4 { margin: 0 0 3px; font-size: 13px; }
+.hardwarePeripheralHeading p { margin: 0; color: var(--text-secondary); font-size: 11px; line-height: 1.4; }
+.hardwarePeripheral {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+}
+.hardwarePeripheral {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto auto;
+  gap: 6px;
+  align-items: end;
+}
+.hardwarePending { align-self: center; color: var(--status-warning); font-size: 10px; }
+.hardwarePfs { padding: 7px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; overflow-wrap: anywhere; }
+.hardwarePfs summary { min-height: 24px; cursor: pointer; }
+.hardwarePfs > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.hardwarePfs > div > div { flex-basis: 100%; }
+.hardwarePfs p { margin: 4px 0; }
+
+@container hardware-panel (min-width: 1080px) {
+  .hardwarePanel .liveCameraParameterGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container hardware-panel (max-width: 760px) {
+  .hardwarePeripheral { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hardwarePeripheral > button { justify-self: end; }
+}
+@container hardware-panel (max-width: 600px) {
+  .hardwareBody { grid-template-columns: minmax(0, 1fr); }
+  .hardwareToolbar, .hardwareContent { padding-inline: 7px; }
+}
+@container hardware-panel (max-width: 410px) {
+  .hardwareToolbar h3 { width: 100%; }
+  .hardwareDiscovery > span { margin-inline-start: 0; }
+  .hardwareDiscovery select { order: 1; flex-basis: 100%; max-width: none; }
+}
+@media (pointer: coarse) {
+  .hardwarePanel button, .hardwarePanel select { min-height: 40px; }
+}

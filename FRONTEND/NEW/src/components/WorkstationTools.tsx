@@ -57,30 +57,40 @@ function RecipePanel({settings,role,editable,dirty,onActivated}:Props){
   }
   return <div className="workstationContent">
     <div className="workstationSectionHead"><div><h3>Pipeline recipes</h3><p>Save and reuse model order and execution settings.</p></div><button type="button" disabled={!!busy} onClick={()=>void run('Refreshing',load)} aria-label="Refresh recipes"><RefreshCw/></button></div>
-    <div className="workstationSequence" aria-label="Saved station sequence">{order.map((stage,index)=><span key={stage}>{settings.pipeline_execution!=='parallel'&&<>{index>0&&<ArrowRight/>}<b>{index+1}</b></>}{stageLabel(stage)}</span>)}<em>{executionLabel(settings.pipeline_execution||'all')}</em></div>
+    <div className="workstationSequence" aria-label="Saved station sequence">{order.map((stage,index)=><span key={stage}>{settings.pipeline_execution!=='parallel'&&<>{index>0&&<ArrowRight/>}<b>{index+1}</b></>}{stageLabel(stage)}{stage==='detection'&&<small>{settings.detection_profile==='tiled'?'Tiled':'Full image'}</small>}</span>)}<em>{executionLabel(settings.pipeline_execution||'all')}</em></div>
     {dirty&&<p className="workstationWarning"><TriangleAlert/>Apply or discard your Settings edits before saving or activating a recipe.</p>}
-    <div className="workstationRecipeForm">
-      <label>Recipe name<input value={name} maxLength={80} placeholder="e.g. Production · ML then HALCON" disabled={!mutable} onChange={event=>setName(event.target.value)}/></label>
-      <label>Note (optional)<input value={description} maxLength={300} placeholder="When to use this sequence" disabled={!mutable} onChange={event=>setDescription(event.target.value)}/></label>
-      <button type="button" className="workstationPrimary" disabled={!mutable||dirty||!name.trim()||recipes.length>=maximum} onClick={()=>void run('Saving recipe',async()=>{await workstationApi.snapshotRecipe({name:name.trim(),description:description.trim(),pipeline:{inspection_pipeline:order,pipeline_execution:settings.pipeline_execution||'all',detection_profile:settings.detection_profile||'standard'}});setName('');setDescription('');await load();setNotice('Current inspection recipe saved.')})}><Save/>Save current</button>
-      <button type="button" disabled={!mutable} onClick={()=>importer.current?.click()}><FileUp/>Import JSON</button>
-      <input ref={importer} type="file" accept="application/json,.json" hidden onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void run('Importing',()=>importFile(file))}}/>
+    <div className="workstationRecipeLayout">
+      <section className="workstationRecipeEditor" aria-label="Save or import recipes">
+        <h4 className="workstationSubheading">Save or import a recipe</h4>
+        <div className="workstationRecipeForm">
+          <label>Recipe name<input value={name} maxLength={80} placeholder="e.g. Production · ML then HALCON" disabled={!mutable} onChange={event=>setName(event.target.value)}/></label>
+          <label>Note (optional)<input value={description} maxLength={300} placeholder="When to use this sequence" disabled={!mutable} onChange={event=>setDescription(event.target.value)}/></label>
+          <div className="workstationRecipeFormActions">
+            <button type="button" className="workstationPrimary" disabled={!mutable||dirty||!name.trim()||recipes.length>=maximum} onClick={()=>void run('Saving recipe',async()=>{await workstationApi.snapshotRecipe({name:name.trim(),description:description.trim(),pipeline:{inspection_pipeline:order,pipeline_execution:settings.pipeline_execution||'all',detection_profile:settings.detection_profile||'standard'}});setName('');setDescription('');await load();setNotice('Current inspection recipe saved.')})}><Save/>Save current</button>
+            <button type="button" disabled={!mutable} onClick={()=>importer.current?.click()}><FileUp/>Import JSON</button>
+          </div>
+          <input ref={importer} type="file" accept="application/json,.json" hidden onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void run('Importing',()=>importFile(file))}}/>
+        </div>
+        {!admin&&<p className="workstationHint">An Administrator can save, import, delete and activate recipes.</p>}
+      </section>
+      <div className="workstationRecipeList">
+        <h4 className="workstationSubheading">Saved recipes <span>{recipes.length} / {maximum}</span></h4>
+        {!recipes.length&&!error?<div className="workstationEmpty"><Layers3/><b>No recipes saved yet</b><span>Apply a sequence, then select Save current.</span></div>:visibleRecipes.map(recipe=><article key={recipe.id} className="workstationRecipe">
+          <div><h4>{recipe.name}</h4>{recipe.description&&<p>{recipe.description}</p>}<div className="workstationRecipeStages">{recipe.pipeline.inspection_pipeline.map((stage,index)=><span key={stage}>{recipe.pipeline.pipeline_execution!=='parallel'&&`${index+1}. `}{stageLabel(stage)}</span>)}<em>{executionLabel(recipe.pipeline.pipeline_execution)}</em></div><small>Saved {new Date(recipe.created_at).toLocaleString()} · {recipe.created_by}</small></div>
+          <div className="workstationRecipeActions"><button type="button" className="workstationPrimary" disabled={!!busy} onClick={()=>void run('Previewing',async()=>{setPreview({id:recipe.id,value:await workstationApi.previewRecipe(recipe.id)})})}>Preview</button><button type="button" disabled={!!busy} aria-label={`Export ${recipe.name}`} onClick={()=>void run('Exporting',async()=>downloadJson(await workstationApi.exportRecipe(recipe.id),`inspection-recipe-${recipe.id}.json`))}><Download/></button><button type="button" disabled={!mutable} aria-label={`Delete ${recipe.name}`} onClick={()=>setDeleting(recipe.id)}><Trash2/></button></div>
+          {preview?.id===recipe.id&&<div className="workstationDeleteConfirm">
+            <span>Current: {preview.value.current_order.map(stageLabel).join(' → ')} ({preview.value.current_policy})</span>
+            <span>Recipe: {preview.value.recipe_order.map(stageLabel).join(' → ')} ({preview.value.recipe_policy})</span>
+            {Object.entries(preview.value.models).map(([model,fields])=><details key={model}><summary>{stageLabel(model)} · {Object.keys(fields).length} changes</summary>{Object.entries(fields).map(([key,change])=><p key={key}>{key}: {JSON.stringify(change.previous)} → {JSON.stringify(change.next)}</p>)}</details>)}
+            {preview.value.cameras.map(camera=><span key={camera.camera}>{camera.camera}: {Object.entries(camera.next).map(([key,value])=>`${key} ${camera.previous[key]} → ${value}`).join(', ')}</span>)}
+            <button type="button" disabled={!mutable||dirty} onClick={()=>void run('Activating',async()=>{const saved=await workstationApi.activateRecipe(recipe.id);onActivated(saved);setPreview(null);setNotice(`${recipe.name} activated.`)})}>Activate recipe</button>
+            <button type="button" onClick={()=>setPreview(null)}>Close preview</button>
+          </div>}
+          {deleting===recipe.id&&<div className="workstationDeleteConfirm"><span>Delete this saved recipe? The active station sequence stays unchanged.</span><button type="button" disabled={!mutable} onClick={()=>void run('Deleting',async()=>{await workstationApi.deleteRecipe(recipe.id);setDeleting(null);await load();setNotice('Recipe deleted. Active station settings are unchanged.')})}>Delete recipe</button><button type="button" onClick={()=>setDeleting(null)}>Keep</button></div>}
+        </article>)}
+        {!previewRecipe&&<SettingsPagination page={page} pageSize={recipePageSize} total={recipes.length} onPage={index=>setRecipeOffset(index*recipePageSize)} label="Recipe pages" disabled={!!busy} />}
+      </div>
     </div>
-    {!admin&&<p className="workstationHint">An Administrator can save, import, delete and activate recipes.</p>}
-    <div className="workstationRecipeList">{!recipes.length&&!error?<div className="workstationEmpty"><Layers3/><b>No recipes saved yet</b><span>Apply an inspection sequence, then save it above.</span></div>:visibleRecipes.map(recipe=><article key={recipe.id} className="workstationRecipe">
-      <div><h4>{recipe.name}</h4>{recipe.description&&<p>{recipe.description}</p>}<div className="workstationRecipeStages">{recipe.pipeline.inspection_pipeline.map((stage,index)=><span key={stage}>{recipe.pipeline.pipeline_execution!=='parallel'&&`${index+1}. `}{stageLabel(stage)}</span>)}<em>{executionLabel(recipe.pipeline.pipeline_execution)}</em></div><small>Saved {new Date(recipe.created_at).toLocaleString()} · {recipe.created_by}</small></div>
-      <div className="workstationRecipeActions"><button type="button" className="workstationPrimary" disabled={!!busy} onClick={()=>void run('Previewing',async()=>{setPreview({id:recipe.id,value:await workstationApi.previewRecipe(recipe.id)})})}>Preview</button><button type="button" disabled={!!busy} aria-label={`Export ${recipe.name}`} onClick={()=>void run('Exporting',async()=>downloadJson(await workstationApi.exportRecipe(recipe.id),`inspection-recipe-${recipe.id}.json`))}><Download/></button><button type="button" disabled={!mutable} aria-label={`Delete ${recipe.name}`} onClick={()=>setDeleting(recipe.id)}><Trash2/></button></div>
-      {preview?.id===recipe.id&&<div className="workstationDeleteConfirm">
-        <span>Current: {preview.value.current_order.map(stageLabel).join(' ? ')} ({preview.value.current_policy})</span>
-        <span>Recipe: {preview.value.recipe_order.map(stageLabel).join(' ? ')} ({preview.value.recipe_policy})</span>
-        {Object.entries(preview.value.models).map(([model,fields])=><details key={model}><summary>{stageLabel(model)} ? {Object.keys(fields).length} changes</summary>{Object.entries(fields).map(([key,change])=><p key={key}>{key}: {JSON.stringify(change.previous)} ? {JSON.stringify(change.next)}</p>)}</details>)}
-        {preview.value.cameras.map(camera=><span key={camera.camera}>{camera.camera}: {Object.entries(camera.next).map(([key,value])=>`${key} ${camera.previous[key]} ? ${value}`).join(', ')}</span>)}
-        <button type="button" disabled={!mutable||dirty} onClick={()=>void run('Activating',async()=>{const saved=await workstationApi.activateRecipe(recipe.id);onActivated(saved);setPreview(null);setNotice(`${recipe.name} activated.`)})}>Activate recipe</button>
-        <button type="button" onClick={()=>setPreview(null)}>Close preview</button>
-      </div>}
-      {deleting===recipe.id&&<div className="workstationDeleteConfirm"><span>Delete this saved recipe? The active station sequence stays unchanged.</span><button type="button" disabled={!mutable} onClick={()=>void run('Deleting',async()=>{await workstationApi.deleteRecipe(recipe.id);setDeleting(null);await load();setNotice('Recipe deleted. Active station settings are unchanged.')})}>Delete recipe</button><button type="button" onClick={()=>setDeleting(null)}>Keep</button></div>}
-    </article>)}</div>
-    {!previewRecipe&&<SettingsPagination page={page} pageSize={recipePageSize} total={recipes.length} onPage={index=>setRecipeOffset(index*recipePageSize)} label="Recipe pages" disabled={!!busy} />}
     <ToolStatus busy={busy} error={error} notice={notice}/>
   </div>;
 }
@@ -176,8 +186,26 @@ function HistoryPanel(){
       {Object.entries(summary.defect_counts).sort((a,b)=>b[1]-a[1]).map(([name,count])=><span key={name}>{name}<b>{count}</b></span>)}
       {!Object.keys(summary.defect_counts).length&&<p className="workstationHint">No defects in the matching results.</p>}
     </div>}
-    {view==='results'&&<><div className="workstationHistoryTable" aria-busy={busy}><table><caption className="sr-only">Recorded lens inspection results</caption><thead><tr><th>Time / lens</th><th>WT · position</th><th>Result</th><th>Defect classes</th><th>Engine / time</th></tr></thead><tbody>{data?.items.map((item,index)=><tr key={`${item.dataset_id}-${item.sample_id}-${item.created_at}-${index}`}><td><b>{new Date(item.created_at).toLocaleString()}</b><small title={item.sample_id}>{item.sample_id}</small><small title={item.dataset_id}>{item.dataset_id}</small></td><td>WT {item.wt_index} · P{item.position}</td><td><span className={`workstationBadge ${item.status==='OK'?'is-ready':item.status==='NOK'?'is-error':''}`}>{item.status}</span></td><td>{item.defect_names.join(', ')||'—'}</td><td>{item.engines.join(', ')||'—'}<small>{item.elapsed_ms===null?'—':`${item.elapsed_ms.toFixed(2)} ms`}</small></td></tr>)}</tbody></table>{!busy&&data?.items.length===0&&<div className="workstationEmpty"><History/><span>No results match these filters.</span></div>}</div>
-    {data&&<div className="workstationHistoryPages"><span>{data.total?`${data.offset+1}–${Math.min(data.offset+data.items.length,data.total)} of ${data.total}`:'0 results'}</span><button type="button" disabled={busy||data.offset===0} onClick={()=>void search({...applied,offset:Math.max(0,data.offset-data.limit)})}>Previous</button><button type="button" disabled={busy||data.offset+data.items.length>=data.total} onClick={()=>void search({...applied,offset:data.offset+data.limit})}>Next</button></div>}
+    {view==='results'&&<>
+      <div className="workstationHistoryTable" aria-busy={busy}>
+        <table role="table">
+          <caption className="sr-only">Recorded lens inspection results</caption>
+          <thead role="rowgroup">
+            <tr role="row"><th role="columnheader" scope="col">Time / lens</th><th role="columnheader" scope="col">WT · position</th><th role="columnheader" scope="col">Result</th><th role="columnheader" scope="col">Defect classes</th><th role="columnheader" scope="col">Engine / time</th></tr>
+          </thead>
+          <tbody role="rowgroup">
+            {data?.items.map((item,index)=><tr key={`${item.dataset_id}-${item.sample_id}-${item.created_at}-${index}`} role="row">
+              <td role="cell" data-label="Time / lens"><b>{new Date(item.created_at).toLocaleString()}</b><small title={item.sample_id}>{item.sample_id}</small><small title={item.dataset_id}>{item.dataset_id}</small></td>
+              <td role="cell" data-label="WT · position">WT {item.wt_index} · P{item.position}</td>
+              <td role="cell" data-label="Result"><span className={`workstationBadge ${item.status==='OK'?'is-ready':item.status==='NOK'?'is-error':''}`}>{item.status}</span></td>
+              <td role="cell" data-label="Defect classes">{item.defect_names.join(', ')||'—'}</td>
+              <td role="cell" data-label="Engine / time">{item.engines.join(', ')||'—'}<small>{item.elapsed_ms===null?'—':`${item.elapsed_ms.toFixed(2)} ms`}</small></td>
+            </tr>)}
+          </tbody>
+        </table>
+        {!busy&&data?.items.length===0&&<div className="workstationEmpty"><History/><span>No results match these filters.</span></div>}
+      </div>
+      {data&&<div className="workstationHistoryPages"><span>{data.total?`${data.offset+1}–${Math.min(data.offset+data.items.length,data.total)} of ${data.total}`:'0 results'}</span><button type="button" disabled={busy||data.offset===0} onClick={()=>void search({...applied,offset:Math.max(0,data.offset-data.limit)})}>Previous</button><button type="button" disabled={busy||data.offset+data.items.length>=data.total} onClick={()=>void search({...applied,offset:data.offset+data.limit})}>Next</button></div>}
     </>}
     {busy&&<p className="workstationHint" role="status">Reading inspection history…</p>}
   </div>;

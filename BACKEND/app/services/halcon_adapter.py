@@ -337,6 +337,7 @@ def inspect_sample(
                     # camera identifier. Keep it channel-neutral so the same real
                     # region remains visible while the operator switches views.
                     channel=defect_channel,
+                    overlay_channels=defect.get("overlay_channels"),
                     severity=defect.get("severity", "major"),
                     tolerance=defect.get("tolerance", "AT"),
                     size_px=defect.get("size_px"),

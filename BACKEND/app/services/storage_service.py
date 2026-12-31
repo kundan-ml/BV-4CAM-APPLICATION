@@ -534,12 +534,14 @@ def _maybe_store(
                 if channel_result
                 else [item for item in result.defects if item.channel == ch]
             )
+            channel_overlays = defects_for_illumination(
+                overlay_defects, ch, available_channels=sample.images
+            )
             meta.update(
                 {
                     "defects": [item.model_dump(mode="json") for item in defects],
                     "overlay_defects": [
-                        item.model_dump(mode="json")
-                        for item in defects_for_illumination(overlay_defects, ch)
+                        item.model_dump(mode="json") for item in channel_overlays
                     ],
                     "overlay_scope": "channel-aware"
                     if any(d.source_engine == "ml" for d in overlay_defects)
@@ -565,9 +567,7 @@ def _maybe_store(
             saved.append(str(destination))
             annotated = spool / (uuid.uuid4().hex + ".png")
             staged_paths.append(annotated)
-            _save_annotated(
-                src, annotated, defects_for_illumination(overlay_defects, ch)
-            )
+            _save_annotated(src, annotated, channel_overlays)
             journal(annotated, root / "defects" / (filename + ".png"))
             sidecar = spool / (uuid.uuid4().hex + ".json")
             staged_paths.append(sidecar)

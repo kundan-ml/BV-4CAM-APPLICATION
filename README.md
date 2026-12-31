@@ -356,10 +356,10 @@ inspection and stale edits from another session are rejected. Model workers relo
 after a successful configuration save; the ordered inference lane and background
 recording queue remain separate. Relative model paths use `data/`.
 
-In **Settings → Inspection model**, enable **ML detection** and choose **Standard**
-or **Tiled** under **Detection profile**, then click **Apply**. The pipeline has
-one detection stage. Configure each profile independently under **Model
-configuration**. Standard uses `config/ml-inspection.ini` and `models/ml/`;
+In **Settings → Inspection model**, enable **ML Detection**, choose **Without
+tiling** or **With tiling** inside its card, then click **Apply**. The pipeline has
+one detection stage. The **Configure** button on the card opens the selected
+method’s settings. Standard uses `config/ml-inspection.ini` and `models/ml/`;
 Tiled uses `config/ml-inspection-tiled.ini` and `models/ml-tiled/last.pt`.
 The tiled profile processes #1 and #4 by default, with four overlapping
 1120 × 1344 crops per image and same-class suppression at IoU 0.50.

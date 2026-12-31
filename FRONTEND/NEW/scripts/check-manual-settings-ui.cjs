@@ -59,6 +59,26 @@ async function alignment(){return evaluate(`(()=>{const section=document.querySe
   for(const dimensions of [[1920,1080],[1366,768],[1024,768]]){
     await size(...dimensions);const result=await alignment();assert(!result.pageOverflow,`Horizontal overflow at ${dimensions}`);assert(!result.fieldsOverflow,`Unexpected normal-desktop scrollbar at ${dimensions}`);assert(result.footerBottom<=result.windowBottom+1,'Footer inside dialog');
   }
+  for(const dimensions of [[853,480],[390,700]]){
+    await size(...dimensions);
+    const frame=await alignment();
+    assert(!frame.pageOverflow,`Page overflow at ${dimensions}`);
+    const output=await evaluate(`(()=>{
+      const sections=document.querySelector('.settingsFields');
+      const storage=document.querySelector('.settingsSpc').getBoundingClientRect();
+      const format=document.querySelector('.settingsImageFormat').getBoundingClientRect();
+      const folders=document.querySelector('.settingsOutputFolders').getBoundingClientRect();
+      const destinations=document.querySelector('.settingsDestinationGrid').getBoundingClientRect();
+      return {fits:sections.scrollWidth<=sections.clientWidth+1, contained:format.bottom<=storage.bottom&&storage.bottom<=folders.top&&destinations.bottom<=folders.bottom, dimensions:[sections.scrollWidth,sections.clientWidth,format.bottom,storage.bottom,folders.top,destinations.bottom,folders.bottom]};
+    })()`);
+    assert(output.fits&&output.contained,`Output controls and subfolders stay inside their cards at ${dimensions}: ${JSON.stringify(output)}`);
+    await evaluate(`document.querySelectorAll('.settingsManualTabs button')[1].click()`);
+    const timing=await alignment();
+    assert.deepEqual([timing.x,timing.y,timing.width,timing.height],[frame.x,frame.y,frame.width,frame.height]);
+    assert(timing.footerBottom<=timing.windowBottom+1,'Timing footer stays inside the dialog');
+    await evaluate(`document.querySelectorAll('.settingsManualTabs button')[0].click()`);
+  }
+  await size(1366,768);
   await screenshot('settings-manual-general-dark.png');
   await evaluate(`document.querySelector('input[value="TIF"]').click()`);
   await evaluate(`document.querySelectorAll('.settingsManualTabs button')[1].click()`);
@@ -75,7 +95,7 @@ async function alignment(){return evaluate(`(()=>{const section=document.querySe
   await waitFor(`document.querySelector('.settingsImageFormat')&&document.querySelector('.settingsImageFormat').disabled`,'operator read-only settings');
   assert(await evaluate(`document.querySelector('.settingsApply').disabled`));
   assert.deepEqual(errors,[],'No browser runtime/interception errors');
-  console.log('Settings browser checks passed: Service editing, 3 desktop sizes without scrollbars, Classic dark / Modern white, live 16-position timing, format save, metadata preservation, Operator read-only. All API traffic was intercepted.');
+  console.log('Settings browser checks passed: Service editing, 3 desktop sizes without scrollbars, compact tab geometry and output folder containment, Classic dark / Modern white, live 16-position timing, format save, metadata preservation, Operator read-only. All API traffic was intercepted.');
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1}).finally(async()=>{
   if(browser){try{await browser.send('Browser.close')}catch{}browser.close()}if(chrome&&!chrome.killed)chrome.kill('SIGTERM');if(tab)tab.close();fs.rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:100});
 });

@@ -325,7 +325,7 @@ for name in ('ChangePasswordRequest','ApplicationDiagnostic','ModelDiagnostic','
     s['components']['schemas'].pop(name)
 for field in ('inspection_model_type','ml_model_type','output_directory','inspection_pipeline','pipeline_execution','defect_overlay_overlap','detection_profile'):
     s['components']['schemas']['SystemSettings']['properties'].pop(field)
-for field in ('source_engine','class_outcome','applied_threshold'):
+for field in ('source_engine','class_outcome','applied_threshold','overlay_channels'):
     s['components']['schemas']['DefectPrediction']['properties'].pop(field)
 s['components']['schemas']['CameraSlot']['properties'].pop('reverse_x')
 s['paths'].pop('/api/v1/config/ml-models/{model_type}')

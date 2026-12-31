@@ -1,4 +1,11 @@
-.workstationTools{display:flex;flex-direction:column;min-height:0;overflow:hidden;color:var(--text-primary)}
+.workstationTools {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+}
 .workstationToolTabs{display:flex;flex-wrap:wrap;gap:5px;padding:6px 12px;border-bottom:1px solid var(--border);flex:none;background:var(--surface)}
 .workstationTools button,.workstationTools a{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:32px;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface-elevated);color:var(--text-primary);font:inherit;font-size:12px;text-decoration:none;cursor:pointer;transition:background .18s,border-color .18s}
 .workstationTools button:hover:not(:disabled),.workstationTools a:hover{background:var(--surface-hover);border-color:var(--primary)}
@@ -6,8 +13,23 @@
 .workstationTools button:disabled{opacity:.45;cursor:not-allowed}
 .workstationTools svg{width:16px;height:16px;flex:none}
 .workstationTools nav button[aria-pressed=true],.workstationTools .workstationPrimary{border-color:color-mix(in srgb,var(--primary) 55%,var(--border));background:color-mix(in srgb,var(--primary) 14%,var(--surface));color:var(--text-primary)}
-.workstationContent{padding:12px;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:9px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border-strong,var(--border)) transparent}
-.workstationSectionHead{display:flex;align-items:flex-start;justify-content:space-between;gap:9px}
+.workstationContent {
+  display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong,var(--border)) transparent;
+  overflow-wrap: anywhere;
+}
+.workstationContent > * { min-width: 0; }
+.workstationSectionHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:7px}
 .workstationSectionHead small{color:var(--primary);font-size:10px;font-weight:700;letter-spacing:.11em}
 .workstationSectionHead h3{font-size:16px;line-height:1.25;margin:0 0 3px;letter-spacing:-.025em}
 .workstationSectionHead p{font-size:11px;line-height:1.4;color:var(--text-secondary);margin:0;max-width:660px}
@@ -15,11 +37,28 @@
 .workstationSequence>span{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600}
 .workstationSequence b{display:grid;place-items:center;width:23px;height:23px;border-radius:7px;background:color-mix(in srgb,var(--primary) 15%,var(--surface-elevated));color:var(--primary)}
 .workstationSequence em,.workstationRecipeStages em{margin-left:auto;font-size:11px;font-style:normal;color:var(--text-secondary)}
-.workstationRecipeForm{display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1fr) auto auto;align-items:end;gap:10px}
-.workstationTools label{display:flex;flex-direction:column;gap:7px;color:var(--text-secondary);font-size:12px}
+.workstationRecipeLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 9px;
+}
+.workstationRecipeForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 7px;
+}
+.workstationRecipeFormActions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.workstationTools label{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--text-secondary);font-size:12px}
 .workstationTools input:not([type=checkbox]):not([type=file]){width:100%;min-width:0;min-height:32px;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:4px 7px;background:var(--surface-elevated);color:var(--text-primary);font:inherit}
 .workstationTools label>small{font-size:10px;color:var(--text-muted)}
-.workstationRecipeList{display:grid;gap:10px}
 .workstationRecipe{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:9px;background:var(--surface);border:1px solid var(--border);border-radius:10px}
 .workstationRecipe h4{margin:0 0 5px;font-size:14px;overflow-wrap:anywhere}
 .workstationRecipe p{font-size:12px;color:var(--text-secondary);margin:0 0 8px;overflow-wrap:anywhere}
@@ -31,7 +70,8 @@
 .workstationTools select{width:100%;min-height:38px;padding:4px 7px;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;background:var(--surface-elevated);color:var(--text-primary);font:inherit;font-size:12px}
 .workstationTools select option{background:var(--surface-elevated);color:var(--text-primary)}
 .workstationDeleteConfirm{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;border-top:1px solid var(--border);padding-top:12px;font-size:12px;color:var(--text-secondary)}
-.workstationDeleteConfirm span{flex:1;min-width:180px}
+.workstationDeleteConfirm > span { flex: 1 1 min(100%, 150px); min-width: 0; }
+.workstationDeleteConfirm > details { flex: 1 1 100%; min-width: 0; }
 .workstationMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .workstationMetrics article{display:flex;flex-direction:column;gap:4px;border-top:2px solid color-mix(in srgb,var(--primary) 55%,var(--border));padding:7px 9px;border-radius:6px;background:linear-gradient(160deg,color-mix(in srgb,var(--primary) 6%,var(--surface)),var(--surface))}
 .workstationMetrics article>small{color:var(--text-secondary);font-size:11px}
@@ -62,33 +102,33 @@
 .workstationStorageList p{margin:0;color:var(--text-muted);font-size:10px;line-height:1.4}
 .workstationStorageList strong{font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .workstationHint{font-size:11px;line-height:1.6;color:var(--text-muted);margin:0}
-.workstationWarning,.workstationWarnings p,.workstationError{display:flex;align-items:flex-start;gap:8px;color:var(--warning,#d99b37);font-size:12px;line-height:1.5;margin:0}
+.workstationWarning,.workstationWarnings p,.workstationError{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;color:var(--warning,#d99b37);font-size:12px;line-height:1.5;margin:0}
 .workstationWarning svg,.workstationWarnings svg{margin-top:2px}
 .workstationWarnings{display:grid;gap:8px;padding:12px;background:color-mix(in srgb,var(--warning,#d99b37) 6%,var(--surface));border-radius:8px}
 .workstationError,.workstationStatus.is-error{color:var(--error,#d95d67)}
-.workstationEmpty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:90px;color:var(--text-muted);text-align:center;font-size:12px}
-.workstationEmpty>svg{width:30px;height:30px;color:var(--primary)}
+.workstationEmpty{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:8px;color:var(--text-muted);font-size:12px}
+.workstationEmpty>svg{width:18px;height:18px;color:var(--primary)}
 .workstationStatus{display:flex;align-items:center;gap:8px;min-height:20px;font-size:12px;color:var(--success,#25895c);overflow-wrap:anywhere}
 .workstationSpin{animation:workstationRotate .8s linear infinite}
-.workstationPasswordFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:720px;padding:18px 0}
-.workstationPasswordFields>label:first-child,.workstationPasswordFields>p{grid-column:1/-1}
+.workstationPasswordFields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;max-width:800px;padding:8px 0}
+.workstationPasswordFields>p{grid-column:1/-1}
 .workstationPasswordFields>button{justify-self:start}
 .workstationHistoryFilters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end}
 .workstationHistoryTable{border:1px solid var(--border);border-radius:9px;overflow:auto;flex:none}
 .workstationHistoryTable table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px;text-align:left;background:var(--surface)}
 .workstationHistoryTable th{padding:6px;background:var(--surface-elevated);color:var(--text-secondary);font-size:10px;font-weight:600;border-bottom:1px solid var(--border)}
-.workstationHistoryTable th:first-child{width:26%}.workstationHistoryTable th:nth-child(2){width:14%}.workstationHistoryTable th:nth-child(3){width:9%}
+.workstationHistoryTable th:first-child{width:26%}.workstationHistoryTable th:nth-child(2){width:14%}.workstationHistoryTable th:nth-child(3){width:62px}
 .workstationHistoryTable td{padding:4px 6px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;vertical-align:top;color:var(--text-primary);line-height:1.5}
 .workstationHistoryTable tr:last-child td{border-bottom:0}
 .workstationHistoryTable td small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--text-muted);margin-top:1px}
 .workstationHistoryTable td b{font-size:11px;font-weight:500}
-.workstationHistoryPages{display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:11px;color:var(--text-muted)}
+.workstationHistoryPages{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;font-size:11px;color:var(--text-muted)}
 .workstationHistoryPages span{margin-right:auto}
 .workstationDefectCounts{display:flex;flex-wrap:wrap;gap:7px;font-size:11px}
-.workstationDefectCounts>span{display:flex;gap:10px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text-secondary)}
+.workstationDefectCounts>span{display:flex;min-width:0;max-width:100%;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text-secondary)}
 .workstationDefectCounts b{color:var(--primary);font-variant-numeric:tabular-nums}
 .workstationBackupActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-.workstationBackupActions article{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:11px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.workstationBackupActions article{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:9px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .workstationBackupActions article>svg{color:var(--primary);width:27px;height:27px}
 .workstationBackupActions h4,.workstationBackupValidation h4{font-size:15px;margin:0}
 .workstationBackupActions p{font-size:12px;line-height:1.6;color:var(--text-secondary);margin:0;flex:1}
@@ -105,7 +145,59 @@
 .workstationRetentionItems>span{display:flex;gap:10px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;color:var(--text-secondary);font-size:11px}
 .workstationRetentionItems b{font-weight:500;color:var(--primary)}
 @keyframes workstationRotate{to{transform:rotate(360deg)}}
-@media(max-width:850px){.workstationRecipeForm,.workstationHistoryFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.workstationMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}.workstationSectionHead{flex-wrap:wrap}.workstationModelHealth{grid-template-columns:1fr}.workstationRecipeActions{justify-content:flex-end}.workstationRecipe{grid-template-columns:1fr}.workstationContent{padding:14px}}
+@container settings-dialog (max-width: 790px) {
+  .workstationHistoryFilters, .workstationMetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workstationRecipe { grid-template-columns: minmax(0, 1fr); }
+  .workstationRecipeActions { justify-content: flex-start; }
+  .workstationModelHealth { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container settings-dialog (max-width: 620px) {
+  .workstationRecipeLayout,
+  .workstationBackupActions,
+  .workstationPasswordFields { grid-template-columns: minmax(0, 1fr); }
+
+  .workstationToolTabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong, var(--border)) transparent;
+  }
+  .workstationToolTabs button { flex: none; white-space: nowrap; }
+  .workstationHistoryTable { border: 0; border-radius: 0; }
+  .workstationHistoryTable table { display: block; }
+  .workstationHistoryTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .workstationHistoryTable tbody { display: grid; gap: 6px; }
+  .workstationHistoryTable tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+  .workstationHistoryTable td { min-width: 0; border: 0; }
+  .workstationHistoryTable td::before {
+    display: block;
+    content: attr(data-label);
+    color: var(--text-secondary);
+    font-size: 10px;
+  }
+  .workstationHistoryTable td:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--border); }
+  .workstationHistoryTable td:first-child::before { content: none; }
+}
+@container settings-dialog (max-width: 400px) {
+  .workstationRecipeForm, .workstationModelHealth { grid-template-columns: minmax(0, 1fr); }
+  .workstationRetention { padding: 8px; gap: 8px; }
+  .workstationStorageList article { flex-wrap: wrap; }
+  .workstationStorageList article > div:nth-child(2) { flex-basis: calc(100% - 32px); }
+  .workstationStorageList article > div:last-child { flex-direction: row; align-items: center; padding-left: 32px; }
+}
 @media(prefers-reduced-motion:reduce){.workstationTools *{transition:none!important;animation:none!important}}
 @media(pointer:coarse){.workstationTools button,.workstationTools a,.workstationTools input:not([type=checkbox]):not([type=file]),.workstationTools select{min-height:44px}.workstationTools input[type=checkbox]{width:22px;height:22px}.workstationToolTabs{gap:10px}}
 
@@ -115,7 +207,7 @@
 .workstationWarnings[open] > summary { margin-bottom: 6px; }
 .workstationContent > [hidden] { display: none; }
 .workstationPasswordFields { max-width: 730px; padding-block: 8px; }
-@media (max-height:575px) {
+@container settings-overlay (max-height: 575px) {
   .workstationToolTabs { padding-block: 4px; }
   .workstationContent { padding: 7px; gap: 6px; }
   .workstationMetrics article { padding: 4px 7px; }
@@ -127,10 +219,28 @@
   .workstationHistoryTable td { line-height: 1.2; padding-block: 2px; }
 }
 .workstationStatus:empty { display: none; }
-@media (max-height:575px) {
-  .workstationRecipeList .workstationEmpty { min-height: 49px; gap: 4px; }
-  .workstationRecipeList .workstationEmpty svg { width: 20px; height: 20px; }
+@container settings-overlay (max-height: 575px) {
   .workstationBackupActions article > svg { width: 20px; height: 20px; }
   .workstationBackupActions h4 { font-size: 13px; }
   .workstationWarnings { padding: 6px; }
 }
+
+.workstationSequence > span > small {
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.workstationRecipeList, .workstationRecipeEditor {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+}
+.workstationRecipeList > .workstationSubheading, .workstationRecipeEditor > .workstationSubheading { margin: 0; }
+.workstationRecipeList .workstationEmpty { padding: 5px 0; }

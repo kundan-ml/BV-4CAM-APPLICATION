@@ -5,21 +5,35 @@ from __future__ import annotations
 import json
 import math
 import uuid
+from collections.abc import Collection
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, TiffImagePlugin
 
+from app.engines.ml_config import PAIRED_ILLUMINATIONS
 from app.models.inspection import DefectPrediction
 from app.services import system_state as state
 
 
 def defects_for_illumination(
-    defects: list[DefectPrediction], channel: str
+    defects: list[DefectPrediction],
+    channel: str,
+    *,
+    available_channels: Collection[str] = (),
 ) -> list[DefectPrediction]:
+    # Older results can lack overlay metadata. Share a detector's box only
+    # when both views of the same lens are present in this save request.
+    show_pair = channel in PAIRED_ILLUMINATIONS and all(
+        view in available_channels for view in PAIRED_ILLUMINATIONS
+    )
     return [
         d
         for d in defects
-        if d.source_engine != "ml" or not d.channel or d.channel == channel
+        if d.source_engine != "ml"
+        or not d.channel
+        or d.channel == channel
+        or channel in (d.overlay_channels or ())
+        or (show_pair and d.channel in PAIRED_ILLUMINATIONS and d.bbox_xywh_norm)
     ]
 
 
